@@ -196,7 +196,7 @@ def split_segments_by_actual_speed_profile(
         return None
 
     valid = _expand_array(actual_speed_profile_valid.reshape((-1,)), segment_count).astype(numpy.uint8)
-    if not valid.any():
+    if not valid.all():
         return None
 
     entry = _expand_array(actual_entry_feedrates.reshape((-1,)), segment_count)
@@ -222,7 +222,7 @@ def split_segments_by_actual_speed_profile(
         end = points[index + 1]
         length = float(numpy.linalg.norm(end - start))
 
-        if valid[index] == 0 or length <= 0.0:
+        if length <= 0.0:
             transition_points = [(1.0, float(flat_line_feedrates[index]))]
             start_actual_feedrate = float(flat_line_feedrates[index])
         else:
