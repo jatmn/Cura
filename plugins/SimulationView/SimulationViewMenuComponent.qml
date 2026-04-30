@@ -29,6 +29,7 @@ Cura.ExpandableComponent
 
             layerTypeCombobox.currentIndex = UM.SimulationView.compatibilityMode ? 1 : UM.Preferences.getValue("layerview/layer_view_type")
             layerTypeCombobox.updateLegends(layerTypeCombobox.currentIndex)
+            viewSettings.layer_view_type = UM.Preferences.getValue("layerview/layer_view_type")
             viewSettings.extruder_opacities = UM.Preferences.getValue("layerview/extruder_opacities").split("|")
             viewSettings.show_travel_moves = UM.Preferences.getValue("layerview/show_travel_moves")
             viewSettings.show_helpers = UM.Preferences.getValue("layerview/show_helpers")
@@ -110,11 +111,79 @@ Cura.ExpandableComponent
         property bool show_flow_rate_gradient: show_gradient && UM.Preferences.getValue("layerview/layer_view_type") == 5
         property bool only_show_top_layers: UM.Preferences.getValue("view/only_show_top_layers")
         property int top_layer_count: UM.Preferences.getValue("view/top_layer_count")
+        property int layer_view_type: UM.Preferences.getValue("layerview/layer_view_type")
 
         width: UM.Theme.getSize("layerview_menu_size").width - 2 * UM.Theme.getSize("default_margin").width
         height: implicitHeight
 
         spacing: UM.Theme.getSize("layerview_row_spacing").height
+
+        function hoverMinimumValue()
+        {
+            if (layer_view_type == 2)
+            {
+                return parseFloat(UM.SimulationView.minFeedrate);
+            }
+            if (layer_view_type == 3)
+            {
+                return parseFloat(UM.SimulationView.minThickness);
+            }
+            if (layer_view_type == 4)
+            {
+                return parseFloat(UM.SimulationView.minLineWidth);
+            }
+            if (layer_view_type == 5)
+            {
+                return parseFloat(UM.SimulationView.minFlowRate);
+            }
+            if (layer_view_type == 6)
+            {
+                return parseFloat(UM.SimulationView.minActualFeedrate);
+            }
+            return 0;
+        }
+
+        function hoverMaximumValue()
+        {
+            if (layer_view_type == 2)
+            {
+                return parseFloat(UM.SimulationView.maxFeedrate);
+            }
+            if (layer_view_type == 3)
+            {
+                return parseFloat(UM.SimulationView.maxThickness);
+            }
+            if (layer_view_type == 4)
+            {
+                return parseFloat(UM.SimulationView.maxLineWidth);
+            }
+            if (layer_view_type == 5)
+            {
+                return parseFloat(UM.SimulationView.maxFlowRate);
+            }
+            if (layer_view_type == 6)
+            {
+                return parseFloat(UM.SimulationView.maxActualFeedrate);
+            }
+            return 0;
+        }
+
+        function hoverUnit()
+        {
+            if (layer_view_type == 2 || layer_view_type == 6)
+            {
+                return " mm/s";
+            }
+            if (layer_view_type == 3 || layer_view_type == 4)
+            {
+                return " mm";
+            }
+            if (layer_view_type == 5)
+            {
+                return " mm³/s";
+            }
+            return "";
+        }
 
         // matches SimulationView.py
         ListModel
@@ -184,6 +253,7 @@ Cura.ExpandableComponent
                 viewSettings.show_thickness_gradient = viewSettings.show_gradient && (type_id == 3);
                 viewSettings.show_line_width_gradient = viewSettings.show_gradient && (type_id == 4);
                 viewSettings.show_flow_rate_gradient = viewSettings.show_gradient && (type_id == 5);
+                viewSettings.layer_view_type = type_id;
             }
         }
 
@@ -619,12 +689,12 @@ Cura.ExpandableComponent
             border.width: UM.Theme.getSize("default_lining").width
             border.color: UM.Theme.getColor("lining")
 
-            property bool showActualSpeedHoverValue: false
-            property real actualSpeedHoverX: 0
-            readonly property real actualSpeedMinimum: parseFloat(UM.SimulationView.minActualFeedrate)
-            readonly property real actualSpeedMaximum: parseFloat(UM.SimulationView.maxActualFeedrate)
-            readonly property real actualSpeedHoverRatio: Math.max(0, Math.min(1, actualSpeedHoverX / Math.max(1, width)))
-            readonly property real actualSpeedHoverValue: actualSpeedMinimum + actualSpeedHoverRatio * (actualSpeedMaximum - actualSpeedMinimum)
+            property bool showHoverValue: false
+            property real hoverX: 0
+            readonly property real hoverMinimum: viewSettings.hoverMinimumValue()
+            readonly property real hoverMaximum: viewSettings.hoverMaximumValue()
+            readonly property real hoverRatio: Math.max(0, Math.min(1, hoverX / Math.max(1, width)))
+            readonly property real hoverValue: hoverMinimum + hoverRatio * (hoverMaximum - hoverMinimum)
 
             gradient: Gradient
             {
@@ -653,9 +723,9 @@ Cura.ExpandableComponent
 
             Rectangle
             {
-                id: actualSpeedHoverMarker
-                visible: feedrateGradient.showActualSpeedHoverValue && viewSettings.show_actual_feedrate_gradient
-                x: Math.max(0, Math.min(parent.width - width, feedrateGradient.actualSpeedHoverX - width / 2))
+                id: feedrateHoverMarker
+                visible: feedrateGradient.showHoverValue
+                x: Math.max(0, Math.min(parent.width - width, feedrateGradient.hoverX - width / 2))
                 y: 0
                 width: UM.Theme.getSize("default_lining").width
                 height: parent.height
@@ -664,37 +734,37 @@ Cura.ExpandableComponent
 
             MouseArea
             {
-                id: actualSpeedHoverArea
+                id: feedrateHoverArea
                 anchors.fill: parent
                 hoverEnabled: true
                 acceptedButtons: Qt.NoButton
-                enabled: viewSettings.show_actual_feedrate_gradient
+                enabled: feedrateGradient.visible
 
                 onEntered:
                 {
-                    feedrateGradient.showActualSpeedHoverValue = true;
-                    feedrateGradient.actualSpeedHoverX = actualSpeedHoverArea.mouseX;
+                    feedrateGradient.showHoverValue = true;
+                    feedrateGradient.hoverX = feedrateHoverArea.mouseX;
                 }
 
                 onPositionChanged:
                 {
-                    feedrateGradient.actualSpeedHoverX = mouse.x;
+                    feedrateGradient.hoverX = mouse.x;
                 }
 
                 onExited:
                 {
-                    feedrateGradient.showActualSpeedHoverValue = false;
+                    feedrateGradient.showHoverValue = false;
                 }
 
                 UM.ToolTip
                 {
-                    id: actualSpeedTooltip
-                    tooltipText: feedrateGradient.actualSpeedHoverValue.toFixed(2) + " mm/s"
+                    id: feedrateTooltip
+                    tooltipText: feedrateGradient.hoverValue.toFixed(2) + viewSettings.hoverUnit()
                     targetPoint: Qt.point(
-                        feedrateGradient.x + feedrateGradient.actualSpeedHoverX,
+                        feedrateGradient.x + feedrateGradient.hoverX,
                         feedrateGradient.y + Math.round(feedrateGradient.height / 2)
                     )
-                    visible: feedrateGradient.showActualSpeedHoverValue
+                    visible: feedrateGradient.showHoverValue
                 }
             }
         }
@@ -711,6 +781,13 @@ Cura.ExpandableComponent
             height: Math.round(UM.Theme.getSize("layerview_row").height * 1.5)
             border.width: UM.Theme.getSize("default_lining").width
             border.color: UM.Theme.getColor("lining")
+
+            property bool showHoverValue: false
+            property real hoverX: 0
+            readonly property real hoverMinimum: viewSettings.hoverMinimumValue()
+            readonly property real hoverMaximum: viewSettings.hoverMaximumValue()
+            readonly property real hoverRatio: Math.max(0, Math.min(1, hoverX / Math.max(1, width)))
+            readonly property real hoverValue: hoverMinimum + hoverRatio * (hoverMaximum - hoverMinimum)
 
             gradient: Gradient
             {
@@ -741,6 +818,53 @@ Cura.ExpandableComponent
                     color: Qt.rgba(1, 1, 0, 1)
                 }
             }
+
+            Rectangle
+            {
+                id: thicknessHoverMarker
+                visible: thicknessGradient.showHoverValue
+                x: Math.max(0, Math.min(parent.width - width, thicknessGradient.hoverX - width / 2))
+                y: 0
+                width: UM.Theme.getSize("default_lining").width
+                height: parent.height
+                color: UM.Theme.getColor("setting_control_text")
+            }
+
+            MouseArea
+            {
+                id: thicknessHoverArea
+                anchors.fill: parent
+                hoverEnabled: true
+                acceptedButtons: Qt.NoButton
+                enabled: thicknessGradient.visible
+
+                onEntered:
+                {
+                    thicknessGradient.showHoverValue = true;
+                    thicknessGradient.hoverX = thicknessHoverArea.mouseX;
+                }
+
+                onPositionChanged:
+                {
+                    thicknessGradient.hoverX = mouse.x;
+                }
+
+                onExited:
+                {
+                    thicknessGradient.showHoverValue = false;
+                }
+
+                UM.ToolTip
+                {
+                    id: thicknessTooltip
+                    tooltipText: thicknessGradient.hoverValue.toFixed(2) + viewSettings.hoverUnit()
+                    targetPoint: Qt.point(
+                        thicknessGradient.x + thicknessGradient.hoverX,
+                        thicknessGradient.y + Math.round(thicknessGradient.height / 2)
+                    )
+                    visible: thicknessGradient.showHoverValue
+                }
+            }
         }
 
         // Gradient colors for flow (similar to jet colormap)
@@ -755,6 +879,13 @@ Cura.ExpandableComponent
             height: Math.round(UM.Theme.getSize("layerview_row").height * 1.5)
             border.width: UM.Theme.getSize("default_lining").width
             border.color: UM.Theme.getColor("lining")
+
+            property bool showHoverValue: false
+            property real hoverX: 0
+            readonly property real hoverMinimum: viewSettings.hoverMinimumValue()
+            readonly property real hoverMaximum: viewSettings.hoverMaximumValue()
+            readonly property real hoverRatio: Math.max(0, Math.min(1, hoverX / Math.max(1, width)))
+            readonly property real hoverValue: hoverMinimum + hoverRatio * (hoverMaximum - hoverMinimum)
 
             gradient: Gradient
             {
@@ -803,6 +934,53 @@ Cura.ExpandableComponent
                 {
                     position: 1.0
                     color: Qt.rgba(0.5, 0, 0, 1)
+                }
+            }
+
+            Rectangle
+            {
+                id: flowRateHoverMarker
+                visible: jetGradient.showHoverValue
+                x: Math.max(0, Math.min(parent.width - width, jetGradient.hoverX - width / 2))
+                y: 0
+                width: UM.Theme.getSize("default_lining").width
+                height: parent.height
+                color: UM.Theme.getColor("setting_control_text")
+            }
+
+            MouseArea
+            {
+                id: flowRateHoverArea
+                anchors.fill: parent
+                hoverEnabled: true
+                acceptedButtons: Qt.NoButton
+                enabled: jetGradient.visible
+
+                onEntered:
+                {
+                    jetGradient.showHoverValue = true;
+                    jetGradient.hoverX = flowRateHoverArea.mouseX;
+                }
+
+                onPositionChanged:
+                {
+                    jetGradient.hoverX = mouse.x;
+                }
+
+                onExited:
+                {
+                    jetGradient.showHoverValue = false;
+                }
+
+                UM.ToolTip
+                {
+                    id: flowRateTooltip
+                    tooltipText: jetGradient.hoverValue.toFixed(2) + viewSettings.hoverUnit()
+                    targetPoint: Qt.point(
+                        jetGradient.x + jetGradient.hoverX,
+                        jetGradient.y + Math.round(jetGradient.height / 2)
+                    )
+                    visible: jetGradient.showHoverValue
                 }
             }
         }
