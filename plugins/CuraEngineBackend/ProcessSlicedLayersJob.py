@@ -23,7 +23,7 @@ from cura.Settings.ExtruderManager import ExtruderManager
 from cura import LayerDataBuilder
 from cura import LayerDataDecorator
 from cura import LayerPolygon
-from cura.ActualSpeed import acceleration_by_line_type, actual_feedrates_from_speed_profile, estimate_actual_feedrates
+from cura.ActualSpeed import acceleration_by_line_type, estimate_actual_feedrates, split_segments_by_actual_speed_profile
 
 import numpy
 from time import time
@@ -191,7 +191,7 @@ class ProcessSlicedLayersJob(Job):
 
                 planner_profile = self._splitByPlannerActualSpeedProfile(polygon, new_points, line_types, line_widths, line_thicknesses, line_feedrates, layer.id, p)
                 if planner_profile is not None:
-                    line_actual_feedrates = planner_profile
+                    new_points, line_types, line_widths, line_thicknesses, line_feedrates, line_actual_feedrates = planner_profile
                 else:
                     acceleration_map = acceleration_maps[extruder] if 0 <= extruder < len(acceleration_maps) else acceleration_maps[0]
                     line_actual_feedrates = estimate_actual_feedrates(new_points, line_feedrates, line_types, acceleration_map)
@@ -325,12 +325,17 @@ class ProcessSlicedLayersJob(Job):
                 actual_speed_profile_valid,
             )
 
-            result = actual_feedrates_from_speed_profile(
+            result = split_segments_by_actual_speed_profile(
                 points,
+                line_types,
+                line_widths,
+                line_thicknesses,
                 line_feedrates,
                 actual_entry_feedrates,
                 actual_cruise_feedrates,
                 actual_exit_feedrates,
+                actual_accelerate_until,
+                actual_decelerate_after,
                 actual_speed_profile_valid,
             )
             if result is None:
