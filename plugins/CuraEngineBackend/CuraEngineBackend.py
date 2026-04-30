@@ -124,8 +124,21 @@ class CuraEngineBackend(QObject, Backend):
 
         Logger.log("i", "Found CuraEngine at: %s", self._default_engine_location)
 
+        override_engine_location = os.getenv("CURA_ENGINE_LOCATION")
+        has_engine_location_override = False
+        if override_engine_location:
+            override_engine_location = os.path.abspath(override_engine_location)
+            if os.path.isfile(override_engine_location):
+                self._default_engine_location = override_engine_location
+                has_engine_location_override = True
+                Logger.log("i", "Using CuraEngine from CURA_ENGINE_LOCATION: %s", self._default_engine_location)
+            else:
+                Logger.log("w", "CURA_ENGINE_LOCATION does not point to a file: %s", override_engine_location)
+
         self._default_engine_location = os.path.abspath(self._default_engine_location)
         application.getPreferences().addPreference("backend/location", self._default_engine_location)
+        if has_engine_location_override:
+            application.getPreferences().setValue("backend/location", self._default_engine_location)
 
         # Workaround to disable layer view processing if layer view is not active.
         self._layer_view_active: bool = False

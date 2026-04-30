@@ -58,6 +58,7 @@ class SimulationView(CuraView):
     LAYER_VIEW_TYPE_LINE_TYPE = 1
     LAYER_VIEW_TYPE_FEEDRATE = 2
     LAYER_VIEW_TYPE_THICKNESS = 3
+    LAYER_VIEW_TYPE_ACTUAL_FEEDRATE = 6
     SIMULATION_FACTOR = 2
 
     _no_layers_warning_preference = "view/no_layers_warning"
@@ -92,6 +93,8 @@ class SimulationView(CuraView):
 
         self._max_feedrate = sys.float_info.min
         self._min_feedrate = sys.float_info.max
+        self._max_actual_feedrate = sys.float_info.min
+        self._min_actual_feedrate = sys.float_info.max
         self._max_thickness = sys.float_info.min
         self._min_thickness = sys.float_info.max
         self._max_line_width = sys.float_info.min
@@ -590,6 +593,14 @@ class SimulationView(CuraView):
     def getMaxFeedrate(self) -> float:
         return self._max_feedrate
 
+    def getMinActualFeedrate(self) -> float:
+        if abs(self._min_actual_feedrate - sys.float_info.max) < 10: # Some lenience due to floating point rounding.
+            return 0.0 # If it's still max-float, there are no measurements. Use 0 then.
+        return self._min_actual_feedrate
+
+    def getMaxActualFeedrate(self) -> float:
+        return self._max_actual_feedrate
+
     def getMinThickness(self) -> float:
         if abs(self._min_thickness - sys.float_info.max) < 10: # Some lenience due to floating point rounding.
             return 0.0 # If it's still max-float, there are no measurements. Use 0 then.
@@ -667,6 +678,8 @@ class SimulationView(CuraView):
         # Before we start, save the old values so that we can tell if any of the spectrums need to change.
         old_min_feedrate = self._min_feedrate
         old_max_feedrate = self._max_feedrate
+        old_min_actual_feedrate = self._min_actual_feedrate
+        old_max_actual_feedrate = self._max_actual_feedrate
         old_min_linewidth = self._min_line_width
         old_max_linewidth = self._max_line_width
         old_min_thickness = self._min_thickness
@@ -676,6 +689,8 @@ class SimulationView(CuraView):
 
         self._min_feedrate = sys.float_info.max
         self._max_feedrate = sys.float_info.min
+        self._min_actual_feedrate = sys.float_info.max
+        self._max_actual_feedrate = sys.float_info.min
         self._min_line_width = sys.float_info.max
         self._max_line_width = sys.float_info.min
         self._min_thickness = sys.float_info.max
@@ -718,17 +733,20 @@ class SimulationView(CuraView):
                     if visible_indices.size == 0:  # No items to take maximum or minimum of.
                         continue
                     visible_feedrates = numpy.take(polyline.lineFeedrates, visible_indices)
+                    visible_actual_feedrates = numpy.take(polyline.lineActualFeedrates, visible_indices)
                     visible_feedrates_with_extrusion = numpy.take(polyline.lineFeedrates, visible_indicies_with_extrusion)
                     visible_linewidths = numpy.take(polyline.lineWidths, visible_indices)
                     visible_linewidths_with_extrusion = numpy.take(polyline.lineWidths, visible_indicies_with_extrusion)
                     visible_thicknesses = numpy.take(polyline.lineThicknesses, visible_indices)
                     visible_thicknesses_with_extrusion = numpy.take(polyline.lineThicknesses, visible_indicies_with_extrusion)
                     self._max_feedrate = max(float(visible_feedrates.max()), self._max_feedrate)
+                    self._max_actual_feedrate = max(float(visible_actual_feedrates.max()), self._max_actual_feedrate)
                     if visible_feedrates_with_extrusion.size != 0:
                         flow_rates = visible_feedrates_with_extrusion * visible_linewidths_with_extrusion * visible_thicknesses_with_extrusion
                         self._min_flow_rate = min(float(flow_rates.min()), self._min_flow_rate)
                         self._max_flow_rate = max(float(flow_rates.max()), self._max_flow_rate)
                     self._min_feedrate = min(float(visible_feedrates.min()), self._min_feedrate)
+                    self._min_actual_feedrate = min(float(visible_actual_feedrates.min()), self._min_actual_feedrate)
                     self._max_line_width = max(float(visible_linewidths.max()), self._max_line_width)
                     self._min_line_width = min(float(visible_linewidths.min()), self._min_line_width)
                     self._max_thickness = max(float(visible_thicknesses.max()), self._max_thickness)
@@ -739,6 +757,7 @@ class SimulationView(CuraView):
                         Logger.log("w", "Min thickness can't be calculated because all the values are zero")
 
         if old_min_feedrate != self._min_feedrate or old_max_feedrate != self._max_feedrate \
+                or old_min_actual_feedrate != self._min_actual_feedrate or old_max_actual_feedrate != self._max_actual_feedrate \
                 or old_min_linewidth != self._min_line_width or old_max_linewidth != self._max_line_width \
                 or old_min_thickness != self._min_thickness or old_max_thickness != self._max_thickness \
                 or old_min_flow_rate != self._min_flow_rate or old_max_flow_rate != self._max_flow_rate:

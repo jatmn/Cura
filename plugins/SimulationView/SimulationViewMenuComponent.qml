@@ -102,8 +102,9 @@ Cura.ExpandableComponent
 
         // If we are in compatibility mode, we only show the "line type"
         property bool show_legend: UM.SimulationView.compatibilityMode ? true : UM.Preferences.getValue("layerview/layer_view_type") == 1
-        property bool show_gradient: UM.SimulationView.compatibilityMode ? false : UM.Preferences.getValue("layerview/layer_view_type") == 2 || UM.Preferences.getValue("layerview/layer_view_type") == 3
+        property bool show_gradient: UM.SimulationView.compatibilityMode ? false : UM.Preferences.getValue("layerview/layer_view_type") == 2 || UM.Preferences.getValue("layerview/layer_view_type") == 3 || UM.Preferences.getValue("layerview/layer_view_type") == 4 || UM.Preferences.getValue("layerview/layer_view_type") == 5 || UM.Preferences.getValue("layerview/layer_view_type") == 6
         property bool show_feedrate_gradient: show_gradient && UM.Preferences.getValue("layerview/layer_view_type") == 2
+        property bool show_actual_feedrate_gradient: show_gradient && UM.Preferences.getValue("layerview/layer_view_type") == 6
         property bool show_thickness_gradient: show_gradient && UM.Preferences.getValue("layerview/layer_view_type") == 3
         property bool show_line_width_gradient: show_gradient && UM.Preferences.getValue("layerview/layer_view_type") == 4
         property bool show_flow_rate_gradient: show_gradient && UM.Preferences.getValue("layerview/layer_view_type") == 5
@@ -147,6 +148,10 @@ Cura.ExpandableComponent
                 text: catalog.i18nc("@label:listbox", "Flow"),
                 type_id: 5
             })
+            layerViewTypes.append({
+                text: catalog.i18nc("@label:listbox", "Actual Speed"),
+                type_id: 6
+            })
         }
 
         Cura.ComboBox
@@ -172,9 +177,10 @@ Cura.ExpandableComponent
                 // Update the visibility of the legends.
                 viewSettings.show_legend = UM.SimulationView.compatibilityMode || (type_id == 1);
                 viewSettings.show_gradient = !UM.SimulationView.compatibilityMode &&
-                  (type_id == 2 || type_id == 3 || type_id == 4 || type_id == 5) ;
+                  (type_id == 2 || type_id == 3 || type_id == 4 || type_id == 5 || type_id == 6) ;
 
                 viewSettings.show_feedrate_gradient = viewSettings.show_gradient && (type_id == 2);
+                viewSettings.show_actual_feedrate_gradient = viewSettings.show_gradient && (type_id == 6);
                 viewSettings.show_thickness_gradient = viewSettings.show_gradient && (type_id == 3);
                 viewSettings.show_line_width_gradient = viewSettings.show_gradient && (type_id == 4);
                 viewSettings.show_flow_rate_gradient = viewSettings.show_gradient && (type_id == 5);
@@ -493,6 +499,11 @@ Cura.ExpandableComponent
                         {
                             return parseFloat(UM.SimulationView.minFeedrate).toFixed(2)
                         }
+                        // Actual feedrate selected
+                        if (UM.Preferences.getValue("layerview/layer_view_type") == 6)
+                        {
+                            return parseFloat(UM.SimulationView.minActualFeedrate).toFixed(2)
+                        }
                         // Layer thickness selected
                         if (UM.Preferences.getValue("layerview/layer_view_type") == 3)
                         {
@@ -523,6 +534,11 @@ Cura.ExpandableComponent
                     {
                         // Feedrate selected
                         if (UM.Preferences.getValue("layerview/layer_view_type") == 2)
+                        {
+                            return "mm/s"
+                        }
+                        // Actual feedrate selected
+                        if (UM.Preferences.getValue("layerview/layer_view_type") == 6)
                         {
                             return "mm/s"
                         }
@@ -559,6 +575,11 @@ Cura.ExpandableComponent
                         {
                             return parseFloat(UM.SimulationView.maxFeedrate).toFixed(2)
                         }
+                        // Actual feedrate selected
+                        if (UM.Preferences.getValue("layerview/layer_view_type") == 6)
+                        {
+                            return parseFloat(UM.SimulationView.maxActualFeedrate).toFixed(2)
+                        }
                         // Layer thickness selected
                         if (UM.Preferences.getValue("layerview/layer_view_type") == 3)
                         {
@@ -589,6 +610,7 @@ Cura.ExpandableComponent
             id: feedrateGradient
             visible: (
               viewSettings.show_feedrate_gradient ||
+              viewSettings.show_actual_feedrate_gradient ||
               viewSettings.show_line_width_gradient
             )
             anchors.left: parent.left

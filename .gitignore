@@ -105,3 +105,5 @@ Ultimaker-Cura.spec
 /resources/bundled_packages/bundled_*.json
 curaengine_plugin_gradual_flow
 curaengine_plugin_gradual_flow.exe
+run-cura-from-conan.py
+tools/cura_test_launcher.cpp

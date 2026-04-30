@@ -71,6 +71,8 @@ class SimulationPass(RenderPass):
             if self._layer_view:
                 shader.setUniformValue("u_max_feedrate", self._layer_view.getMaxFeedrate())
                 shader.setUniformValue("u_min_feedrate", self._layer_view.getMinFeedrate())
+                shader.setUniformValue("u_max_actual_feedrate", self._layer_view.getMaxActualFeedrate())
+                shader.setUniformValue("u_min_actual_feedrate", self._layer_view.getMinActualFeedrate())
                 shader.setUniformValue("u_max_thickness", self._layer_view.getMaxThickness())
                 shader.setUniformValue("u_min_thickness", self._layer_view.getMinThickness())
                 shader.setUniformValue("u_max_line_width", self._layer_view.getMaxLineWidth())
@@ -88,6 +90,8 @@ class SimulationPass(RenderPass):
                 #defaults
                 shader.setUniformValue("u_max_feedrate", 1)
                 shader.setUniformValue("u_min_feedrate", 0)
+                shader.setUniformValue("u_max_actual_feedrate", 1)
+                shader.setUniformValue("u_min_actual_feedrate", 0)
                 shader.setUniformValue("u_max_thickness", 1)
                 shader.setUniformValue("u_min_thickness", 0)
                 shader.setUniformValue("u_max_flow_rate", 1)

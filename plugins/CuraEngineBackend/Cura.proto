@@ -117,6 +117,12 @@ message PathSegment {
     bytes line_width = 5; // The widths of the line segments as bytes of a float array of length 1 or N
     bytes line_thickness = 6; // The thickness of the line segments as bytes of a float array of length 1 or N
     bytes line_feedrate = 7; // The feedrate of the line segments as bytes of a float array of length 1 or N
+    bytes actual_entry_feedrate = 8; // Planner entry feedrate for the line segments as bytes of a float array of length 1 or N
+    bytes actual_cruise_feedrate = 9; // Planner cruise feedrate for the line segments as bytes of a float array of length 1 or N
+    bytes actual_exit_feedrate = 10; // Planner exit feedrate for the line segments as bytes of a float array of length 1 or N
+    bytes actual_accelerate_until = 11; // Distance from segment start where acceleration ends, as bytes of a float array of length 1 or N
+    bytes actual_decelerate_after = 12; // Distance from segment start where deceleration starts, as bytes of a float array of length 1 or N
+    bytes actual_speed_profile_valid = 13; // Validity of the planner speed profile as bytes of a uint8 array of length 1 or N
 }
 
 

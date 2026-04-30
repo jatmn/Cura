@@ -123,6 +123,14 @@ class SimulationViewProxy(QObject):
         return self._simulation_view.getMaxFeedrate()
 
     @pyqtProperty(float, notify = colorSchemeLimitsChanged)
+    def minActualFeedrate(self):
+        return self._simulation_view.getMinActualFeedrate()
+
+    @pyqtProperty(float, notify = colorSchemeLimitsChanged)
+    def maxActualFeedrate(self):
+        return self._simulation_view.getMaxActualFeedrate()
+
+    @pyqtProperty(float, notify = colorSchemeLimitsChanged)
     def minThickness(self):
         return self._simulation_view.getMinThickness()
 

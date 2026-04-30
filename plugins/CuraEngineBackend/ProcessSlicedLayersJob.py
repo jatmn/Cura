@@ -21,6 +21,7 @@ from cura.Settings.ExtruderManager import ExtruderManager
 from cura import LayerDataBuilder
 from cura import LayerDataDecorator
 from cura import LayerPolygon
+from cura.ActualSpeed import acceleration_by_line_type, estimate_actual_feedrates, split_segments_by_actual_speed_profile
 
 import numpy
 from time import time
@@ -52,6 +53,9 @@ class ProcessSlicedLayersJob(Job):
         self._progress_message = Message(catalog.i18nc("@info:status", "Processing Layers"), 0, False, -1)
         self._abort_requested = False
         self._build_plate_number = None
+        self._planner_actual_speed_profiles_used = 0
+        self._planner_actual_speed_profiles_missing = 0
+        self._planner_actual_speed_profiles_malformed = 0
 
     def abort(self):
         """Aborts the processing of layers.
@@ -98,6 +102,14 @@ class ProcessSlicedLayersJob(Job):
         mesh = MeshData()
         layer_data = LayerDataBuilder.LayerDataBuilder()
         layer_count = len(self._layers)
+        global_container_stack = Application.getInstance().getGlobalContainerStack()
+        extruder_stacks = ExtruderManager.getInstance().getActiveExtruderStacks()
+        acceleration_maps = []
+        if extruder_stacks:
+            for extruder_stack in extruder_stacks:
+                acceleration_maps.append(acceleration_by_line_type(extruder_stack))
+        else:
+            acceleration_maps.append(acceleration_by_line_type(global_container_stack))
 
         # Find the minimum layer number
         # When disabling the remove empty first layers setting, the minimum layer number will be a positive
@@ -172,7 +184,14 @@ class ProcessSlicedLayersJob(Job):
                     new_points[:, 1] = points[:, 2]
                     new_points[:, 2] = -points[:, 1]
 
-                this_poly = LayerPolygon.LayerPolygon(extruder, line_types, new_points, line_widths, line_thicknesses, line_feedrates)
+                planner_profile = self._splitByPlannerActualSpeedProfile(polygon, new_points, line_types, line_widths, line_thicknesses, line_feedrates)
+                if planner_profile is not None:
+                    new_points, line_types, line_widths, line_thicknesses, line_feedrates, line_actual_feedrates = planner_profile
+                else:
+                    acceleration_map = acceleration_maps[extruder] if 0 <= extruder < len(acceleration_maps) else acceleration_maps[0]
+                    line_actual_feedrates = estimate_actual_feedrates(new_points, line_feedrates, line_types, acceleration_map)
+
+                this_poly = LayerPolygon.LayerPolygon(extruder, line_types, new_points, line_widths, line_thicknesses, line_feedrates, line_actual_feedrates)
                 this_poly.buildCache()
 
                 this_layer.polygons.append(this_poly)
@@ -252,6 +271,62 @@ class ProcessSlicedLayersJob(Job):
         self._layers = None
 
         Logger.log("d", "Processing layers took %s seconds", time() - start_time)
+        Logger.log(
+            "i",
+            "Actual Speed preview profiles: planner=%s, estimated=%s, malformed=%s",
+            self._planner_actual_speed_profiles_used,
+            self._planner_actual_speed_profiles_missing,
+            self._planner_actual_speed_profiles_malformed
+        )
+
+    def _splitByPlannerActualSpeedProfile(self, polygon, points, line_types, line_widths, line_thicknesses, line_feedrates):
+        required_fields = (
+            "actual_entry_feedrate",
+            "actual_cruise_feedrate",
+            "actual_exit_feedrate",
+            "actual_accelerate_until",
+            "actual_decelerate_after",
+            "actual_speed_profile_valid",
+        )
+        for field_name in required_fields:
+            if not hasattr(polygon, field_name):
+                self._planner_actual_speed_profiles_missing += 1
+                return None
+
+        if not polygon.actual_speed_profile_valid:
+            self._planner_actual_speed_profiles_missing += 1
+            return None
+
+        try:
+            actual_entry_feedrates = numpy.frombuffer(polygon.actual_entry_feedrate, dtype = "f4").reshape((-1, 1))
+            actual_cruise_feedrates = numpy.frombuffer(polygon.actual_cruise_feedrate, dtype = "f4").reshape((-1, 1))
+            actual_exit_feedrates = numpy.frombuffer(polygon.actual_exit_feedrate, dtype = "f4").reshape((-1, 1))
+            actual_accelerate_until = numpy.frombuffer(polygon.actual_accelerate_until, dtype = "f4").reshape((-1, 1))
+            actual_decelerate_after = numpy.frombuffer(polygon.actual_decelerate_after, dtype = "f4").reshape((-1, 1))
+            actual_speed_profile_valid = numpy.frombuffer(polygon.actual_speed_profile_valid, dtype = "u1").reshape((-1, 1))
+
+            result = split_segments_by_actual_speed_profile(
+                points,
+                line_types,
+                line_widths,
+                line_thicknesses,
+                line_feedrates,
+                actual_entry_feedrates,
+                actual_cruise_feedrates,
+                actual_exit_feedrates,
+                actual_accelerate_until,
+                actual_decelerate_after,
+                actual_speed_profile_valid,
+            )
+            if result is None:
+                self._planner_actual_speed_profiles_missing += 1
+            else:
+                self._planner_actual_speed_profiles_used += 1
+            return result
+        except (AttributeError, ValueError):
+            self._planner_actual_speed_profiles_malformed += 1
+            Logger.log("w", "Planner actual speed profile data is malformed; using estimated actual speed instead")
+            return None
 
     def _onActiveViewChanged(self):
         if self.isRunning():

@@ -18,6 +18,7 @@ from cura.CuraApplication import CuraApplication
 from cura.LayerDataBuilder import LayerDataBuilder
 from cura.LayerDataDecorator import LayerDataDecorator
 from cura.LayerPolygon import LayerPolygon
+from cura.ActualSpeed import acceleration_by_line_type, estimate_actual_feedrates
 from cura.Scene.CuraSceneNode import CuraSceneNode
 from cura.Scene.GCodeListDecorator import GCodeListDecorator
 from cura.Settings.ExtruderManager import ExtruderManager
@@ -143,7 +144,12 @@ class FlavorParser:
                     line_widths[i - 1] = self._calculateLineWidth(points[i], points[i-1], extrusion_values[i], extrusion_values[i-1], layer_thickness)
             i += 1
 
-        this_poly = LayerPolygon(self._extruder_number, line_types, points, line_widths, line_thicknesses, line_feedrates)
+        global_container_stack = CuraApplication.getInstance().getGlobalContainerStack()
+        extruder_stacks = ExtruderManager.getInstance().getActiveExtruderStacks()
+        acceleration_source = extruder_stacks[self._extruder_number] if 0 <= self._extruder_number < len(extruder_stacks) else global_container_stack
+        line_actual_feedrates = estimate_actual_feedrates(points, line_feedrates, line_types, acceleration_by_line_type(acceleration_source))
+
+        this_poly = LayerPolygon(self._extruder_number, line_types, points, line_widths, line_thicknesses, line_feedrates, line_actual_feedrates)
         this_poly.buildCache()
 
         this_layer.polygons.append(this_poly)

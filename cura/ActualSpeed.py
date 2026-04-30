@@ -1,0 +1,219 @@
+# Copyright (c) 2026 Ultimaker B.V.
+# Cura is released under the terms of the LGPLv3 or higher.
+
+import math
+from typing import Dict, Optional, Tuple
+
+import numpy
+
+from cura.LayerPolygon import LayerPolygon
+
+
+DEFAULT_PRINT_ACCELERATION = 500.0
+DEFAULT_TRAVEL_ACCELERATION = 5000.0
+
+# Credit: this color-scheme concept follows OrcaSlicer/PrusaSlicer's
+# "Actual Speed" preview. OrcaSlicer's integration came through Andrew Sun's
+# libvgcode port from PrusaSlicer, whose libvgcode work credits Prusa Research,
+# Enrico Turri, and Pavel Mikus. This module is a Cura-native estimate because
+# Cura's layer preview data does not expose Orca/Prusa planner speed blocks.
+
+
+def _setting_value(container, key: str, default: float) -> float:
+    if container is None:
+        return default
+    try:
+        value = container.getProperty(key, "value")
+    except Exception:
+        return default
+    if value is None:
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def acceleration_by_line_type(container) -> Dict[int, float]:
+    print_acceleration = _setting_value(container, "acceleration_print", DEFAULT_PRINT_ACCELERATION)
+    travel_acceleration = _setting_value(container, "acceleration_travel", DEFAULT_TRAVEL_ACCELERATION)
+    wall_acceleration = _setting_value(container, "acceleration_wall", print_acceleration)
+    skin_acceleration = _setting_value(container, "acceleration_topbottom", print_acceleration)
+    infill_acceleration = _setting_value(container, "acceleration_infill", print_acceleration)
+    support_acceleration = _setting_value(container, "acceleration_support", print_acceleration)
+    support_interface_acceleration = _setting_value(container, "acceleration_support_interface", support_acceleration)
+    prime_tower_acceleration = _setting_value(container, "acceleration_prime_tower", print_acceleration)
+    skirt_acceleration = _setting_value(container, "acceleration_skirt_brim", print_acceleration)
+
+    return {
+        LayerPolygon.Inset0Type: wall_acceleration,
+        LayerPolygon.InsetXType: wall_acceleration,
+        LayerPolygon.SkinType: skin_acceleration,
+        LayerPolygon.InfillType: infill_acceleration,
+        LayerPolygon.SupportType: support_acceleration,
+        LayerPolygon.SupportInfillType: support_acceleration,
+        LayerPolygon.SupportInterfaceType: support_interface_acceleration,
+        LayerPolygon.PrimeTowerType: prime_tower_acceleration,
+        LayerPolygon.SkirtType: skirt_acceleration,
+        LayerPolygon.MoveUnretractedType: travel_acceleration,
+        LayerPolygon.MoveRetractedType: travel_acceleration,
+        LayerPolygon.MoveWhileRetractingType: travel_acceleration,
+        LayerPolygon.MoveWhileUnretractingType: travel_acceleration,
+    }
+
+
+def estimate_actual_feedrates(
+    points: numpy.ndarray,
+    line_feedrates: numpy.ndarray,
+    line_types: numpy.ndarray,
+    accelerations: Optional[Dict[int, float]] = None,
+) -> numpy.ndarray:
+    """Estimate effective per-segment speeds from commanded speed and acceleration.
+
+    OrcaSlicer's Actual Speed preview uses planner-generated speed transitions. Cura's
+    layer data does not expose planner blocks, so this computes a conservative
+    trapezoid/triangle average speed per segment using Cura acceleration settings.
+    """
+
+    actual_feedrates = numpy.empty(line_feedrates.shape, numpy.float32)
+    if line_feedrates.size == 0:
+        return actual_feedrates
+
+    default_acceleration = DEFAULT_PRINT_ACCELERATION
+    if accelerations:
+        default_acceleration = accelerations.get(LayerPolygon.Inset0Type, DEFAULT_PRINT_ACCELERATION)
+
+    distances = numpy.linalg.norm(points[1:] - points[:-1], axis=1)
+    flat_feedrates = line_feedrates.reshape((-1,))
+    flat_types = line_types.reshape((-1,))
+    flat_actual_feedrates = actual_feedrates.reshape((-1,))
+
+    for index, feedrate in enumerate(flat_feedrates):
+        distance = float(distances[index])
+        target_speed = max(float(feedrate), 0.0)
+        line_type = int(flat_types[index])
+        acceleration = max(float(accelerations.get(line_type, default_acceleration) if accelerations else default_acceleration), 0.001)
+
+        if distance <= 0.0 or target_speed <= 0.0:
+            flat_actual_feedrates[index] = target_speed
+            continue
+
+        acceleration_distance = (target_speed * target_speed) / acceleration
+        if distance <= acceleration_distance:
+            peak_speed = math.sqrt(distance * acceleration)
+            duration = 2.0 * peak_speed / acceleration
+        else:
+            duration = (2.0 * target_speed / acceleration) + ((distance - acceleration_distance) / target_speed)
+
+        flat_actual_feedrates[index] = target_speed if duration <= 0.0 else min(target_speed, distance / duration)
+
+    return actual_feedrates
+
+
+def split_segments_by_actual_speed_profile(
+    points: numpy.ndarray,
+    line_types: numpy.ndarray,
+    line_widths: numpy.ndarray,
+    line_thicknesses: numpy.ndarray,
+    line_feedrates: numpy.ndarray,
+    actual_entry_feedrates: numpy.ndarray,
+    actual_cruise_feedrates: numpy.ndarray,
+    actual_exit_feedrates: numpy.ndarray,
+    actual_accelerate_until: numpy.ndarray,
+    actual_decelerate_after: numpy.ndarray,
+    actual_speed_profile_valid: numpy.ndarray,
+) -> Optional[Tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray, numpy.ndarray, numpy.ndarray, numpy.ndarray]]:
+    """Split path segments at planner transition points and assign actual speeds.
+
+    Returns expanded points, line types, widths, thicknesses, commanded feedrates,
+    and actual feedrates. If no valid planner profile exists, returns None so the
+    caller can use the estimate fallback.
+    """
+
+    segment_count = max(len(points) - 1, 0)
+    if segment_count == 0:
+        return None
+
+    if not _array_has_length(actual_speed_profile_valid, segment_count):
+        return None
+
+    valid = _expand_array(actual_speed_profile_valid.reshape((-1,)), segment_count).astype(numpy.uint8)
+    if not valid.any():
+        return None
+
+    entry = _expand_array(actual_entry_feedrates.reshape((-1,)), segment_count)
+    cruise = _expand_array(actual_cruise_feedrates.reshape((-1,)), segment_count)
+    exit_feedrate = _expand_array(actual_exit_feedrates.reshape((-1,)), segment_count)
+    accelerate_until = _expand_array(actual_accelerate_until.reshape((-1,)), segment_count)
+    decelerate_after = _expand_array(actual_decelerate_after.reshape((-1,)), segment_count)
+
+    flat_line_types = _expand_array(line_types.reshape((-1,)), segment_count)
+    flat_line_widths = _expand_array(line_widths.reshape((-1,)), segment_count)
+    flat_line_thicknesses = _expand_array(line_thicknesses.reshape((-1,)), segment_count)
+    flat_line_feedrates = _expand_array(line_feedrates.reshape((-1,)), segment_count)
+
+    split_points = [points[0]]
+    split_line_types = []
+    split_line_widths = []
+    split_line_thicknesses = []
+    split_line_feedrates = []
+    split_actual_feedrates = []
+
+    for index in range(segment_count):
+        start = points[index]
+        end = points[index + 1]
+        length = float(numpy.linalg.norm(end - start))
+
+        if valid[index] == 0 or length <= 0.0:
+            transition_points = [(1.0, float(flat_line_feedrates[index]))]
+        else:
+            accel_ratio = _distance_to_ratio(float(accelerate_until[index]), length)
+            decel_ratio = _distance_to_ratio(float(decelerate_after[index]), length)
+
+            transition_points = []
+            if 0.0 < accel_ratio < 1.0:
+                transition_points.append((accel_ratio, float(entry[index])))
+            if 0.0 < decel_ratio < 1.0 and decel_ratio > accel_ratio:
+                transition_points.append((decel_ratio, float(cruise[index])))
+
+            transition_points.append((1.0, float(exit_feedrate[index]) if decel_ratio < 1.0 else float(cruise[index])))
+
+        last_ratio = 0.0
+        for ratio, actual_feedrate in transition_points:
+            if ratio <= last_ratio:
+                continue
+            point = end if ratio >= 1.0 else start + ((end - start) * ratio)
+            split_points.append(point.astype(numpy.float32, copy=False))
+            split_line_types.append(flat_line_types[index])
+            split_line_widths.append(flat_line_widths[index])
+            split_line_thicknesses.append(flat_line_thicknesses[index])
+            split_line_feedrates.append(flat_line_feedrates[index])
+            split_actual_feedrates.append(actual_feedrate)
+            last_ratio = ratio
+
+    return (
+        numpy.asarray(split_points, dtype=numpy.float32),
+        numpy.asarray(split_line_types, dtype=line_types.dtype).reshape((-1, 1)),
+        numpy.asarray(split_line_widths, dtype=numpy.float32).reshape((-1, 1)),
+        numpy.asarray(split_line_thicknesses, dtype=numpy.float32).reshape((-1, 1)),
+        numpy.asarray(split_line_feedrates, dtype=numpy.float32).reshape((-1, 1)),
+        numpy.asarray(split_actual_feedrates, dtype=numpy.float32).reshape((-1, 1)),
+    )
+
+
+def _array_has_length(values: numpy.ndarray, segment_count: int) -> bool:
+    return values.size == 1 or values.size == segment_count
+
+
+def _expand_array(values: numpy.ndarray, segment_count: int) -> numpy.ndarray:
+    if values.size == segment_count:
+        return values
+    if values.size == 1:
+        return numpy.repeat(values, segment_count)
+    raise ValueError("Actual speed profile array length does not match path segment count")
+
+
+def _distance_to_ratio(distance: float, segment_length: float) -> float:
+    if segment_length <= 0.0:
+        return 1.0
+    return max(0.0, min(1.0, distance / segment_length))

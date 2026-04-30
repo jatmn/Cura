@@ -37,7 +37,8 @@ class LayerPolygon:
                                                    numpy.arange(__number_of_types) == MoveWhileUnretractingType)
 
     def __init__(self, extruder: int, line_types: numpy.ndarray, data: numpy.ndarray,
-                 line_widths: numpy.ndarray, line_thicknesses: numpy.ndarray, line_feedrates: numpy.ndarray) -> None:
+                 line_widths: numpy.ndarray, line_thicknesses: numpy.ndarray, line_feedrates: numpy.ndarray,
+                 line_actual_feedrates: Optional[numpy.ndarray] = None) -> None:
         """LayerPolygon, used in ProcessSlicedLayersJob
 
         :param extruder: The position of the extruder
@@ -45,7 +46,8 @@ class LayerPolygon:
         :param data: new_points
         :param line_widths: array with line widths
         :param line_thicknesses: array with type as index and thickness as value
-        :param line_feedrates: array with line feedrates
+        :param line_feedrates: array with commanded line feedrates
+        :param line_actual_feedrates: array with estimated actual line feedrates
         """
 
         self._extruder = extruder
@@ -60,6 +62,7 @@ class LayerPolygon:
         self._line_widths = line_widths
         self._line_thicknesses = line_thicknesses
         self._line_feedrates = line_feedrates
+        self._line_actual_feedrates = line_actual_feedrates if line_actual_feedrates is not None else line_feedrates
 
         self._vertex_begin = 0
         self._vertex_end = 0
@@ -102,7 +105,7 @@ class LayerPolygon:
 
     def build(self, vertex_offset: int, index_offset: int, vertices: numpy.ndarray,
               colors: numpy.ndarray, line_dimensions: numpy.ndarray, feedrates: numpy.ndarray,
-              extruders: numpy.ndarray, line_types: numpy.ndarray, indices: numpy.ndarray) -> None:
+              actual_feedrates: numpy.ndarray, extruders: numpy.ndarray, line_types: numpy.ndarray, indices: numpy.ndarray) -> None:
         """Set all the arrays provided by the function caller, representing the LayerPolygon
 
         The arrays are either by vertex or by indices.
@@ -113,6 +116,7 @@ class LayerPolygon:
         :param colors: vertex numpy array to be filled
         :param line_dimensions: vertex numpy array to be filled
         :param feedrates: vertex numpy array to be filled
+        :param actual_feedrates: vertex numpy array to be filled
         :param extruders: vertex numpy array to be filled
         :param line_types: vertex numpy array to be filled
         :param indices: index numpy array to be filled
@@ -150,6 +154,7 @@ class LayerPolygon:
 
         # Create an array with feedrates for each line
         feedrates[self._vertex_begin:self._vertex_end] = numpy.tile(self._line_feedrates, (1, 2)).reshape((-1, 1))[needed_points_list.ravel()][:, 0]
+        actual_feedrates[self._vertex_begin:self._vertex_end] = numpy.tile(self._line_actual_feedrates, (1, 2)).reshape((-1, 1))[needed_points_list.ravel()][:, 0]
 
         extruders[self._vertex_begin:self._vertex_end] = self._extruder
 
@@ -218,6 +223,10 @@ class LayerPolygon:
     @property
     def lineFeedrates(self):
         return self._line_feedrates
+
+    @property
+    def lineActualFeedrates(self):
+        return self._line_actual_feedrates
 
     @property
     def jumpMask(self):

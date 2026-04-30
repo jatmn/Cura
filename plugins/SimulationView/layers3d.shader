@@ -8,6 +8,8 @@ vertex41core =
     uniform lowp float u_active_extruder;
     uniform lowp float u_max_feedrate;
     uniform lowp float u_min_feedrate;
+    uniform lowp float u_max_actual_feedrate;
+    uniform lowp float u_min_actual_feedrate;
     uniform lowp float u_max_thickness;
     uniform lowp float u_min_thickness;
     uniform lowp float u_max_line_width;
@@ -32,6 +34,7 @@ vertex41core =
     in highp float a_prev_line_type;
     in highp float a_line_type;
     in highp float a_feedrate;
+    in highp float a_actual_feedrate;
     in highp float a_thickness;
 
     out lowp vec4 v_color;
@@ -167,6 +170,9 @@ vertex41core =
             case 5:  // "Flow"
                 float flow_rate =  a_line_dim.x * a_line_dim.y * a_feedrate;
                 v_color = flowRateGradientColor(flow_rate, u_min_flow_rate, u_max_flow_rate);
+                break;
+            case 6:  // "Actual Speed"
+                v_color = feedrateGradientColor(a_actual_feedrate, u_min_actual_feedrate, u_max_actual_feedrate);
                 break;
         }
 
@@ -459,6 +465,8 @@ u_show_starts = 1
 
 u_min_feedrate = 0
 u_max_feedrate = 1
+u_min_actual_feedrate = 0
+u_max_actual_feedrate = 1
 
 u_min_thickness = 0
 u_max_thickness = 1
@@ -484,4 +492,5 @@ a_material_color = material_color
 a_prev_line_type = prev_line_type
 a_line_type = line_type
 a_feedrate = feedrate
+a_actual_feedrate = actual_feedrate
 a_thickness = thickness
