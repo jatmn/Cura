@@ -619,6 +619,13 @@ Cura.ExpandableComponent
             border.width: UM.Theme.getSize("default_lining").width
             border.color: UM.Theme.getColor("lining")
 
+            property bool showActualSpeedHoverValue: false
+            property real actualSpeedHoverX: 0
+            readonly property real actualSpeedMinimum: parseFloat(UM.SimulationView.minActualFeedrate)
+            readonly property real actualSpeedMaximum: parseFloat(UM.SimulationView.maxActualFeedrate)
+            readonly property real actualSpeedHoverRatio: Math.max(0, Math.min(1, actualSpeedHoverX / Math.max(1, width)))
+            readonly property real actualSpeedHoverValue: actualSpeedMinimum + actualSpeedHoverRatio * (actualSpeedMaximum - actualSpeedMinimum)
+
             gradient: Gradient
             {
                 orientation: Gradient.Horizontal
@@ -641,6 +648,53 @@ Cura.ExpandableComponent
                 {
                     position: 1.0
                     color: Qt.rgba(1, 0.5, 0, 1)
+                }
+            }
+
+            Rectangle
+            {
+                id: actualSpeedHoverMarker
+                visible: feedrateGradient.showActualSpeedHoverValue && viewSettings.show_actual_feedrate_gradient
+                x: Math.max(0, Math.min(parent.width - width, feedrateGradient.actualSpeedHoverX - width / 2))
+                y: 0
+                width: UM.Theme.getSize("default_lining").width
+                height: parent.height
+                color: UM.Theme.getColor("setting_control_text")
+            }
+
+            MouseArea
+            {
+                id: actualSpeedHoverArea
+                anchors.fill: parent
+                hoverEnabled: true
+                acceptedButtons: Qt.NoButton
+                enabled: viewSettings.show_actual_feedrate_gradient
+
+                onEntered:
+                {
+                    feedrateGradient.showActualSpeedHoverValue = true;
+                    feedrateGradient.actualSpeedHoverX = actualSpeedHoverArea.mouseX;
+                }
+
+                onPositionChanged:
+                {
+                    feedrateGradient.actualSpeedHoverX = mouse.x;
+                }
+
+                onExited:
+                {
+                    feedrateGradient.showActualSpeedHoverValue = false;
+                }
+
+                UM.ToolTip
+                {
+                    id: actualSpeedTooltip
+                    tooltipText: feedrateGradient.actualSpeedHoverValue.toFixed(2) + " mm/s"
+                    targetPoint: Qt.point(
+                        feedrateGradient.x + feedrateGradient.actualSpeedHoverX,
+                        feedrateGradient.y + Math.round(feedrateGradient.height / 2)
+                    )
+                    visible: feedrateGradient.showActualSpeedHoverValue
                 }
             }
         }
