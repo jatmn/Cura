@@ -57,6 +57,28 @@ def _boolPreference(value) -> bool:
     return bool(value)
 
 
+def _weighted_percentile(values: numpy.ndarray, weights: numpy.ndarray, percentile: float) -> float:
+    if values.size == 0:
+        raise ValueError("Cannot calculate a percentile of an empty array")
+
+    flat_values = values.reshape((-1,)).astype(numpy.float64, copy = False)
+    flat_weights = weights.reshape((-1,)).astype(numpy.float64, copy = False)
+    positive_mask = flat_weights > 0.0
+    if positive_mask.any():
+        flat_values = flat_values[positive_mask]
+        flat_weights = flat_weights[positive_mask]
+
+    if flat_values.size == 0:
+        raise ValueError("Cannot calculate a weighted percentile without positive weights")
+
+    ordered_indices = numpy.argsort(flat_values, kind = "mergesort")
+    ordered_values = flat_values[ordered_indices]
+    ordered_weights = flat_weights[ordered_indices]
+    cumulative_weights = numpy.cumsum(ordered_weights)
+    threshold = max(0.0, min(1.0, percentile)) * cumulative_weights[-1]
+    return float(ordered_values[numpy.searchsorted(cumulative_weights, threshold, side = "left")])
+
+
 class SimulationView(CuraView):
     """The preview layer view. It is used to display g-code paths."""
 
@@ -705,7 +727,8 @@ class SimulationView(CuraView):
         self._min_flow_rate = sys.float_info.max
         self._max_flow_rate = sys.float_info.min
         self._cumulative_line_duration = []
-
+        actual_speed_feedrate_samples = []
+        actual_speed_weight_samples = []
         # The colour scheme is only influenced by the visible lines, so filter the lines by if they should be visible.
         visible_line_types = []
         if self.getShowSkin():  # Actually "shell".
@@ -768,12 +791,12 @@ class SimulationView(CuraView):
                     visible_linewidths_with_extrusion = numpy.take(polyline.lineWidths, visible_indices_with_extrusion)
                     visible_thicknesses = numpy.take(polyline.lineThicknesses, visible_indices)
                     visible_thicknesses_with_extrusion = numpy.take(polyline.lineThicknesses, visible_indices_with_extrusion)
+                    speed_expectations = commanded_speeds_by_extruder.get(
+                        polyline.extruder,
+                        commanded_speeds_by_extruder.get(-1, {}),
+                    )
 
                     if visible_indices_with_extrusion.size != 0:
-                        speed_expectations = commanded_speeds_by_extruder.get(
-                            polyline.extruder,
-                            commanded_speeds_by_extruder.get(-1, {}),
-                        )
                         sane_speed_mask = numpy.ones(visible_feedrates_with_extrusion.shape, dtype = bool)
                         for speed_index, line_type in enumerate(visible_types_with_extrusion.reshape((-1,))):
                             expected_speed = float(speed_expectations.get(int(line_type), 0.0))
@@ -787,6 +810,40 @@ class SimulationView(CuraView):
                             visible_feedrates_with_extrusion = visible_feedrates_with_extrusion[sane_speed_mask]
                             visible_linewidths_with_extrusion = visible_linewidths_with_extrusion[sane_speed_mask]
                             visible_thicknesses_with_extrusion = visible_thicknesses_with_extrusion[sane_speed_mask]
+
+                    actual_speed_limit_indices = feedrate_limit_indices
+                    if actual_speed_limit_indices.size != 0:
+                        actual_speed_limit_types = numpy.take(polyline.types, actual_speed_limit_indices)
+                        actual_speed_expected = numpy.empty(actual_speed_limit_indices.shape, dtype = numpy.float32)
+                        for speed_index, line_type in enumerate(actual_speed_limit_types.reshape((-1,))):
+                            actual_speed_expected[speed_index] = float(speed_expectations.get(int(line_type), 0.0))
+
+                        actual_speed_max_allowed = numpy.where(
+                            actual_speed_expected > 0.0,
+                            numpy.maximum(actual_speed_expected * 2.0, actual_speed_expected + 50.0),
+                            numpy.inf,
+                        )
+                        actual_speed_lengths = numpy.take(polyline.lineLengths, actual_speed_limit_indices)
+
+                        if polyline.lineActualFeedrates.size == len(polyline.data):
+                            actual_speed_feedrates = numpy.column_stack((
+                                numpy.take(polyline.lineActualFeedrates, actual_speed_limit_indices).reshape((-1,)),
+                                numpy.take(polyline.lineActualFeedrates, actual_speed_limit_indices + 1).reshape((-1,)),
+                            )).reshape((-1,))
+                            actual_speed_weights = numpy.repeat(actual_speed_lengths / 2.0, 2)
+                            actual_speed_allowed = numpy.repeat(actual_speed_max_allowed, 2)
+                        else:
+                            actual_speed_feedrates = numpy.take(polyline.lineActualFeedrates, actual_speed_limit_indices)
+                            actual_speed_weights = actual_speed_lengths
+                            actual_speed_allowed = actual_speed_max_allowed
+
+                        sane_actual_speed_mask = numpy.logical_and(
+                            actual_speed_feedrates >= 0.0,
+                            actual_speed_feedrates <= actual_speed_allowed,
+                        )
+                        if sane_actual_speed_mask.any():
+                            actual_speed_feedrate_samples.append(actual_speed_feedrates[sane_actual_speed_mask].reshape((-1,)))
+                            actual_speed_weight_samples.append(actual_speed_weights[sane_actual_speed_mask].reshape((-1,)))
 
                     self._max_feedrate = max(float(visible_feedrates.max()), self._max_feedrate)
                     if visible_feedrates_with_extrusion.size != 0:
@@ -802,6 +859,18 @@ class SimulationView(CuraView):
                     except ValueError:
                         # Sometimes, when importing a GCode the line thicknesses are zero and so the minimum (avoiding the zero) can't be calculated.
                         Logger.log("w", "Min thickness can't be calculated because all the values are zero")
+
+        if actual_speed_feedrate_samples:
+            combined_feedrates = numpy.concatenate(actual_speed_feedrate_samples)
+            combined_weights = numpy.concatenate(actual_speed_weight_samples)
+            actual_speed_min = _weighted_percentile(combined_feedrates, combined_weights, 0.01)
+            actual_speed_max = _weighted_percentile(combined_feedrates, combined_weights, 0.99)
+            if actual_speed_max <= actual_speed_min:
+                actual_speed_min = float(combined_feedrates.min())
+                actual_speed_max = float(combined_feedrates.max())
+
+            self._min_actual_feedrate = actual_speed_min
+            self._max_actual_feedrate = actual_speed_max
 
         if old_min_feedrate != self._min_feedrate or old_max_feedrate != self._max_feedrate \
                 or old_min_actual_feedrate != self._min_actual_feedrate or old_max_actual_feedrate != self._max_actual_feedrate \

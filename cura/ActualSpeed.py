@@ -11,7 +11,10 @@ from cura.LayerPolygon import LayerPolygon
 
 DEFAULT_PRINT_ACCELERATION = 500.0
 DEFAULT_TRAVEL_ACCELERATION = 5000.0
-MAX_PLANNER_RAMP_SPLITS = 1
+MAX_PLANNER_RAMP_SPLITS = 16
+TARGET_PLANNER_RAMP_SPLIT_MM = 0.1
+MIN_VISIBLE_ACTUAL_SPEED_RAMP_MM = 1.2
+MIN_VISIBLE_SKIN_ACTUAL_SPEED_RAMP_MM = 2.4
 # Credit: this color-scheme concept follows OrcaSlicer/PrusaSlicer's
 # "Actual Speed" preview. OrcaSlicer's integration came through Andrew Sun's
 # libvgcode port from PrusaSlicer, whose libvgcode work credits Prusa Research,
@@ -229,26 +232,36 @@ def split_segments_by_actual_speed_profile(
             decel_distance = _clamp_distance(float(decelerate_after[index]), length)
             if decel_distance < accel_distance:
                 decel_distance = accel_distance
+            visual_accel_distance, visual_decel_distance = _expand_visual_transition_distances(
+                accel_distance,
+                decel_distance,
+                length,
+                int(flat_line_types[index]),
+                float(flat_line_widths[index]),
+                float(entry[index]),
+                float(cruise[index]),
+                float(exit_feedrate[index]),
+            )
 
             _append_speed_span(
                 transition_points,
                 0.0,
-                accel_distance,
+                visual_accel_distance,
                 length,
                 float(entry[index]),
                 float(cruise[index]),
             )
             _append_speed_span(
                 transition_points,
-                accel_distance,
-                decel_distance,
+                visual_accel_distance,
+                visual_decel_distance,
                 length,
                 float(cruise[index]),
                 float(cruise[index]),
             )
             _append_speed_span(
                 transition_points,
-                decel_distance,
+                visual_decel_distance,
                 length,
                 length,
                 float(cruise[index]),
@@ -315,6 +328,37 @@ def _clamp_distance(distance: float, segment_length: float) -> float:
     return max(0.0, min(segment_length, distance))
 
 
+def _expand_visual_transition_distances(
+    accel_distance: float,
+    decel_distance: float,
+    segment_length: float,
+    line_type: int,
+    line_width: float,
+    entry_speed: float,
+    cruise_speed: float,
+    exit_speed: float,
+) -> Tuple[float, float]:
+    if segment_length <= 0.0:
+        return 0.0, 0.0
+
+    minimum_ramp_length = MIN_VISIBLE_SKIN_ACTUAL_SPEED_RAMP_MM if line_type == LayerPolygon.SkinType else MIN_VISIBLE_ACTUAL_SPEED_RAMP_MM
+    visual_ramp_length = max(minimum_ramp_length, (line_width * 4.0) if line_width > 0.0 else 0.0)
+    accel_span = accel_distance
+    decel_span = segment_length - decel_distance
+    if abs(cruise_speed - entry_speed) > 1e-5:
+        accel_span = max(accel_span, visual_ramp_length)
+    if abs(cruise_speed - exit_speed) > 1e-5:
+        decel_span = max(decel_span, visual_ramp_length)
+
+    total_transition_span = accel_span + decel_span
+    if total_transition_span > segment_length:
+        scale = segment_length / total_transition_span
+        accel_span *= scale
+        decel_span *= scale
+
+    return _clamp_distance(accel_span, segment_length), _clamp_distance(segment_length - decel_span, segment_length)
+
+
 def _append_speed_span(
     transition_points,
     start_distance: float,
@@ -327,8 +371,18 @@ def _append_speed_span(
     if span_length <= 0.0:
         return
 
-    sample_count = MAX_PLANNER_RAMP_SPLITS
+    speed_delta = abs(end_speed - start_speed)
+    if speed_delta <= 1e-5:
+        sample_count = 1
+    else:
+        sample_count = max(1, min(MAX_PLANNER_RAMP_SPLITS, int(math.ceil(span_length / TARGET_PLANNER_RAMP_SPLIT_MM))))
     for sample_index in range(sample_count):
-        sample_end = start_distance + span_length * ((sample_index + 1) / sample_count)
-        sample_end_speed = start_speed + ((end_speed - start_speed) * ((sample_index + 1) / sample_count))
+        sample_ratio = (sample_index + 1) / sample_count
+        sample_end = start_distance + span_length * sample_ratio
+        if speed_delta <= 1e-5:
+            sample_end_speed = start_speed
+        else:
+            # Under constant acceleration, speed^2 varies linearly with distance.
+            speed_squared = (start_speed * start_speed) + (((end_speed * end_speed) - (start_speed * start_speed)) * sample_ratio)
+            sample_end_speed = math.sqrt(max(0.0, speed_squared))
         transition_points.append((_distance_to_ratio(sample_end, segment_length), sample_end_speed))
