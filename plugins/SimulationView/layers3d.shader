@@ -46,10 +46,12 @@ vertex41core =
     out highp mat4 v_extruder_opacity;
     out float v_prev_line_type;
     out float v_line_type;
+    out float v_actual_feedrate;
 
     out lowp vec4 f_color;
     out highp vec3 f_vertex;
     out highp vec3 f_normal;
+    out float f_actual_feedrate;
 
     vec4 feedrateGradientColor(float abs_value, float min_value, float max_value)
     {
@@ -182,12 +184,14 @@ vertex41core =
         v_extruder = int(a_extruder);
         v_prev_line_type = a_prev_line_type;
         v_line_type = a_line_type;
+        v_actual_feedrate = a_actual_feedrate;
         v_extruder_opacity = u_extruder_opacity;
 
         // for testing without geometry shader
         f_color = v_color;
         f_vertex = v_vertex;
         f_normal = v_normal;
+        f_actual_feedrate = a_actual_feedrate;
     }
 
 geometry41core =
@@ -204,6 +208,7 @@ geometry41core =
     uniform int u_show_skin;
     uniform int u_show_infill;
     uniform int u_show_starts;
+    uniform lowp int u_layer_view_type;
 
     layout(lines) in;
     layout(triangle_strip, max_vertices = 40) out;
@@ -216,16 +221,19 @@ geometry41core =
     in mat4 v_extruder_opacity[];
     in float v_prev_line_type[];
     in float v_line_type[];
+    in float v_actual_feedrate[];
 
     out vec4 f_color;
     out vec3 f_normal;
     out vec3 f_vertex;
+    out float f_actual_feedrate;
 
     // Set the set of variables and EmitVertex
-    void myEmitVertex(vec3 vertex, vec4 color, vec3 normal, vec4 pos) {
+    void myEmitVertex(vec3 vertex, vec4 color, vec3 normal, vec4 pos, float actual_feedrate) {
         f_vertex = vertex;
         f_color = color;
         f_normal = normal;
+        f_actual_feedrate = actual_feedrate;
         gl_Position = pos;
         EmitVertex();
     }
@@ -247,6 +255,10 @@ geometry41core =
 
         float size_x;
         float size_y;
+        vec4 start_color = u_layer_view_type == 6 ? v_color[0] : v_color[1];
+        vec4 end_color = v_color[1];
+        float start_actual_feedrate = v_actual_feedrate[0];
+        float end_actual_feedrate = v_actual_feedrate[1];
 
         if ((v_extruder_opacity[0][int(mod(v_extruder[0], 4))][v_extruder[0] / 4] == 0.0) &&
             (v_line_type[0] != 8) && (v_line_type[0] != 9) && (v_line_type[0] != 12) && (v_line_type[0] != 13)) {
@@ -315,19 +327,19 @@ geometry41core =
             vec4 vb_up = viewProjectionMatrix * (gl_in[1].gl_Position + g_vertex_offset_horz + g_vertex_offset_vert);
 
             // Travels: flat plane with pointy ends
-            myEmitVertex(v_vertex[0], v_color[1], g_vertex_normal_vert, va_head);
-            myEmitVertex(v_vertex[0], v_color[1], g_vertex_normal_vert, va_down);
-            myEmitVertex(v_vertex[0], v_color[1], g_vertex_normal_vert, va_up);
-            myEmitVertex(v_vertex[1], v_color[1], g_vertex_normal_vert, vb_down);
-            myEmitVertex(v_vertex[1], v_color[1], g_vertex_normal_vert, vb_up);
-            myEmitVertex(v_vertex[1], v_color[1], g_vertex_normal_vert, vb_head);
+            myEmitVertex(v_vertex[0], start_color, g_vertex_normal_vert, va_head, start_actual_feedrate);
+            myEmitVertex(v_vertex[0], start_color, g_vertex_normal_vert, va_down, start_actual_feedrate);
+            myEmitVertex(v_vertex[0], start_color, g_vertex_normal_vert, va_up, start_actual_feedrate);
+            myEmitVertex(v_vertex[1], end_color, g_vertex_normal_vert, vb_down, end_actual_feedrate);
+            myEmitVertex(v_vertex[1], end_color, g_vertex_normal_vert, vb_up, end_actual_feedrate);
+            myEmitVertex(v_vertex[1], end_color, g_vertex_normal_vert, vb_head, end_actual_feedrate);
             //And reverse so that the line is also visible from the back side.
-            myEmitVertex(v_vertex[1], v_color[1], g_vertex_normal_vert, vb_up);
-            myEmitVertex(v_vertex[1], v_color[1], g_vertex_normal_vert, vb_down);
-            myEmitVertex(v_vertex[0], v_color[1], g_vertex_normal_vert, va_up);
-            myEmitVertex(v_vertex[0], v_color[1], g_vertex_normal_vert, va_down);
-            myEmitVertex(v_vertex[0], v_color[1], g_vertex_normal_vert, va_head);
-            myEmitVertex(v_vertex[0], v_color[1], g_vertex_normal_vert, va_up);
+            myEmitVertex(v_vertex[1], end_color, g_vertex_normal_vert, vb_up, end_actual_feedrate);
+            myEmitVertex(v_vertex[1], end_color, g_vertex_normal_vert, vb_down, end_actual_feedrate);
+            myEmitVertex(v_vertex[0], start_color, g_vertex_normal_vert, va_up, start_actual_feedrate);
+            myEmitVertex(v_vertex[0], start_color, g_vertex_normal_vert, va_down, start_actual_feedrate);
+            myEmitVertex(v_vertex[0], start_color, g_vertex_normal_vert, va_head, start_actual_feedrate);
+            myEmitVertex(v_vertex[0], start_color, g_vertex_normal_vert, va_up, start_actual_feedrate);
 
             EndPrimitive();
         } else {
@@ -343,46 +355,46 @@ geometry41core =
             vec4 vb_head   = viewProjectionMatrix * (gl_in[1].gl_Position + g_vertex_offset_horz_head); //Line end, tip.
 
             // All normal lines are rendered as 3d tubes.
-            myEmitVertex(v_vertex[0], v_color[1], -g_vertex_normal_horz, va_m_horz);
-            myEmitVertex(v_vertex[1], v_color[1], -g_vertex_normal_horz, vb_m_horz);
-            myEmitVertex(v_vertex[0], v_color[1], g_vertex_normal_vert, va_p_vert);
-            myEmitVertex(v_vertex[1], v_color[1], g_vertex_normal_vert, vb_p_vert);
-            myEmitVertex(v_vertex[0], v_color[1], g_vertex_normal_horz, va_p_horz);
-            myEmitVertex(v_vertex[1], v_color[1], g_vertex_normal_horz, vb_p_horz);
-            myEmitVertex(v_vertex[0], v_color[1], -g_vertex_normal_vert, va_m_vert);
-            myEmitVertex(v_vertex[1], v_color[1], -g_vertex_normal_vert, vb_m_vert);
-            myEmitVertex(v_vertex[0], v_color[1], -g_vertex_normal_horz, va_m_horz);
-            myEmitVertex(v_vertex[1], v_color[1], -g_vertex_normal_horz, vb_m_horz);
+            myEmitVertex(v_vertex[0], start_color, -g_vertex_normal_horz, va_m_horz, start_actual_feedrate);
+            myEmitVertex(v_vertex[1], end_color, -g_vertex_normal_horz, vb_m_horz, end_actual_feedrate);
+            myEmitVertex(v_vertex[0], start_color, g_vertex_normal_vert, va_p_vert, start_actual_feedrate);
+            myEmitVertex(v_vertex[1], end_color, g_vertex_normal_vert, vb_p_vert, end_actual_feedrate);
+            myEmitVertex(v_vertex[0], start_color, g_vertex_normal_horz, va_p_horz, start_actual_feedrate);
+            myEmitVertex(v_vertex[1], end_color, g_vertex_normal_horz, vb_p_horz, end_actual_feedrate);
+            myEmitVertex(v_vertex[0], start_color, -g_vertex_normal_vert, va_m_vert, start_actual_feedrate);
+            myEmitVertex(v_vertex[1], end_color, -g_vertex_normal_vert, vb_m_vert, end_actual_feedrate);
+            myEmitVertex(v_vertex[0], start_color, -g_vertex_normal_horz, va_m_horz, start_actual_feedrate);
+            myEmitVertex(v_vertex[1], end_color, -g_vertex_normal_horz, vb_m_horz, end_actual_feedrate);
 
             EndPrimitive();
 
             // left side
-            myEmitVertex(v_vertex[0], v_color[1], -g_vertex_normal_horz, va_m_horz);
-            myEmitVertex(v_vertex[0], v_color[1], g_vertex_normal_vert, va_p_vert);
-            myEmitVertex(v_vertex[0], v_color[1], -g_vertex_normal_horz_head, va_head);
-            myEmitVertex(v_vertex[0], v_color[1], g_vertex_normal_horz, va_p_horz);
+            myEmitVertex(v_vertex[0], start_color, -g_vertex_normal_horz, va_m_horz, start_actual_feedrate);
+            myEmitVertex(v_vertex[0], start_color, g_vertex_normal_vert, va_p_vert, start_actual_feedrate);
+            myEmitVertex(v_vertex[0], start_color, -g_vertex_normal_horz_head, va_head, start_actual_feedrate);
+            myEmitVertex(v_vertex[0], start_color, g_vertex_normal_horz, va_p_horz, start_actual_feedrate);
 
             EndPrimitive();
 
-            myEmitVertex(v_vertex[0], v_color[1], g_vertex_normal_horz, va_p_horz);
-            myEmitVertex(v_vertex[0], v_color[1], -g_vertex_normal_vert, va_m_vert);
-            myEmitVertex(v_vertex[0], v_color[1], -g_vertex_normal_horz_head, va_head);
-            myEmitVertex(v_vertex[0], v_color[1], -g_vertex_normal_horz, va_m_horz);
+            myEmitVertex(v_vertex[0], start_color, g_vertex_normal_horz, va_p_horz, start_actual_feedrate);
+            myEmitVertex(v_vertex[0], start_color, -g_vertex_normal_vert, va_m_vert, start_actual_feedrate);
+            myEmitVertex(v_vertex[0], start_color, -g_vertex_normal_horz_head, va_head, start_actual_feedrate);
+            myEmitVertex(v_vertex[0], start_color, -g_vertex_normal_horz, va_m_horz, start_actual_feedrate);
 
             EndPrimitive();
 
             // right side
-            myEmitVertex(v_vertex[1], v_color[1], g_vertex_normal_horz, vb_p_horz);
-            myEmitVertex(v_vertex[1], v_color[1], g_vertex_normal_vert, vb_p_vert);
-            myEmitVertex(v_vertex[1], v_color[1], g_vertex_normal_horz_head, vb_head);
-            myEmitVertex(v_vertex[1], v_color[1], -g_vertex_normal_horz, vb_m_horz);
+            myEmitVertex(v_vertex[1], end_color, g_vertex_normal_horz, vb_p_horz, end_actual_feedrate);
+            myEmitVertex(v_vertex[1], end_color, g_vertex_normal_vert, vb_p_vert, end_actual_feedrate);
+            myEmitVertex(v_vertex[1], end_color, g_vertex_normal_horz_head, vb_head, end_actual_feedrate);
+            myEmitVertex(v_vertex[1], end_color, -g_vertex_normal_horz, vb_m_horz, end_actual_feedrate);
 
             EndPrimitive();
 
-            myEmitVertex(v_vertex[1], v_color[1], -g_vertex_normal_horz, vb_m_horz);
-            myEmitVertex(v_vertex[1], v_color[1], -g_vertex_normal_vert, vb_m_vert);
-            myEmitVertex(v_vertex[1], v_color[1], g_vertex_normal_horz_head, vb_head);
-            myEmitVertex(v_vertex[1], v_color[1], g_vertex_normal_horz, vb_p_horz);
+            myEmitVertex(v_vertex[1], end_color, -g_vertex_normal_horz, vb_m_horz, end_actual_feedrate);
+            myEmitVertex(v_vertex[1], end_color, -g_vertex_normal_vert, vb_m_vert, end_actual_feedrate);
+            myEmitVertex(v_vertex[1], end_color, g_vertex_normal_horz_head, vb_head, end_actual_feedrate);
+            myEmitVertex(v_vertex[1], end_color, g_vertex_normal_horz, vb_p_horz, end_actual_feedrate);
 
             EndPrimitive();
         }
@@ -394,20 +406,20 @@ geometry41core =
             float w = max(0.05, size_x);
             float h = max(0.05, size_y);
 
-            myEmitVertex(v_vertex[0] + vec3( w,  h,  w), u_starts_color, normalize(vec3( 1.0,  1.0,  1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4( w,  h,  w, 0.0))); // Front-top-left
-            myEmitVertex(v_vertex[0] + vec3(-w,  h,  w), u_starts_color, normalize(vec3(-1.0,  1.0,  1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4(-w,  h,  w, 0.0))); // Front-top-right
-            myEmitVertex(v_vertex[0] + vec3( w, -h,  w), u_starts_color, normalize(vec3( 1.0, -1.0,  1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4( w, -h,  w, 0.0))); // Front-bottom-left
-            myEmitVertex(v_vertex[0] + vec3(-w, -h,  w), u_starts_color, normalize(vec3(-1.0, -1.0,  1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4(-w, -h,  w, 0.0))); // Front-bottom-right
-            myEmitVertex(v_vertex[0] + vec3(-w, -h, -w), u_starts_color, normalize(vec3(-1.0, -1.0, -1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4(-w, -h, -w, 0.0))); // Back-bottom-right
-            myEmitVertex(v_vertex[0] + vec3(-w,  h,  w), u_starts_color, normalize(vec3(-1.0,  1.0,  1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4(-w,  h,  w, 0.0))); // Front-top-right
-            myEmitVertex(v_vertex[0] + vec3(-w,  h, -w), u_starts_color, normalize(vec3(-1.0,  1.0, -1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4(-w,  h, -w, 0.0))); // Back-top-right
-            myEmitVertex(v_vertex[0] + vec3( w,  h,  w), u_starts_color, normalize(vec3( 1.0,  1.0,  1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4( w,  h,  w, 0.0))); // Front-top-left
-            myEmitVertex(v_vertex[0] + vec3( w,  h, -w), u_starts_color, normalize(vec3( 1.0,  1.0, -1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4( w,  h, -w, 0.0))); // Back-top-left
-            myEmitVertex(v_vertex[0] + vec3( w, -h,  w), u_starts_color, normalize(vec3( 1.0, -1.0,  1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4( w, -h,  w, 0.0))); // Front-bottom-left
-            myEmitVertex(v_vertex[0] + vec3( w, -h, -w), u_starts_color, normalize(vec3( 1.0, -1.0, -1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4( w, -h, -w, 0.0))); // Back-bottom-left
-            myEmitVertex(v_vertex[0] + vec3(-w, -h, -w), u_starts_color, normalize(vec3(-1.0, -1.0, -1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4(-w, -h, -w, 0.0))); // Back-bottom-right
-            myEmitVertex(v_vertex[0] + vec3( w,  h, -w), u_starts_color, normalize(vec3( 1.0,  1.0, -1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4( w,  h, -w, 0.0))); // Back-top-left
-            myEmitVertex(v_vertex[0] + vec3(-w,  h, -w), u_starts_color, normalize(vec3(-1.0,  1.0, -1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4(-w,  h, -w, 0.0))); // Back-top-right
+            myEmitVertex(v_vertex[0] + vec3( w,  h,  w), u_starts_color, normalize(vec3( 1.0,  1.0,  1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4( w,  h,  w, 0.0)), start_actual_feedrate); // Front-top-left
+            myEmitVertex(v_vertex[0] + vec3(-w,  h,  w), u_starts_color, normalize(vec3(-1.0,  1.0,  1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4(-w,  h,  w, 0.0)), start_actual_feedrate); // Front-top-right
+            myEmitVertex(v_vertex[0] + vec3( w, -h,  w), u_starts_color, normalize(vec3( 1.0, -1.0,  1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4( w, -h,  w, 0.0)), start_actual_feedrate); // Front-bottom-left
+            myEmitVertex(v_vertex[0] + vec3(-w, -h,  w), u_starts_color, normalize(vec3(-1.0, -1.0,  1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4(-w, -h,  w, 0.0)), start_actual_feedrate); // Front-bottom-right
+            myEmitVertex(v_vertex[0] + vec3(-w, -h, -w), u_starts_color, normalize(vec3(-1.0, -1.0, -1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4(-w, -h, -w, 0.0)), start_actual_feedrate); // Back-bottom-right
+            myEmitVertex(v_vertex[0] + vec3(-w,  h,  w), u_starts_color, normalize(vec3(-1.0,  1.0,  1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4(-w,  h,  w, 0.0)), start_actual_feedrate); // Front-top-right
+            myEmitVertex(v_vertex[0] + vec3(-w,  h, -w), u_starts_color, normalize(vec3(-1.0,  1.0, -1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4(-w,  h, -w, 0.0)), start_actual_feedrate); // Back-top-right
+            myEmitVertex(v_vertex[0] + vec3( w,  h,  w), u_starts_color, normalize(vec3( 1.0,  1.0,  1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4( w,  h,  w, 0.0)), start_actual_feedrate); // Front-top-left
+            myEmitVertex(v_vertex[0] + vec3( w,  h, -w), u_starts_color, normalize(vec3( 1.0,  1.0, -1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4( w,  h, -w, 0.0)), start_actual_feedrate); // Back-top-left
+            myEmitVertex(v_vertex[0] + vec3( w, -h,  w), u_starts_color, normalize(vec3( 1.0, -1.0,  1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4( w, -h,  w, 0.0)), start_actual_feedrate); // Front-bottom-left
+            myEmitVertex(v_vertex[0] + vec3( w, -h, -w), u_starts_color, normalize(vec3( 1.0, -1.0, -1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4( w, -h, -w, 0.0)), start_actual_feedrate); // Back-bottom-left
+            myEmitVertex(v_vertex[0] + vec3(-w, -h, -w), u_starts_color, normalize(vec3(-1.0, -1.0, -1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4(-w, -h, -w, 0.0)), start_actual_feedrate); // Back-bottom-right
+            myEmitVertex(v_vertex[0] + vec3( w,  h, -w), u_starts_color, normalize(vec3( 1.0,  1.0, -1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4( w,  h, -w, 0.0)), start_actual_feedrate); // Back-top-left
+            myEmitVertex(v_vertex[0] + vec3(-w,  h, -w), u_starts_color, normalize(vec3(-1.0,  1.0, -1.0)), viewProjectionMatrix * (gl_in[0].gl_Position + vec4(-w,  h, -w, 0.0)), start_actual_feedrate); // Back-top-right
 
             EndPrimitive();
         }
@@ -418,26 +430,57 @@ fragment41core =
     in lowp vec4 f_color;
     in lowp vec3 f_normal;
     in lowp vec3 f_vertex;
+    in float f_actual_feedrate;
 
     out vec4 frag_color;
 
     uniform mediump vec4 u_ambientColor;
     uniform mediump vec4 u_minimumAlbedo;
     uniform highp vec3 u_lightPosition;
+    uniform lowp float u_max_actual_feedrate;
+    uniform lowp float u_min_actual_feedrate;
+    uniform lowp int u_layer_view_type;
+
+    vec4 feedrateGradientColor(float abs_value, float min_value, float max_value)
+    {
+        float value;
+        if(abs(max_value - min_value) < 0.0001)
+        {
+            value = 0.5;
+        }
+        else
+        {
+            value = (abs_value - min_value) / (max_value - min_value);
+        }
+        float red = value;
+        float green = 1.0 - abs(1.0 - 4.0 * value);
+        if (value > 0.375)
+        {
+            green = 0.5;
+        }
+        float blue = max(1.0 - 4.0 * value, 0.0);
+        return vec4(red, green, blue, 1.0);
+    }
 
     void main()
     {
-        mediump vec4 finalColor = vec4(0.0);
-        float alpha = f_color.a;
+        mediump vec4 color = f_color;
+        if (u_layer_view_type == 6)
+        {
+            color = feedrateGradientColor(f_actual_feedrate, u_min_actual_feedrate, u_max_actual_feedrate);
+        }
 
-        finalColor.rgb += f_color.rgb * 0.2 + u_minimumAlbedo.rgb;
+        mediump vec4 finalColor = vec4(0.0);
+        float alpha = color.a;
+
+        finalColor.rgb += color.rgb * 0.2 + u_minimumAlbedo.rgb;
 
         highp vec3 normal = normalize(f_normal);
         highp vec3 light_dir = normalize(u_lightPosition - f_vertex);
 
         // Diffuse Component
         highp float NdotL = clamp(dot(normal, light_dir), 0.0, 1.0);
-        finalColor += (NdotL * f_color);
+        finalColor += (NdotL * color);
         finalColor.a = alpha;  // Do not change alpha in any way
 
         frag_color = finalColor;

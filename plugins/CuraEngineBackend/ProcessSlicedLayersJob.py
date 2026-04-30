@@ -2,6 +2,8 @@
 #Cura is released under the terms of the LGPLv3 or higher.
 
 import gc
+import math
+import os
 import sys
 
 from UM.Job import Job
@@ -56,6 +58,9 @@ class ProcessSlicedLayersJob(Job):
         self._planner_actual_speed_profiles_used = 0
         self._planner_actual_speed_profiles_missing = 0
         self._planner_actual_speed_profiles_malformed = 0
+        self._debug_actual_speed_profiles = os.getenv("CURA_ACTUAL_SPEED_DEBUG_PROFILES", "").lower() in ("1", "true", "yes")
+        self._actual_speed_debug_values = {}
+        self._actual_speed_debug_samples = {}
 
     def abort(self):
         """Aborts the processing of layers.
@@ -184,7 +189,7 @@ class ProcessSlicedLayersJob(Job):
                     new_points[:, 1] = points[:, 2]
                     new_points[:, 2] = -points[:, 1]
 
-                planner_profile = self._splitByPlannerActualSpeedProfile(polygon, new_points, line_types, line_widths, line_thicknesses, line_feedrates)
+                planner_profile = self._splitByPlannerActualSpeedProfile(polygon, new_points, line_types, line_widths, line_thicknesses, line_feedrates, layer.id, p)
                 if planner_profile is not None:
                     new_points, line_types, line_widths, line_thicknesses, line_feedrates, line_actual_feedrates = planner_profile
                 else:
@@ -278,8 +283,9 @@ class ProcessSlicedLayersJob(Job):
             self._planner_actual_speed_profiles_missing,
             self._planner_actual_speed_profiles_malformed
         )
+        self._logActualSpeedProfileDebug()
 
-    def _splitByPlannerActualSpeedProfile(self, polygon, points, line_types, line_widths, line_thicknesses, line_feedrates):
+    def _splitByPlannerActualSpeedProfile(self, polygon, points, line_types, line_widths, line_thicknesses, line_feedrates, layer_id = None, path_index = None):
         required_fields = (
             "actual_entry_feedrate",
             "actual_cruise_feedrate",
@@ -305,6 +311,20 @@ class ProcessSlicedLayersJob(Job):
             actual_decelerate_after = numpy.frombuffer(polygon.actual_decelerate_after, dtype = "f4").reshape((-1, 1))
             actual_speed_profile_valid = numpy.frombuffer(polygon.actual_speed_profile_valid, dtype = "u1").reshape((-1, 1))
 
+            self._recordActualSpeedProfileDebug(
+                layer_id,
+                path_index,
+                points,
+                line_types,
+                line_feedrates,
+                actual_entry_feedrates,
+                actual_cruise_feedrates,
+                actual_exit_feedrates,
+                actual_accelerate_until,
+                actual_decelerate_after,
+                actual_speed_profile_valid,
+            )
+
             result = split_segments_by_actual_speed_profile(
                 points,
                 line_types,
@@ -327,6 +347,155 @@ class ProcessSlicedLayersJob(Job):
             self._planner_actual_speed_profiles_malformed += 1
             Logger.log("w", "Planner actual speed profile data is malformed; using estimated actual speed instead")
             return None
+
+    def _recordActualSpeedProfileDebug(
+        self,
+        layer_id,
+        path_index,
+        points,
+        line_types,
+        line_feedrates,
+        actual_entry_feedrates,
+        actual_cruise_feedrates,
+        actual_exit_feedrates,
+        actual_accelerate_until,
+        actual_decelerate_after,
+        actual_speed_profile_valid,
+    ):
+        if not self._debug_actual_speed_profiles:
+            return
+
+        segment_count = max(len(points) - 1, 0)
+        if segment_count == 0:
+            return
+
+        try:
+            valid = self._expandActualSpeedDebugArray(actual_speed_profile_valid.reshape((-1,)), segment_count).astype(numpy.uint8)
+            entry = self._expandActualSpeedDebugArray(actual_entry_feedrates.reshape((-1,)), segment_count)
+            cruise = self._expandActualSpeedDebugArray(actual_cruise_feedrates.reshape((-1,)), segment_count)
+            exit_feedrate = self._expandActualSpeedDebugArray(actual_exit_feedrates.reshape((-1,)), segment_count)
+            accelerate_until = self._expandActualSpeedDebugArray(actual_accelerate_until.reshape((-1,)), segment_count)
+            decelerate_after = self._expandActualSpeedDebugArray(actual_decelerate_after.reshape((-1,)), segment_count)
+            commanded = self._expandActualSpeedDebugArray(line_feedrates.reshape((-1,)), segment_count)
+            line_type = self._expandActualSpeedDebugArray(line_types.reshape((-1,)), segment_count)
+        except ValueError:
+            return
+
+        deltas = points[1:] - points[:-1]
+        lengths = numpy.linalg.norm(deltas, axis = 1)
+        valid_indices = numpy.where((valid != 0) & (lengths > 0.0))[0]
+        if valid_indices.size == 0:
+            return
+
+        for key, values in (
+            ("length", lengths[valid_indices]),
+            ("commanded", commanded[valid_indices]),
+            ("entry", entry[valid_indices]),
+            ("cruise", cruise[valid_indices]),
+            ("exit", exit_feedrate[valid_indices]),
+            ("accelerate_until", accelerate_until[valid_indices]),
+            ("decelerate_after", decelerate_after[valid_indices]),
+        ):
+            self._actual_speed_debug_values.setdefault(key, []).extend(float(value) for value in values)
+
+        for index in valid_indices:
+            length = float(lengths[index])
+            turn_angle = self._actualSpeedDebugTurnAngle(deltas, int(index))
+            sample = {
+                "layer": layer_id,
+                "path": path_index,
+                "segment": int(index),
+                "type": int(line_type[index]),
+                "length": length,
+                "commanded": float(commanded[index]),
+                "entry": float(entry[index]),
+                "cruise": float(cruise[index]),
+                "exit": float(exit_feedrate[index]),
+                "accelerate_until": float(accelerate_until[index]),
+                "decelerate_after": float(decelerate_after[index]),
+                "turn_angle": turn_angle,
+            }
+            self._keepActualSpeedDebugSample("shortest", sample, -length)
+            self._keepActualSpeedDebugSample("longest", sample, length)
+            self._keepActualSpeedDebugSample("sharpest_turn", sample, turn_angle)
+
+    def _logActualSpeedProfileDebug(self):
+        if not self._debug_actual_speed_profiles:
+            return
+
+        if not self._actual_speed_debug_values:
+            Logger.log("i", "Actual Speed planner debug: no valid planner profile segments were recorded")
+            return
+
+        Logger.log("i", "Actual Speed planner debug summary follows. Values are raw CuraEngine planner profile fields before preview coloring.")
+        for key in ("length", "commanded", "entry", "cruise", "exit", "accelerate_until", "decelerate_after"):
+            values = numpy.asarray(self._actual_speed_debug_values.get(key, []), dtype = numpy.float32)
+            if values.size == 0:
+                continue
+            Logger.log(
+                "i",
+                "Actual Speed planner debug %s: count=%s min=%.3f p25=%.3f median=%.3f p75=%.3f max=%.3f",
+                key,
+                values.size,
+                float(values.min()),
+                float(numpy.percentile(values, 25)),
+                float(numpy.percentile(values, 50)),
+                float(numpy.percentile(values, 75)),
+                float(values.max()),
+            )
+
+        for category in ("shortest", "longest", "sharpest_turn"):
+            samples = self._actual_speed_debug_samples.get(category, [])
+            if not samples:
+                continue
+            Logger.log("i", "Actual Speed planner debug sample category=%s", category)
+            for _, sample in samples:
+                Logger.log(
+                    "i",
+                    "  layer=%s path=%s segment=%s type=%s length=%.3f commanded=%.3f entry=%.3f cruise=%.3f exit=%.3f accel_until=%.3f decel_after=%.3f turn=%.1f",
+                    sample["layer"],
+                    sample["path"],
+                    sample["segment"],
+                    sample["type"],
+                    sample["length"],
+                    sample["commanded"],
+                    sample["entry"],
+                    sample["cruise"],
+                    sample["exit"],
+                    sample["accelerate_until"],
+                    sample["decelerate_after"],
+                    sample["turn_angle"],
+                )
+
+    def _expandActualSpeedDebugArray(self, values, segment_count):
+        if values.size == segment_count:
+            return values
+        if values.size == 1:
+            return numpy.repeat(values, segment_count)
+        raise ValueError("Actual speed debug array length does not match path segment count")
+
+    def _keepActualSpeedDebugSample(self, category, sample, score):
+        samples = self._actual_speed_debug_samples.setdefault(category, [])
+        samples.append((float(score), sample))
+        samples.sort(key = lambda item: item[0], reverse = True)
+        del samples[8:]
+
+    def _actualSpeedDebugTurnAngle(self, deltas, index):
+        angles = []
+        if index > 0:
+            angles.append(self._actualSpeedDebugAngleBetween(deltas[index - 1], deltas[index]))
+        if index + 1 < len(deltas):
+            angles.append(self._actualSpeedDebugAngleBetween(deltas[index], deltas[index + 1]))
+        return max(angles) if angles else 0.0
+
+    def _actualSpeedDebugAngleBetween(self, first, second):
+        first_length = float(numpy.linalg.norm(first))
+        second_length = float(numpy.linalg.norm(second))
+        if first_length <= 0.0 or second_length <= 0.0:
+            return 0.0
+        cosine = float(numpy.dot(first, second) / (first_length * second_length))
+        cosine = max(-1.0, min(1.0, cosine))
+        return math.degrees(math.acos(cosine))
 
     def _onActiveViewChanged(self):
         if self.isRunning():

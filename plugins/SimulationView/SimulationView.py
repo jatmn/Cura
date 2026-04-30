@@ -720,6 +720,18 @@ class SimulationView(CuraView):
             visible_line_types.append(LayerPolygon.MoveWhileRetractingType)
             visible_line_types.append(LayerPolygon.MoveWhileUnretractingType)
 
+        actual_speed_line_types = [
+            LayerPolygon.SkinType,
+            LayerPolygon.Inset0Type,
+            LayerPolygon.InsetXType,
+            LayerPolygon.InfillType,
+            LayerPolygon.PrimeTowerType,
+            LayerPolygon.SkirtType,
+            LayerPolygon.SupportType,
+            LayerPolygon.SupportInfillType,
+            LayerPolygon.SupportInterfaceType,
+        ]
+
         for node in DepthFirstIterator(self.getController().getScene().getRoot()):
             layer_data = node.callDecoration("getLayerData")
             if not layer_data:
@@ -729,24 +741,30 @@ class SimulationView(CuraView):
                 for polyline in layer_data.getLayer(layer_index).polygons:
                     is_visible = numpy.isin(polyline.types, visible_line_types)
                     visible_indices = numpy.where(is_visible)[0]
+                    actual_speed_indices = numpy.where(numpy.isin(polyline.types, actual_speed_line_types))[0]
                     visible_indicies_with_extrusion = numpy.where(numpy.isin(polyline.types, visible_line_types_with_extrusion))[0]
+                    if actual_speed_indices.size != 0:
+                        if polyline.lineActualFeedrates.size == len(polyline.data):
+                            actual_speed_point_indices = numpy.unique(numpy.concatenate((actual_speed_indices, actual_speed_indices + 1)))
+                            actual_speed_feedrates = numpy.take(polyline.lineActualFeedrates, actual_speed_point_indices)
+                        else:
+                            actual_speed_feedrates = numpy.take(polyline.lineActualFeedrates, actual_speed_indices)
+                        self._max_actual_feedrate = max(float(actual_speed_feedrates.max()), self._max_actual_feedrate)
+                        self._min_actual_feedrate = min(float(actual_speed_feedrates.min()), self._min_actual_feedrate)
                     if visible_indices.size == 0:  # No items to take maximum or minimum of.
                         continue
                     visible_feedrates = numpy.take(polyline.lineFeedrates, visible_indices)
-                    visible_actual_feedrates = numpy.take(polyline.lineActualFeedrates, visible_indices)
                     visible_feedrates_with_extrusion = numpy.take(polyline.lineFeedrates, visible_indicies_with_extrusion)
                     visible_linewidths = numpy.take(polyline.lineWidths, visible_indices)
                     visible_linewidths_with_extrusion = numpy.take(polyline.lineWidths, visible_indicies_with_extrusion)
                     visible_thicknesses = numpy.take(polyline.lineThicknesses, visible_indices)
                     visible_thicknesses_with_extrusion = numpy.take(polyline.lineThicknesses, visible_indicies_with_extrusion)
                     self._max_feedrate = max(float(visible_feedrates.max()), self._max_feedrate)
-                    self._max_actual_feedrate = max(float(visible_actual_feedrates.max()), self._max_actual_feedrate)
                     if visible_feedrates_with_extrusion.size != 0:
                         flow_rates = visible_feedrates_with_extrusion * visible_linewidths_with_extrusion * visible_thicknesses_with_extrusion
                         self._min_flow_rate = min(float(flow_rates.min()), self._min_flow_rate)
                         self._max_flow_rate = max(float(flow_rates.max()), self._max_flow_rate)
                     self._min_feedrate = min(float(visible_feedrates.min()), self._min_feedrate)
-                    self._min_actual_feedrate = min(float(visible_actual_feedrates.min()), self._min_actual_feedrate)
                     self._max_line_width = max(float(visible_linewidths.max()), self._max_line_width)
                     self._min_line_width = min(float(visible_linewidths.min()), self._min_line_width)
                     self._max_thickness = max(float(visible_thicknesses.max()), self._max_thickness)

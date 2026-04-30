@@ -154,7 +154,10 @@ class LayerPolygon:
 
         # Create an array with feedrates for each line
         feedrates[self._vertex_begin:self._vertex_end] = numpy.tile(self._line_feedrates, (1, 2)).reshape((-1, 1))[needed_points_list.ravel()][:, 0]
-        actual_feedrates[self._vertex_begin:self._vertex_end] = numpy.tile(self._line_actual_feedrates, (1, 2)).reshape((-1, 1))[needed_points_list.ravel()][:, 0]
+        if self._line_actual_feedrates.size == len(self._data):
+            actual_feedrates[self._vertex_begin:self._vertex_end] = self._line_actual_feedrates.reshape((-1, 1))[index_list, 0]
+        else:
+            actual_feedrates[self._vertex_begin:self._vertex_end] = numpy.tile(self._line_actual_feedrates, (1, 2)).reshape((-1, 1))[needed_points_list.ravel()][:, 0]
 
         extruders[self._vertex_begin:self._vertex_end] = self._extruder
 
