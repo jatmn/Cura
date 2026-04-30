@@ -29,6 +29,7 @@ from UM.View.GL.OpenGLContext import OpenGLContext
 from UM.View.GL.ShaderProgram import ShaderProgram
 
 from UM.i18n import i18nCatalog
+from cura.ActualSpeed import commanded_speed_by_line_type
 from cura.CuraView import CuraView
 from cura.LayerPolygon import LayerPolygon  # To distinguish line types.
 from cura.Scene.ConvexHullNode import ConvexHullNode
@@ -40,7 +41,7 @@ from .SimulationViewProxy import SimulationViewProxy
 import numpy
 import os.path
 
-from typing import Optional, TYPE_CHECKING, List, cast
+from typing import Dict, Optional, TYPE_CHECKING, List, cast
 
 if TYPE_CHECKING:
     from UM.Scene.SceneNode import SceneNode
@@ -48,6 +49,12 @@ if TYPE_CHECKING:
     from UM.Settings.ContainerStack import ContainerStack
 
 catalog = i18nCatalog("cura")
+
+
+def _boolPreference(value) -> bool:
+    if isinstance(value, str):
+        return value.lower() in ("1", "true", "yes", "on")
+    return bool(value)
 
 
 class SimulationView(CuraView):
@@ -720,17 +727,12 @@ class SimulationView(CuraView):
             visible_line_types.append(LayerPolygon.MoveWhileRetractingType)
             visible_line_types.append(LayerPolygon.MoveWhileUnretractingType)
 
-        actual_speed_line_types = [
-            LayerPolygon.SkinType,
-            LayerPolygon.Inset0Type,
-            LayerPolygon.InsetXType,
-            LayerPolygon.InfillType,
-            LayerPolygon.PrimeTowerType,
-            LayerPolygon.SkirtType,
-            LayerPolygon.SupportType,
-            LayerPolygon.SupportInfillType,
-            LayerPolygon.SupportInterfaceType,
-        ]
+        global_stack = self._global_container_stack or Application.getInstance().getGlobalContainerStack()
+        commanded_speeds_by_extruder: Dict[int, Dict[int, float]] = {}
+        if global_stack:
+            commanded_speeds_by_extruder[-1] = commanded_speed_by_line_type(global_stack)
+            for extruder_index, extruder_stack in enumerate(global_stack.extruderList):
+                commanded_speeds_by_extruder[extruder_index] = commanded_speed_by_line_type(extruder_stack)
 
         for node in DepthFirstIterator(self.getController().getScene().getRoot()):
             layer_data = node.callDecoration("getLayerData")
@@ -741,24 +743,51 @@ class SimulationView(CuraView):
                 for polyline in layer_data.getLayer(layer_index).polygons:
                     is_visible = numpy.isin(polyline.types, visible_line_types)
                     visible_indices = numpy.where(is_visible)[0]
-                    actual_speed_indices = numpy.where(numpy.isin(polyline.types, actual_speed_line_types))[0]
-                    visible_indicies_with_extrusion = numpy.where(numpy.isin(polyline.types, visible_line_types_with_extrusion))[0]
-                    if actual_speed_indices.size != 0:
+                    has_dimensions = numpy.logical_and(polyline.lineWidths > 0.0, polyline.lineThicknesses > 0.0)
+                    visible_indices_with_extrusion = numpy.where(
+                        numpy.logical_and(
+                            numpy.isin(polyline.types, visible_line_types_with_extrusion),
+                            has_dimensions,
+                        )
+                    )[0]
+                    if visible_indices.size != 0:
                         if polyline.lineActualFeedrates.size == len(polyline.data):
-                            actual_speed_point_indices = numpy.unique(numpy.concatenate((actual_speed_indices, actual_speed_indices + 1)))
+                            actual_speed_point_indices = numpy.unique(numpy.concatenate((visible_indices, visible_indices + 1)))
                             actual_speed_feedrates = numpy.take(polyline.lineActualFeedrates, actual_speed_point_indices)
                         else:
-                            actual_speed_feedrates = numpy.take(polyline.lineActualFeedrates, actual_speed_indices)
+                            actual_speed_feedrates = numpy.take(polyline.lineActualFeedrates, visible_indices)
                         self._max_actual_feedrate = max(float(actual_speed_feedrates.max()), self._max_actual_feedrate)
                         self._min_actual_feedrate = min(float(actual_speed_feedrates.min()), self._min_actual_feedrate)
                     if visible_indices.size == 0:  # No items to take maximum or minimum of.
                         continue
-                    visible_feedrates = numpy.take(polyline.lineFeedrates, visible_indices)
-                    visible_feedrates_with_extrusion = numpy.take(polyline.lineFeedrates, visible_indicies_with_extrusion)
+                    feedrate_limit_indices = visible_indices_with_extrusion if visible_indices_with_extrusion.size != 0 else visible_indices
+                    visible_feedrates = numpy.take(polyline.lineFeedrates, feedrate_limit_indices)
+                    visible_feedrates_with_extrusion = numpy.take(polyline.lineFeedrates, visible_indices_with_extrusion)
+                    visible_types_with_extrusion = numpy.take(polyline.types, visible_indices_with_extrusion)
                     visible_linewidths = numpy.take(polyline.lineWidths, visible_indices)
-                    visible_linewidths_with_extrusion = numpy.take(polyline.lineWidths, visible_indicies_with_extrusion)
+                    visible_linewidths_with_extrusion = numpy.take(polyline.lineWidths, visible_indices_with_extrusion)
                     visible_thicknesses = numpy.take(polyline.lineThicknesses, visible_indices)
-                    visible_thicknesses_with_extrusion = numpy.take(polyline.lineThicknesses, visible_indicies_with_extrusion)
+                    visible_thicknesses_with_extrusion = numpy.take(polyline.lineThicknesses, visible_indices_with_extrusion)
+
+                    if visible_indices_with_extrusion.size != 0:
+                        speed_expectations = commanded_speeds_by_extruder.get(
+                            polyline.extruder,
+                            commanded_speeds_by_extruder.get(-1, {}),
+                        )
+                        sane_speed_mask = numpy.ones(visible_feedrates_with_extrusion.shape, dtype = bool)
+                        for speed_index, line_type in enumerate(visible_types_with_extrusion.reshape((-1,))):
+                            expected_speed = float(speed_expectations.get(int(line_type), 0.0))
+                            if expected_speed <= 0.0:
+                                continue
+                            max_allowed_speed = max(expected_speed * 2.0, expected_speed + 50.0)
+                            sane_speed_mask[speed_index] = float(visible_feedrates_with_extrusion[speed_index]) <= max_allowed_speed
+
+                        if sane_speed_mask.any():
+                            visible_feedrates = visible_feedrates_with_extrusion[sane_speed_mask]
+                            visible_feedrates_with_extrusion = visible_feedrates_with_extrusion[sane_speed_mask]
+                            visible_linewidths_with_extrusion = visible_linewidths_with_extrusion[sane_speed_mask]
+                            visible_thicknesses_with_extrusion = visible_thicknesses_with_extrusion[sane_speed_mask]
+
                     self._max_feedrate = max(float(visible_feedrates.max()), self._max_feedrate)
                     if visible_feedrates_with_extrusion.size != 0:
                         flow_rates = visible_feedrates_with_extrusion * visible_linewidths_with_extrusion * visible_thicknesses_with_extrusion
@@ -976,11 +1005,11 @@ class SimulationView(CuraView):
                 opacity = 1.0
             self.setExtruderOpacity(extruder_nr, opacity)
 
-        self.setShowTravelMoves(bool(Application.getInstance().getPreferences().getValue("layerview/show_travel_moves")))
-        self.setShowHelpers(bool(Application.getInstance().getPreferences().getValue("layerview/show_helpers")))
-        self.setShowSkin(bool(Application.getInstance().getPreferences().getValue("layerview/show_skin")))
-        self.setShowInfill(bool(Application.getInstance().getPreferences().getValue("layerview/show_infill")))
-        self.setShowStarts(bool(Application.getInstance().getPreferences().getValue("layerview/show_starts")))
+        self.setShowTravelMoves(_boolPreference(Application.getInstance().getPreferences().getValue("layerview/show_travel_moves")))
+        self.setShowHelpers(_boolPreference(Application.getInstance().getPreferences().getValue("layerview/show_helpers")))
+        self.setShowSkin(_boolPreference(Application.getInstance().getPreferences().getValue("layerview/show_skin")))
+        self.setShowInfill(_boolPreference(Application.getInstance().getPreferences().getValue("layerview/show_infill")))
+        self.setShowStarts(_boolPreference(Application.getInstance().getPreferences().getValue("layerview/show_starts")))
 
         self._startUpdateTopLayers()
         self.preferencesChanged.emit()

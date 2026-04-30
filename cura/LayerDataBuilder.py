@@ -115,7 +115,7 @@ class LayerDataBuilder(MeshBuilder):
                 "opengl_name": "a_feedrate",
                 "opengl_type": "float"
                 },
-            "actual_feedrates": {
+            "z_actual_feedrates": {
                 "value": actual_feedrates,
                 "opengl_name": "a_actual_feedrate",
                 "opengl_type": "float"

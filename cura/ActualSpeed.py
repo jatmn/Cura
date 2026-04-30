@@ -2,7 +2,7 @@
 # Cura is released under the terms of the LGPLv3 or higher.
 
 import math
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional
 
 import numpy
 
@@ -11,8 +11,6 @@ from cura.LayerPolygon import LayerPolygon
 
 DEFAULT_PRINT_ACCELERATION = 500.0
 DEFAULT_TRAVEL_ACCELERATION = 5000.0
-MAX_PLANNER_RAMP_SPLITS = 1
-
 # Credit: this color-scheme concept follows OrcaSlicer/PrusaSlicer's
 # "Actual Speed" preview. OrcaSlicer's integration came through Andrew Sun's
 # libvgcode port from PrusaSlicer, whose libvgcode work credits Prusa Research,
@@ -60,6 +58,66 @@ def acceleration_by_line_type(container) -> Dict[int, float]:
         LayerPolygon.MoveRetractedType: travel_acceleration,
         LayerPolygon.MoveWhileRetractingType: travel_acceleration,
         LayerPolygon.MoveWhileUnretractingType: travel_acceleration,
+    }
+
+
+def commanded_speed_by_line_type(container) -> Dict[int, float]:
+    default_speed = _setting_value(container, "speed_print", 0.0)
+    wall_0_speed = max(
+        _setting_value(container, "speed_wall_0", default_speed),
+        _setting_value(container, "speed_wall_0_roofing", default_speed),
+        _setting_value(container, "speed_wall_0_flooring", default_speed),
+    )
+    wall_x_speed = max(
+        _setting_value(container, "speed_wall_x", default_speed),
+        _setting_value(container, "speed_wall_x_roofing", default_speed),
+        _setting_value(container, "speed_wall_x_flooring", default_speed),
+        _setting_value(container, "speed_wall", default_speed),
+    )
+    skin_speed = max(
+        _setting_value(container, "speed_topbottom", default_speed),
+        _setting_value(container, "speed_roofing", default_speed),
+        _setting_value(container, "speed_flooring", default_speed),
+    )
+    infill_speed = max(
+        _setting_value(container, "speed_infill", default_speed),
+        default_speed,
+    )
+    support_speed = max(
+        _setting_value(container, "speed_support", default_speed),
+        _setting_value(container, "speed_support_bottom", default_speed),
+        _setting_value(container, "speed_support_roof", default_speed),
+    )
+    support_infill_speed = max(
+        _setting_value(container, "speed_support_infill", support_speed),
+        support_speed,
+    )
+    support_interface_speed = max(
+        _setting_value(container, "speed_support_interface", support_speed),
+        _setting_value(container, "speed_support_roof", support_speed),
+        _setting_value(container, "speed_support_bottom", support_speed),
+    )
+    skirt_speed = _setting_value(container, "speed_skirt_brim", default_speed)
+    prime_tower_speed = _setting_value(container, "speed_prime_tower", default_speed)
+    travel_speed = max(
+        _setting_value(container, "speed_travel", default_speed),
+        _setting_value(container, "speed_travel_layer_0", default_speed),
+    )
+
+    return {
+        LayerPolygon.Inset0Type: wall_0_speed,
+        LayerPolygon.InsetXType: wall_x_speed,
+        LayerPolygon.SkinType: skin_speed,
+        LayerPolygon.InfillType: infill_speed,
+        LayerPolygon.SupportType: support_speed,
+        LayerPolygon.SupportInfillType: support_infill_speed,
+        LayerPolygon.SupportInterfaceType: support_interface_speed,
+        LayerPolygon.PrimeTowerType: prime_tower_speed,
+        LayerPolygon.SkirtType: skirt_speed,
+        LayerPolygon.MoveUnretractedType: travel_speed,
+        LayerPolygon.MoveRetractedType: travel_speed,
+        LayerPolygon.MoveWhileRetractingType: travel_speed,
+        LayerPolygon.MoveWhileUnretractingType: travel_speed,
     }
 
 
@@ -111,25 +169,15 @@ def estimate_actual_feedrates(
     return actual_feedrates
 
 
-def split_segments_by_actual_speed_profile(
+def actual_feedrates_from_speed_profile(
     points: numpy.ndarray,
-    line_types: numpy.ndarray,
-    line_widths: numpy.ndarray,
-    line_thicknesses: numpy.ndarray,
     line_feedrates: numpy.ndarray,
     actual_entry_feedrates: numpy.ndarray,
     actual_cruise_feedrates: numpy.ndarray,
     actual_exit_feedrates: numpy.ndarray,
-    actual_accelerate_until: numpy.ndarray,
-    actual_decelerate_after: numpy.ndarray,
     actual_speed_profile_valid: numpy.ndarray,
-) -> Optional[Tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray, numpy.ndarray, numpy.ndarray, numpy.ndarray]]:
-    """Split path segments at planner transition points and assign actual speeds.
-
-    Returns expanded points, line types, widths, thicknesses, commanded feedrates,
-    and actual feedrates. If no valid planner profile exists, returns None so the
-    caller can use the estimate fallback.
-    """
+) -> Optional[numpy.ndarray]:
+    """Return per-segment planner actual speeds without changing preview geometry."""
 
     segment_count = max(len(points) - 1, 0)
     if segment_count == 0:
@@ -145,87 +193,17 @@ def split_segments_by_actual_speed_profile(
     entry = _expand_array(actual_entry_feedrates.reshape((-1,)), segment_count)
     cruise = _expand_array(actual_cruise_feedrates.reshape((-1,)), segment_count)
     exit_feedrate = _expand_array(actual_exit_feedrates.reshape((-1,)), segment_count)
-    accelerate_until = _expand_array(actual_accelerate_until.reshape((-1,)), segment_count)
-    decelerate_after = _expand_array(actual_decelerate_after.reshape((-1,)), segment_count)
+    commanded = _expand_array(line_feedrates.reshape((-1,)), segment_count)
 
-    flat_line_types = _expand_array(line_types.reshape((-1,)), segment_count)
-    flat_line_widths = _expand_array(line_widths.reshape((-1,)), segment_count)
-    flat_line_thicknesses = _expand_array(line_thicknesses.reshape((-1,)), segment_count)
-    flat_line_feedrates = _expand_array(line_feedrates.reshape((-1,)), segment_count)
-
-    split_points = [points[0]]
-    split_line_types = []
-    split_line_widths = []
-    split_line_thicknesses = []
-    split_line_feedrates = []
-    split_actual_feedrates = []
-    split_actual_point_feedrates = []
+    actual_feedrates = numpy.empty((segment_count, 1), numpy.float32)
 
     for index in range(segment_count):
-        start = points[index]
-        end = points[index + 1]
-        length = float(numpy.linalg.norm(end - start))
-
-        if valid[index] == 0 or length <= 0.0:
-            transition_points = [(1.0, float(flat_line_feedrates[index]))]
-            start_actual_feedrate = float(flat_line_feedrates[index])
+        if valid[index]:
+            actual_feedrates[index, 0] = max(float(entry[index]), float(cruise[index]), float(exit_feedrate[index]))
         else:
-            transition_points = []
-            start_actual_feedrate = float(entry[index])
-            accel_distance = _clamp_distance(float(accelerate_until[index]), length)
-            decel_distance = _clamp_distance(float(decelerate_after[index]), length)
-            if decel_distance < accel_distance:
-                decel_distance = accel_distance
+            actual_feedrates[index, 0] = float(commanded[index])
 
-            _append_speed_span(
-                transition_points,
-                0.0,
-                accel_distance,
-                length,
-                float(entry[index]),
-                float(cruise[index]),
-            )
-            _append_speed_span(
-                transition_points,
-                accel_distance,
-                decel_distance,
-                length,
-                float(cruise[index]),
-                float(cruise[index]),
-            )
-            _append_speed_span(
-                transition_points,
-                decel_distance,
-                length,
-                length,
-                float(cruise[index]),
-                float(exit_feedrate[index]),
-            )
-
-        last_ratio = 0.0
-        for ratio, actual_feedrate in transition_points:
-            if ratio <= last_ratio:
-                continue
-            if not split_actual_point_feedrates:
-                split_actual_point_feedrates.append(start_actual_feedrate)
-            point = end if ratio >= 1.0 else start + ((end - start) * ratio)
-            split_points.append(point.astype(numpy.float32, copy=False))
-            split_line_types.append(flat_line_types[index])
-            split_line_widths.append(flat_line_widths[index])
-            split_line_thicknesses.append(flat_line_thicknesses[index])
-            split_line_feedrates.append(flat_line_feedrates[index])
-            split_actual_feedrates.append(actual_feedrate)
-            split_actual_point_feedrates.append(actual_feedrate)
-            last_ratio = ratio
-
-    return (
-        numpy.asarray(split_points, dtype=numpy.float32),
-        numpy.asarray(split_line_types, dtype=line_types.dtype).reshape((-1, 1)),
-        numpy.asarray(split_line_widths, dtype=numpy.float32).reshape((-1, 1)),
-        numpy.asarray(split_line_thicknesses, dtype=numpy.float32).reshape((-1, 1)),
-        numpy.asarray(split_line_feedrates, dtype=numpy.float32).reshape((-1, 1)),
-        numpy.asarray(split_actual_point_feedrates or split_actual_feedrates, dtype=numpy.float32).reshape((-1, 1)),
-    )
+    return actual_feedrates
 
 
 def _array_has_length(values: numpy.ndarray, segment_count: int) -> bool:
@@ -238,32 +216,3 @@ def _expand_array(values: numpy.ndarray, segment_count: int) -> numpy.ndarray:
     if values.size == 1:
         return numpy.repeat(values, segment_count)
     raise ValueError("Actual speed profile array length does not match path segment count")
-
-
-def _distance_to_ratio(distance: float, segment_length: float) -> float:
-    if segment_length <= 0.0:
-        return 1.0
-    return max(0.0, min(1.0, distance / segment_length))
-
-
-def _clamp_distance(distance: float, segment_length: float) -> float:
-    return max(0.0, min(segment_length, distance))
-
-
-def _append_speed_span(
-    transition_points,
-    start_distance: float,
-    end_distance: float,
-    segment_length: float,
-    start_speed: float,
-    end_speed: float,
-) -> None:
-    span_length = end_distance - start_distance
-    if span_length <= 0.0:
-        return
-
-    sample_count = MAX_PLANNER_RAMP_SPLITS
-    for sample_index in range(sample_count):
-        sample_end = start_distance + span_length * ((sample_index + 1) / sample_count)
-        sample_end_speed = end_speed
-        transition_points.append((_distance_to_ratio(sample_end, segment_length), sample_end_speed))
