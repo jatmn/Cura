@@ -20,27 +20,38 @@ def _restart_with_conan_environment() -> int:
     if not CONAN_RUN.exists():
         raise FileNotFoundError(f"Missing generated Conan runtime environment: {CONAN_RUN}")
     python = VENV_PYTHON if VENV_PYTHON.exists() else Path(sys.executable)
-    command = f'call "{CONAN_RUN}" && "{python}" "{Path(__file__).resolve()}"'
-    for arg in sys.argv[1:]:
-        command += f' "{arg}"'
-    return subprocess.call(["cmd.exe", "/d", "/s", "/c", command], cwd = str(REPO_ROOT))
+    command = " && ".join([
+        f"call {subprocess.list2cmdline([str(CONAN_RUN)])}",
+        subprocess.list2cmdline([str(python), str(Path(__file__).resolve()), *sys.argv[1:]])
+    ])
+    return subprocess.call(["cmd.exe", "/d", "/c", command], cwd = str(REPO_ROOT))
 
 
 def _add_path_dll_directories() -> None:
     add_dll_directory = getattr(os, "add_dll_directory", None)
     if add_dll_directory is None:
         return
+    allowed_roots = [
+        str(GENERATORS_DIR.resolve()).lower(),
+        str((Path.home() / ".conan2").resolve()).lower()
+    ]
+
+    def add_directory(path: Path) -> None:
+        if path.is_dir():
+            _DLL_DIRECTORY_HANDLES.append(add_dll_directory(str(path)))
+
     python_root = os.environ.get("PYTHON_ROOT", "").split(os.pathsep)[0]
     if python_root:
         cpython_build_bin = Path(python_root).parent / "b" / "src" / "PCbuild" / "amd64"
-        if cpython_build_bin.is_dir():
-            _DLL_DIRECTORY_HANDLES.append(add_dll_directory(str(cpython_build_bin)))
+        add_directory(cpython_build_bin)
     pyqt_bin = GENERATORS_DIR / "cura_venv" / "Lib" / "site-packages" / "PyQt6" / "Qt6" / "bin"
-    if pyqt_bin.is_dir():
-        _DLL_DIRECTORY_HANDLES.append(add_dll_directory(str(pyqt_bin)))
+    add_directory(pyqt_bin)
     for path in os.environ.get("PATH", "").split(os.pathsep):
-        if path and os.path.isdir(path):
-            _DLL_DIRECTORY_HANDLES.append(add_dll_directory(path))
+        if not path:
+            continue
+        resolved = str(Path(path).resolve()).lower()
+        if any(resolved.startswith(root) for root in allowed_roots):
+            add_directory(Path(path))
 
 
 def main() -> int:

@@ -65,7 +65,7 @@ Cache acceptance requires:
 
 ## Phase 2 Implementation
 
-The first Phase 2 loading-speed changes are implemented by:
+The first Phase 2 loading-speed changes are intentionally limited to behavior-preserving deferrals and cache support:
 
 - `plugins/UM3NetworkPrinting/src/UM3OutputDevicePlugin.py`: network and cloud discovery registration remains eager, but ZeroConf/cloud sync startup is deferred through the application event loop and measured with `network_discovery.deferred_start`.
 - `plugins/Marketplace/Marketplace.py`: automatic Marketplace update checks are deferred out of Marketplace construction and measured with `marketplace.deferred_update_check`.
@@ -73,5 +73,12 @@ The first Phase 2 loading-speed changes are implemented by:
 - `cura/Settings/ParsedDataCache.py`: versioned parsed-data cache helper for definition/profile/material-style parsed data, keyed by source path, source modification time, resource type, setting version, and profile id, with safe fallback to source parsing on corruption or stale metadata.
 - `tests/TestParsedDataCache.py`: cache hit, stale source invalidation, schema-version invalidation, corrupted-cache fallback, disabled-cache behavior, and invalidation metadata coverage.
 - `tests/TestDeferredLoading.py`: compatibility coverage for deferred Marketplace update checks, deferred cloud package checks, and deferred/idempotent UM3 network discovery activation.
+
+## Current Evidence
+
+- Focused compatibility and cache tests passed locally with `python scripts\run_pytest_from_conan.py tests\TestPerformanceProfiler.py tests\TestDeferredLoading.py tests\TestParsedDataCache.py -q`.
+- Local startup reports in `build/performance-phase1/` include the deferred buckets `marketplace.deferred_update_check` and `network_discovery.deferred_start`.
+- The current local reports use one cold run and one warm run for the default user config profile; they are useful smoke evidence, not a statistically meaningful Phase 2 comparison with run count and variance.
+- Mesh-load, preview, and slicing-prep measurements are still `to measure` until benchmark corpus files and workflow triggers are supplied.
 
 Broader active-printer-first and full-definition lazy expansion remain gated on complete local Phase 1 baseline reports and resolved-setting parity tests. Until those artifacts exist, Phase 2 keeps full settings behavior eager and limits loading-speed changes to measured deferrals that preserve existing activation behavior.

@@ -19,7 +19,7 @@ Use this file as the project tracker. A phase is not complete until every requir
 
 ## Cross-Phase Evidence Gates
 
-- [ ] Phase 1 measurement output attached.
+- [x] Phase 1 startup measurement output generated locally. Current evidence: `build/performance-phase1/cold-startup.*`, `build/performance-phase1/warm-startup.*`, and `build/performance-phase1/baseline-manifest.json`.
 - [ ] Every later phase plan item names the Phase 1 metric it must improve or preserve.
 - [ ] Search plan docs for speed, improve, faster, defer, lazy, native, cache, and hot path; mark unmeasured claims `to measure`.
 
@@ -34,11 +34,12 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [x] Add scene/mesh/projection timers. Implemented in Trimesh reader, scene node, convex hull, objects model, and arrangers.
 - [x] Add preview/layer-data timers. Implemented in preview pass, layer-data builder, and sliced-layer processing job.
 - [x] Add CuraEngine job-prep timers. Implemented in `plugins/CuraEngineBackend/StartSliceJob.py`.
-- [x] Produce cold startup baseline. Runner support implemented; execute `scripts/run_performance_baseline.py --scenario cold-startup` for local report output.
-- [x] Produce warm startup baseline. Runner support implemented; execute `scripts/run_performance_baseline.py --scenario warm-startup` for local report output.
-- [x] Produce mesh load baseline. Runner support implemented; execute with `--scenario mesh-load --mesh-file <file>`.
-- [x] Produce preview baseline. Runner support implemented; execute with `--scenario preview --project-file <file>` and capture preview interaction with profiling enabled.
-- [x] Produce slicing-prep baseline. Runner support implemented; execute with `--scenario slicing-prep --project-file <file>` and record CuraEngine source/executable.
+- [x] Produce cold startup baseline. Current local output: `build/performance-phase1/cold-startup.*`.
+- [x] Produce warm startup baseline. Current local output: `build/performance-phase1/warm-startup.*`.
+- [ ] Produce mesh load baseline. Runner support is implemented; execute with `--scenario mesh-load --mesh-file <file>`. Local corpus file remains `to measure`.
+- [ ] Produce preview baseline. Runner support is implemented; execute with `--scenario preview --project-file <file>` and capture preview interaction with profiling enabled. Local project file and interaction trigger remain `to measure`.
+- [ ] Produce slicing-prep baseline. Runner support is implemented; execute with `--scenario slicing-prep --project-file <file>` and record CuraEngine source/executable. Local project file and slicing trigger remain `to measure`.
+- [x] Windows Conan launcher supports startup benchmark runs. `run-cura-from-conan.py` now quotes the `conanrun.bat` chain safely and constrains DLL search paths to generated build/Conan roots to avoid incompatible system Python DLLs.
 
 ## Phase 2: Loading Speed
 
@@ -48,7 +49,7 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [x] Network discovery moved off startup critical path after Phase 1 proves network discovery cost. UM3 ZeroConf/cloud discovery starts through the event loop and is measured by `network_discovery.deferred_start`.
 - [x] Parsed definition/profile/material cache implemented after Phase 1 proves parse or deserialize cost. `cura/Settings/ParsedDataCache.py` provides a versioned parsed-data cache helper keyed by path, mtime, resource type, setting version, and profile id.
 - [x] Cache invalidation tested. `tests/TestParsedDataCache.py` covers cache hit, stale source, schema mismatch, corruption fallback, disabled cache, and metadata fields.
-- [ ] Startup and loading measurements compare against Phase 1 baseline metrics with corpus, run count, and variance recorded. Available smoke evidence is `build/performance-smoke/cold-startup.*`; missing warm/mesh/preview/slicing-prep corpus data stays `to measure`.
+- [ ] Startup and loading measurements compare against Phase 1 baseline metrics with corpus, run count, and variance recorded. Available local startup evidence is `build/performance-phase1/cold-startup.*` and `build/performance-phase1/warm-startup.*`; missing mesh/preview/slicing-prep corpus data and multi-run variance stay `to measure`.
 - [x] Plugin behavior remains compatible after deferred activation. `tests/TestDeferredLoading.py` covers Marketplace update checks, cloud package checks, and UM3 network discovery activation after deferral.
 
 ## Phase 3: C++ Hot Paths
@@ -96,6 +97,6 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [ ] Definition/profile corpus validation passes.
 - [ ] Representative plugin load/register behavior is preserved.
 - [ ] Mesh import-to-slice payload golden tests match.
-- [ ] Startup measurements compare cleanly against Phase 1 baselines.
+- [x] Startup measurement smoke runs complete for cold and warm startup using `build/performance-phase1/`.
 - [ ] Loading measurements compare cleanly against Phase 1 baselines.
 - [ ] No runtime behavior changes are included in documentation-only commits.

@@ -78,6 +78,18 @@ Each run should record:
 - Profiling overhead is measured or disabled for final comparison runs.
 - Measurement output can be compared across runs without manual log scraping.
 
+## Current Evidence
+
+- Measurement infrastructure and runner support are implemented.
+- Local cold and warm startup reports exist in `build/performance-phase1/`:
+  - `cold-startup.json`, `cold-startup.csv`, and `cold-startup.md`.
+  - `warm-startup.json`, `warm-startup.csv`, and `warm-startup.md`.
+- The local `baseline-manifest.json` records the startup scenarios and keeps mesh-load, preview, and slicing-prep corpus paths marked as `to measure`.
+- On the current Windows setup, startup reports showed roughly 9.2 seconds from process launch to first usable UI for the default user config profile. The largest recorded buckets were Python imports, Qt application startup, Uranium plugin loading, metadata scan/indexing, GUI/QML startup, and machine error checking.
+- Peak RSS currently records `0 KB` on Windows because the optional `resource` module is not available there.
+- The startup benchmark path uses `CURA_PERF_EXIT_ON_STARTUP=1`; after the first usable UI marker is written, Cura exits immediately to avoid teardown crashes or background UI state changing the startup report.
+- Mesh-load, preview, and slicing-prep reports still require real benchmark files and, for preview/slicing interactions, either manual steps during profiling or a harness that triggers those workflows.
+
 ## Phase 1 Implementation
 
 The Phase 1 measurement system is implemented by:
@@ -90,5 +102,6 @@ The Phase 1 measurement system is implemented by:
 - `cura/PreviewPass.py`, `cura/LayerDataBuilder.py`, and `plugins/CuraEngineBackend/ProcessSlicedLayersJob.py`: preview render, preview data packing, and sliced-layer processing buckets.
 - `plugins/CuraEngineBackend/StartSliceJob.py`: Cura-side slicing-prep job bucket kept separate from CuraEngine process execution.
 - `scripts/run_performance_baseline.py`: repeatable baseline runner and benchmark-corpus manifest writer.
+- `run-cura-from-conan.py`: Windows Conan launcher support for benchmark runs, including safer command quoting and constrained DLL search paths so generated Python/PyQt DLLs are used instead of incompatible system Python DLLs.
 
 Enable profiling with `CURA_PERF_ENABLE=1`. Set `CURA_PERF_OUTPUT` to choose the JSON path; sibling `.csv` and `.md` files are written beside it. Baseline runs should use `scripts/run_performance_baseline.py`, record the exact corpus files, and keep any missing local scenario data marked `to measure` in the generated manifest.

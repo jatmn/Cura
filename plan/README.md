@@ -17,13 +17,21 @@ The guiding rule is simple: measure before rewriting. Phase 1 must establish rep
 | Phase | Document | Outcome |
 | --- | --- | --- |
 | 0 | [Research Sources](00-research-sources.md) | Source-backed facts and risks. |
-| 1 | [Measure First](01-measure-first.md) | Baselines, profiler hooks, and acceptance metrics. |
-| 2 | [Loading Speed](02-loading-speed.md) | Active-printer-first loading, lazy data, async discovery, and caches. |
+| 1 | [Measure First](01-measure-first.md) | Opt-in profiler hooks, baseline runner, startup reports, and corpus manifest support. |
+| 2 | [Loading Speed](02-loading-speed.md) | Deferred Marketplace/cloud/network startup work, parsed-data cache helper, and compatibility tests; broader lazy loading remains gated by measurements. |
 | 3 | [C++ Hot Paths](03-cpp-hot-paths.md) | Small C++ helpers for measured isolated bottlenecks. |
 | 4 | [Native Cores](04-native-cores.md) | Native data cores behind Python wrappers. |
 | 5 | [Plugin Compatibility](05-plugin-compatibility.md) | Compatibility contract, shims, bridge, and optional C++ plugin API. |
 | 6 | [UI And Uranium Shell](06-ui-and-uranium-shell.md) | Late-stage UI model migration and long-term shell reduction. |
 | Tracker | [Checklists](checklists.md) | Living gates for research, phases, compatibility, and regressions. |
+
+## Current Branch Status
+
+- Phase 0 documentation and research gates are complete.
+- Phase 1 measurement infrastructure is implemented. Local cold and warm startup reports were generated in `build/performance-phase1/`; mesh-load, preview, and slicing-prep corpus reports still require local benchmark files or an interaction harness and remain `to measure`.
+- Phase 2 includes low-risk deferrals for Marketplace update checks, Marketplace cloud package sync, and UM3 network discovery startup, plus a parsed-data cache helper and focused compatibility tests.
+- Active-printer-first loading, full lazy definition/profile expansion, and native/C++ rewrites are intentionally not enabled yet because they still need complete measurement evidence and parity tests.
+- Windows Conan launcher support was tightened so benchmark and normal launches use the generated Python/Conan DLL roots instead of accidentally resolving incompatible system Python DLLs.
 
 ## Non-Goals
 

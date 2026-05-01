@@ -994,7 +994,7 @@ class CuraApplication(QtApplication):
 
         if PerformanceProfiler.should_exit_on_startup():
             PerformanceProfiler.finish()
-            return
+            os._exit(0)
 
         self.exec()
 

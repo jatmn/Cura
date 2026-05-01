@@ -15,6 +15,7 @@ if "" in sys.path:
 import argparse
 import faulthandler
 import os
+import traceback as traceback_module
 from cura import PerformanceProfiler
 
 PerformanceProfiler.install()
@@ -150,6 +151,11 @@ if "PYTHONPATH" in os.environ.keys():                       # If PYTHONPATH is u
 
 
 def exceptHook(hook_type, value, traceback):
+    if PerformanceProfiler.should_exit_on_startup():
+        traceback_module.print_exception(hook_type, value, traceback)
+        PerformanceProfiler.finish()
+        sys.exit(1)
+
     from cura.CrashHandler import CrashHandler
     from cura.CuraApplication import CuraApplication
     has_started = False
