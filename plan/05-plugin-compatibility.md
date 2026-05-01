@@ -1,14 +1,15 @@
 # Phase 5: Plugin Compatibility
 
-Plugin compatibility protects the Cura ecosystem while internals become faster.
+Plugin compatibility protects the Cura ecosystem while internals move to C++ ownership.
 
 ## Compatibility Policy
 
 - Existing Python plugins remain supported.
 - Current plugin registration through metadata, `getMetaData()`, and `register(app)` remains supported.
 - `Cura.API` is the preferred stable layer for new plugin-facing behavior.
-- Internal Python APIs used by existing plugins keep working through wrappers or shims unless explicitly deprecated.
+- Internal Python APIs used by existing plugins keep working through wrappers or shims unless explicitly deprecated, but they are compatibility surfaces rather than places for new application logic.
 - Native plugin APIs are primary for new native surfaces and must not force old Python plugins to rewrite.
+- New Marketplace-facing features may expose Python compatibility adapters, but their core data, indexing, and compute behavior should live in C++ unless the feature is only scripting/plugin glue.
 
 ## Wrapper Objects
 
@@ -27,7 +28,7 @@ Wrappers must document:
 - Thread affinity.
 - Signal/event behavior.
 - Numpy buffer ownership and mutation rules.
-- Fallback path when native objects are unavailable.
+- Native-module availability requirements. Production wrappers for completed native surfaces must fail loudly when native objects are unavailable; Python fallback behavior is limited to explicit parity/debug paths.
 
 ## Event Bridge
 
@@ -53,7 +54,7 @@ Current shim evidence:
 
 ## Native Plugin API
 
-The native plugin API is primary for new native surfaces, while Python compatibility remains stable for existing plugins.
+The native plugin API is primary for new native surfaces, while Python compatibility remains stable for existing and Marketplace plugins.
 
 It provides:
 
@@ -62,6 +63,7 @@ It provides:
 - Explicit registration and capability declaration.
 - Safe callback boundaries into Python and Qt.
 - Side-by-side support with legacy Python plugins.
+- A clear split between native-owned application behavior and Python-only compatibility adapters.
 
 Current additive API evidence:
 
@@ -90,7 +92,7 @@ The current executable matrix is defined in `cura/PluginCompatibility.py` and co
 
 - Bundled plugins load, register, and operate after lazy loading or wrapper changes.
 - Representative plugin types are covered: file reader/writer, tool, view/stage, output device, backend plugin, profile reader/writer, Marketplace/cloud, and post-processing scripts.
-- Plugin failures are isolated and reported without blocking startup where possible.
+- Plugin failures are isolated and reported without blocking startup where possible, except when a required native module for completed core behavior is missing.
 - Compatibility tests pass before native wrappers replace Python objects by default.
 
 Phase 5 completion evidence:
@@ -100,4 +102,4 @@ Phase 5 completion evidence:
 
 ## Implementation Status
 
-Phase 5 is implementation-complete for the current native API compatibility architecture. Python `register(app)` plugins remain supported for legacy compatibility, and `_cura_native_core` provides the native API descriptor, event bridge metadata, and wrapper handles side by side.
+Phase 5 is implementation-complete for the current native API compatibility architecture. Python `register(app)` plugins remain supported for legacy and Marketplace compatibility, while `_cura_native_core` provides the native API descriptor, event bridge metadata, and wrapper handles for new native-owned surfaces.

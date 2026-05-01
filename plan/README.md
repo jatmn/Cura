@@ -1,6 +1,6 @@
 # Cura+Plus Performance Plan
 
-Cura+Plus is a performance-focused fork plan for making Cura start faster, load data more selectively, and move proven hot paths into C++ while preserving the Python plugin ecosystem.
+Cura+Plus is a performance-focused fork plan for making Cura start faster, load data more selectively, and make C++ the owning runtime for measured application work while preserving the Python plugin ecosystem only where compatibility requires it.
 
 The guiding rule is simple: measure before rewriting. Phase 1 must establish repeatable startup, loading, interaction, preview, and slicing-prep baselines before later phases can claim a performance win.
 
@@ -9,8 +9,9 @@ The guiding rule is simple: measure before rewriting. Phase 1 must establish rep
 - Reduce cold and warm startup time.
 - Reduce the amount of printer, profile, plugin, and network data loaded before the user can work.
 - Improve expensive interaction paths such as scene updates, mesh analysis, preview data packing, and CuraEngine job preparation.
-- Keep existing Python plugin APIs stable unless a compatibility layer and tests are already in place.
-- Make completed native-core work C++ owned. Python may remain as plugin compatibility, QML glue, test oracle code, and thin wrappers, but completed native work must not silently fall back to Python core behavior.
+- Keep existing Python plugin APIs stable for legacy and Marketplace plugin compatibility unless a compatibility layer and tests are already in place.
+- Treat Python as a compatibility edge, not the optimization runtime. Python may remain for Marketplace/plugin hosting, legacy plugin shims, QML/Qt glue that has not yet been migrated, test oracle code, packaging/build scripts, and thin wrappers.
+- Make completed native-core work C++ owned. Completed native work must not silently fall back to Python core behavior; missing native modules should fail loudly outside explicit parity/debug runs.
 
 ## Phase Map
 
@@ -37,6 +38,7 @@ The guiding rule is simple: measure before rewriting. Phase 1 must establish rep
 - Full active-printer-first settings resolver loading is covered by the Phase 2 ContainerTree behavior and Phase 4 fixed-order settings resolver core.
 - Windows Conan launcher support was tightened so benchmark and normal launches use the generated Python/Conan DLL roots instead of accidentally resolving incompatible system Python DLLs.
 - [Native Requirement Findings](native-requirement-findings.md) records where earlier plan language and implementation names treated native work as optional sidecar helpers instead of C++-owned functionality.
+- The stricter Python minimum policy is documented but not yet complete as an implementation requirement. The tracker keeps open gates for auditing remaining production Python, classifying compatibility-only Python, and moving measured non-plugin behavior to C++.
 
 ## Native Implementation Audit
 
@@ -46,6 +48,17 @@ The branch now delivers two C++ extension modules from `tools/native_core/`:
 - `_cura_native_core` in `cura_native_core.cpp` for native scene/index, mesh metadata, preview summary, settings lookup, backend plugin payload, slicing vertex payload, plugin API/event bridge, wrapper-handle, and UI model ordering surfaces.
 
 Both modules are built through `tools/native_core/CMakeLists.txt` and the existing Conan build hook in `conanfile.py`.
+
+## Python Minimum Policy
+
+Python usage is intentionally limited to compatibility and tooling boundaries:
+
+- Allowed: existing Marketplace and third-party Python plugins, legacy `register(app)` support, compatibility wrappers, QML/Qt object glue pending migration, explicit parity oracles, benchmark/debug switches, build and packaging scripts, and tests.
+- Not allowed for new production optimization work: Python implementations of measured scene, mesh, settings, preview, slicing-prep, cache, or UI-model behavior once a native boundary exists.
+- Any new Python added to production code must name the compatibility reason it serves. If the reason is performance, data ownership, or algorithmic behavior, the default target is C++.
+- Fallbacks may exist only as explicit debug/parity paths. Production calls must require the native module for completed native surfaces.
+
+This policy is a target state. Documentation alignment alone does not make the requirement complete; completion requires source-level audit evidence, migration tasks, tests, and measurements in the tracker.
 
 ## Completion Audit
 

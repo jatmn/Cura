@@ -20,6 +20,8 @@ Use this file as the project tracker. A phase is not complete until every requir
 ## Cross-Phase Evidence Gates
 
 - [x] Requirement-miss findings documented. Evidence: `plan/native-requirement-findings.md`.
+- [x] Python minimum policy documented. Evidence: `plan/README.md` limits production Python to Marketplace/plugin compatibility, QML glue pending migration, parity/debug paths, tests, and build/tooling support.
+- [ ] Python minimum policy implemented and verified across production code. Required evidence: source audit, classified remaining Python surfaces, migration list for non-plugin production Python, native replacements for measured non-plugin behavior, and regression/performance results.
 - [x] Phase 1 startup measurement output generated locally. Current evidence: `build/performance-phase1/cold-startup.*`, `build/performance-phase1/warm-startup.*`, and `build/performance-phase1/baseline-manifest.json`.
 - [x] Phase 1 corpus measurement output generated locally. Current evidence: `build/performance-phase2-lazy-tree/*-run01.*`, `*-run02.*`, `*-run03.*`, `summary.*`, and `baseline-manifest.json`.
 - [x] Phase 2 implemented items name the Phase 1 metric they improve or preserve: startup first usable UI, plugin deferral buckets, container tree expansion, mesh-load, preview, and slicing-prep.
@@ -96,6 +98,7 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [x] Native event bridge implemented for Python/Qt callback safety. Evidence: `_cura_native_core.bridge_event` and `tests/TestNativePluginAPI.py`.
 - [x] Native plugin API implemented as a real loadable API surface. Evidence: `_cura_native_core.plugin_api_descriptor` and `tests/TestNativePluginAPI.py`.
 - [x] Native-backed wrapper objects implemented for plugin-visible scene, mesh, preview, settings, build-plate, or slicing-job inputs. Evidence: `_cura_native_core.wrap_native_handle` and `tests/TestNativePluginAPI.py`.
+- [ ] Existing Python plugin support is classified in source as legacy and Marketplace compatibility, not as the default implementation model for new native surfaces. Required evidence: compatibility metadata or tests that distinguish legacy Python plugins from native-primary surfaces.
 
 ## Phase 6: UI And Uranium Shell
 
@@ -107,6 +110,16 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [x] Measured UI model migrated to a native-backed implementation. Evidence: `SettingVisibilityPresetsModel._populate` uses `sort_visibility_presets` backed by `_cura_native_core.sort_visibility_presets`.
 - [x] Native-backed UI model proves QML role/property/signal parity against the Python model. Evidence: `tests/TestNativeUIModel.py`, `tests/TestPhase6UICompatibility.py`, and `tests/Settings/TestSettingVisibilityPresets.py`.
 - [x] Startup and interaction latency are remeasured after native UI migration. Evidence: `build/performance-phase6-ui-native/summary.md` and `*-run*.md` with three cold-startup and warm-startup runs.
+- [ ] UI shell implementation limits Python to QML/plugin compatibility while assigning measured UI-model ordering, filtering, indexing, and summaries to C++. Required evidence: source audit of UI models plus native migration tasks for remaining measured Python model logic.
+
+## Python Minimum Reduction
+
+- [ ] Inventory production Python modules and classify each as Marketplace/plugin compatibility, QML/Qt glue, wrapper, parity/debug, build/tooling, test, or migration candidate.
+- [ ] Identify production Python code that performs measured scene, mesh, settings, preview, slicing-prep, cache, UI-model indexing/filtering/ordering, or other algorithmic work.
+- [ ] Open native-core migration tasks for every non-plugin production Python migration candidate.
+- [ ] Add tests that fail if completed native surfaces silently fall back to Python outside explicit debug/parity switches.
+- [ ] Add CI or local audit tooling that reports new production Python files or significant Python algorithm additions without an explicit compatibility/tooling classification.
+- [ ] Remeasure startup, loading, interaction, preview, and slicing-prep after each migrated Python surface is moved to C++.
 
 ## Regression Checklist
 

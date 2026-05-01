@@ -1,6 +1,6 @@
 # Phase 4: Native Cores
 
-Phase 4 moves heavier internal data storage to C++ after smaller helper work proves the boundaries. Python remains the plugin and scripting surface, but completed native-core operations are owned by C++.
+Phase 4 moves heavier internal data storage to C++ after smaller helper work proves the boundaries. Python remains only at plugin, scripting, QML/Qt, test, and tooling boundaries; completed native-core operations are owned by C++.
 
 ## Native Data Core Targets
 

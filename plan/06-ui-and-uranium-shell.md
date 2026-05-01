@@ -1,6 +1,6 @@
 # Phase 6: UI And Uranium Shell
 
-UI migration is late-stage work. Cura+Plus measures loading and data internals, then moves UI-heavy models that remain measured bottlenecks.
+UI migration is late-stage work. Cura+Plus measures loading and data internals, then moves UI-heavy models that remain measured bottlenecks into C++ while keeping Python only as the compatibility shell required by QML and plugins.
 
 ## UI Model Candidates
 
@@ -22,10 +22,11 @@ Current measured hotspot:
 ## Constraints
 
 - Keep QML/Qt where possible.
-- Keep Python plugin injection points working.
+- Keep Python plugin injection points working for legacy and Marketplace compatibility.
 - Do not replace the whole UI early.
 - Do not move UI code that mostly waits on data loading; fix the data path first.
 - Preserve existing QML roles, signals, and property names unless a compatibility layer is already present.
+- Do not add new Python UI-model logic for measured indexing, ordering, filtering, or data transformation once a native boundary exists.
 
 Current compatibility contract:
 
@@ -35,14 +36,14 @@ Current compatibility contract:
 
 ## Uranium Shell Reduction
 
-The long-term target is that Python/Uranium becomes primarily:
+The long-term target is that Python/Uranium becomes only:
 
-- Plugin host.
-- Scripting layer.
-- Compatibility layer.
-- Light UI glue.
+- Marketplace and third-party plugin host.
+- Scripting layer for plugin-authored behavior.
+- Legacy compatibility layer.
+- Thin QML/Qt glue pending native-backed migration.
 
-C++ owns native-backed operations for:
+C++ owns optimized application operations for:
 
 - Scene graph data.
 - Settings resolver.
@@ -50,6 +51,7 @@ C++ owns native-backed operations for:
 - Preview data.
 - Slicing job preparation.
 - Definition/profile cache.
+- UI model indexing, ordering, filtering, and summary generation.
 
 Current plugin UI evidence:
 
@@ -74,4 +76,4 @@ Phase 6 completion evidence:
 
 ## Implementation Status
 
-Phase 6 is implementation-complete for the measured `SettingVisibilityPresetsModel` native-backed migration. The QML-facing Python `QObject` remains the compatibility wrapper, while the measured ordering operation is handled by `_cura_native_core`.
+Phase 6 is implementation-complete for the measured `SettingVisibilityPresetsModel` native-backed migration. The QML-facing Python `QObject` remains only as the compatibility wrapper, while the measured ordering operation is handled by `_cura_native_core`.
