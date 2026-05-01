@@ -17,6 +17,7 @@ from UM.Operations.GroupedOperation import GroupedOperation
 from UM.Operations.RotateOperation import RotateOperation
 from UM.Operations.TranslateOperation import TranslateOperation
 from cura.Arranging.Arranger import Arranger
+from cura import PerformanceProfiler
 
 if TYPE_CHECKING:
     from UM.Scene.SceneNode import SceneNode
@@ -47,6 +48,10 @@ class Nest2DArrange(Arranger):
         self._lock_rotation = lock_rotation
 
     def findNodePlacement(self) -> Tuple[bool, List[Item]]:
+        with PerformanceProfiler.measure("scene.arrange.nest2d.find_placement"):
+            return self._findNodePlacementMeasured()
+
+    def _findNodePlacementMeasured(self) -> Tuple[bool, List[Item]]:
         spacing = int(1.5 * self._factor)  # 1.5mm spacing.
 
         edge_disallowed_size = self._build_volume.getEdgeDisallowedSize()
@@ -140,6 +145,10 @@ class Nest2DArrange(Arranger):
         return found_solution_for_all, node_items
 
     def createGroupOperationForArrange(self, add_new_nodes_in_scene: bool = False) -> Tuple[GroupedOperation, int]:
+        with PerformanceProfiler.measure("scene.arrange.nest2d.create_operations"):
+            return self._createGroupOperationForArrangeMeasured(add_new_nodes_in_scene)
+
+    def _createGroupOperationForArrangeMeasured(self, add_new_nodes_in_scene: bool = False) -> Tuple[GroupedOperation, int]:
         scene_root = Application.getInstance().getController().getScene().getRoot()
         found_solution_for_all, node_items = self.findNodePlacement()
 

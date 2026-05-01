@@ -77,3 +77,18 @@ Each run should record:
 - Unknown claims remain marked `to measure`.
 - Profiling overhead is measured or disabled for final comparison runs.
 - Measurement output can be compared across runs without manual log scraping.
+
+## Phase 1 Implementation
+
+The Phase 1 measurement system is implemented by:
+
+- `cura/PerformanceProfiler.py`: opt-in structured timing, import-time profiling, JSON/CSV/Markdown report output, command/environment capture, CuraEngine source/executable capture, and peak RSS where the platform exposes it.
+- `cura_app.py`: process-start, environment setup, crash/Sentry setup, `CuraApplication` import, app construction, and `app.run()` buckets.
+- `cura/CuraApplication.py`: constructor, initialization, plugin wrapper phases, GUI startup, QML engine, file providers, output devices, and first usable UI marker.
+- `cura/Settings/CuraContainerRegistry.py`: metadata scan/index, invalid quality cleanup, and full container deserialization buckets.
+- `plugins/TrimeshReader/TrimeshReader.py`, `cura/Scene/CuraSceneNode.py`, `cura/Scene/ConvexHullDecorator.py`, `cura/UI/ObjectsModel.py`, `cura/Arranging/GridArrange.py`, and `cura/Arranging/Nest2DArrange.py`: mesh, scene update, AABB, convex hull, cache invalidation, and arrange buckets.
+- `cura/PreviewPass.py`, `cura/LayerDataBuilder.py`, and `plugins/CuraEngineBackend/ProcessSlicedLayersJob.py`: preview render, preview data packing, and sliced-layer processing buckets.
+- `plugins/CuraEngineBackend/StartSliceJob.py`: Cura-side slicing-prep job bucket kept separate from CuraEngine process execution.
+- `scripts/run_performance_baseline.py`: repeatable baseline runner and benchmark-corpus manifest writer.
+
+Enable profiling with `CURA_PERF_ENABLE=1`. Set `CURA_PERF_OUTPUT` to choose the JSON path; sibling `.csv` and `.md` files are written beside it. Baseline runs should use `scripts/run_performance_baseline.py`, record the exact corpus files, and keep any missing local scenario data marked `to measure` in the generated manifest.

@@ -5,6 +5,7 @@ from .Layer import Layer
 from .LayerPolygon import LayerPolygon
 from UM.Mesh.MeshBuilder import MeshBuilder
 from .LayerData import LayerData
+from cura import PerformanceProfiler
 
 import numpy
 from typing import Dict, Optional
@@ -50,6 +51,10 @@ class LayerDataBuilder(MeshBuilder):
         :param line_type_brightness: compatibility layer view uses line type brightness of 0.5
         """
 
+        with PerformanceProfiler.measure("preview.layer_data_builder.build", layer_count = len(self._layers)):
+            return self._buildMeasured(material_color_map, line_type_brightness)
+
+    def _buildMeasured(self, material_color_map, line_type_brightness = 1.0):
         vertex_count = 0
         index_count = 0
         for layer, data in self._layers.items():

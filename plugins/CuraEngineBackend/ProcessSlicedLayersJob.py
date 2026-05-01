@@ -21,6 +21,7 @@ from cura.Settings.ExtruderManager import ExtruderManager
 from cura import LayerDataBuilder
 from cura import LayerDataDecorator
 from cura import LayerPolygon
+from cura import PerformanceProfiler
 
 import numpy
 from time import time
@@ -71,6 +72,10 @@ class ProcessSlicedLayersJob(Job):
         return self._build_plate_number
 
     def run(self):
+        with PerformanceProfiler.measure("preview.process_sliced_layers_job", build_plate = self._build_plate_number):
+            self._runMeasured()
+
+    def _runMeasured(self):
         Logger.log("d", "Processing new layer for build plate %s..." % self._build_plate_number)
         start_time = time()
         view = Application.getInstance().getController().getActiveView()

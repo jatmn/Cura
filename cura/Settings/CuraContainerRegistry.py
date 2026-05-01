@@ -27,6 +27,7 @@ from cura.Settings import ExtruderStack
 from cura.Settings import GlobalStack
 
 import cura.CuraApplication
+from cura import PerformanceProfiler
 from cura.Settings.cura_empty_instance_containers import empty_quality_container
 from cura.Machines.ContainerTree import ContainerTree
 from cura.ReaderWriters.ProfileReader import NoProfileException, ProfileReader
@@ -395,14 +396,19 @@ class CuraContainerRegistry(ContainerRegistry):
 
     @override(ContainerRegistry)
     def load(self) -> None:
-        super().load()
-        self._registerSingleExtrusionMachinesExtruderStacks()
-        self._connectUpgradedExtruderStacksToMachines()
+        with PerformanceProfiler.measure("metadata.container_deserialization"):
+            super().load()
+        with PerformanceProfiler.measure("metadata.single_extrusion_stack_registration"):
+            self._registerSingleExtrusionMachinesExtruderStacks()
+        with PerformanceProfiler.measure("metadata.upgraded_extruder_stack_connection"):
+            self._connectUpgradedExtruderStacksToMachines()
 
     @override(ContainerRegistry)
     def loadAllMetadata(self) -> None:
-        super().loadAllMetadata()
-        self._cleanUpInvalidQualityChanges()
+        with PerformanceProfiler.measure("metadata.load_all.scan_parse_index"):
+            super().loadAllMetadata()
+        with PerformanceProfiler.measure("metadata.load_all.invalid_quality_cleanup"):
+            self._cleanUpInvalidQualityChanges()
 
     def _cleanUpInvalidQualityChanges(self) -> None:
         # We've seen cases where it was possible for quality_changes to be incorrectly added. This is to ensure that

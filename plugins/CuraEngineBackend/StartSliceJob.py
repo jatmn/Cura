@@ -29,6 +29,7 @@ from cura.Scene.CuraSceneNode import CuraSceneNode
 from cura.OneAtATimeIterator import OneAtATimeIterator
 from cura.Settings.ExtruderManager import ExtruderManager
 from cura.CuraVersion import CuraVersion
+from cura import PerformanceProfiler
 
 
 NON_PRINTING_MESH_SETTINGS = ["anti_overhang_mesh", "infill_mesh", "cutting_mesh"]
@@ -108,6 +109,10 @@ class StartSliceJob(Job):
     def run(self) -> None:
         """Runs the job that initiates the slicing."""
 
+        with PerformanceProfiler.measure("slicing_prep.start_slice_job.run", build_plate = self._build_plate_number):
+            self._runMeasured()
+
+    def _runMeasured(self) -> None:
         if self._build_plate_number is None:
             self.setResult(StartJobResult.Error)
             return

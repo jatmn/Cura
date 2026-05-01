@@ -11,6 +11,7 @@ from UM.Scene.SceneNode import SceneNode
 from UM.Scene.SceneNodeDecorator import SceneNodeDecorator  # To cast the deepcopy of every decorator back to SceneNodeDecorator.
 
 import cura.CuraApplication  # To get the build plate.
+from cura import PerformanceProfiler
 from UM.Scene.SceneNodeSettings import SceneNodeSettings
 from cura.Settings.ExtruderStack import ExtruderStack  # For typing.
 from cura.Settings.SettingOverrideDecorator import SettingOverrideDecorator  # For per-object settings.
@@ -130,26 +131,27 @@ class CuraSceneNode(SceneNode):
     def _calculateAABB(self) -> None:
         """Override of SceneNode._calculateAABB to exclude non-printing-meshes from bounding box"""
 
-        self._aabb = None
-        if self._mesh_data:
-            self._aabb = self._mesh_data.getExtents(self.getWorldTransformation(copy = False))
+        with PerformanceProfiler.measure("scene.cura_scene_node.calculate_aabb"):
+            self._aabb = None
+            if self._mesh_data:
+                self._aabb = self._mesh_data.getExtents(self.getWorldTransformation(copy = False))
 
-        for child in self.getAllChildren():
-            if child.callDecoration("isNonPrintingMesh"):
-                # Non-printing-meshes inside a group should not affect push apart or drop to build plate
-                continue
-            child_bb = child.getBoundingBox()
-            if child_bb is None or child_bb.minimum == child_bb.maximum:
-                # Child had a degenerate bounding box, such as an empty group. Don't count it along.
-                continue
-            if self._aabb is None:
-                self._aabb = child_bb
-            else:
-                self._aabb = self._aabb + child_bb
+            for child in self.getAllChildren():
+                if child.callDecoration("isNonPrintingMesh"):
+                    # Non-printing-meshes inside a group should not affect push apart or drop to build plate
+                    continue
+                child_bb = child.getBoundingBox()
+                if child_bb is None or child_bb.minimum == child_bb.maximum:
+                    # Child had a degenerate bounding box, such as an empty group. Don't count it along.
+                    continue
+                if self._aabb is None:
+                    self._aabb = child_bb
+                else:
+                    self._aabb = self._aabb + child_bb
 
-        if self._aabb is None:  # No children that should be included? Just use your own position then, but it's an invalid AABB.
-            position = self.getWorldPosition()
-            self._aabb = AxisAlignedBox(minimum = position, maximum = position)
+            if self._aabb is None:  # No children that should be included? Just use your own position then, but it's an invalid AABB.
+                position = self.getWorldPosition()
+                self._aabb = AxisAlignedBox(minimum = position, maximum = position)
 
     def __deepcopy__(self, memo: Dict[int, object]) -> "CuraSceneNode":
         """Taken from SceneNode, but replaced SceneNode with CuraSceneNode"""

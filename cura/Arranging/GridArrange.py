@@ -13,6 +13,7 @@ from UM.Operations.AddSceneNodeOperation import AddSceneNodeOperation
 from UM.Operations.GroupedOperation import GroupedOperation
 from UM.Operations.TranslateOperation import TranslateOperation
 from cura.Arranging.Arranger import Arranger
+from cura import PerformanceProfiler
 
 
 class GridArrange(Arranger):
@@ -81,6 +82,10 @@ class GridArrange(Arranger):
         self._allowed_grid_idx = self._build_plate_grid_ids.difference(self._fixed_nodes_grid_ids)
 
     def createGroupOperationForArrange(self, add_new_nodes_in_scene: bool = False) -> Tuple[GroupedOperation, int]:
+        with PerformanceProfiler.measure("scene.arrange.grid"):
+            return self._createGroupOperationForArrangeMeasured(add_new_nodes_in_scene)
+
+    def _createGroupOperationForArrangeMeasured(self, add_new_nodes_in_scene: bool = False) -> Tuple[GroupedOperation, int]:
         # Find the sequence in which items are placed
         coord_build_plate_center_x = self._build_volume_bounding_box.width * 0.5 + self._build_volume_bounding_box.left
         coord_build_plate_center_y = self._build_volume_bounding_box.depth * 0.5 + self._build_volume_bounding_box.back

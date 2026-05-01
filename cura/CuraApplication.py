@@ -55,7 +55,7 @@ from UM.View.SelectionPass import SelectionPass  # For typing.
 from UM.Workspace.WorkspaceReader import WorkspaceReader
 from UM.i18n import i18nCatalog
 from UM.Version import Version
-from cura import ApplicationMetadata
+from cura import ApplicationMetadata, PerformanceProfiler
 from cura.API import CuraAPI
 from cura.API.Account import Account
 from cura.Arranging.ArrangeObjectsJob import ArrangeObjectsJob
@@ -162,15 +162,16 @@ class CuraApplication(QtApplication):
     pyqtEnum(ResourceTypes)
 
     def __init__(self, *args, **kwargs):
-        super().__init__(name = ApplicationMetadata.CuraAppName,
-                         app_display_name = ApplicationMetadata.CuraAppDisplayName,
-                         version = ApplicationMetadata.CuraVersion if not ApplicationMetadata.IsAlternateVersion else ApplicationMetadata.CuraBuildType,
-                         latest_url = ApplicationMetadata.CuraLatestURL,
-                         api_version = ApplicationMetadata.CuraSDKVersion,
-                         build_type = ApplicationMetadata.CuraBuildType,
-                         is_debug_mode = ApplicationMetadata.CuraDebugMode,
-                         tray_icon_name = "cura-icon-32.png" if not ApplicationMetadata.IsAlternateVersion else "cura-icon-32_wip.png",
-                         **kwargs)
+        with PerformanceProfiler.measure("startup.cura_application_init.super"):
+            super().__init__(name = ApplicationMetadata.CuraAppName,
+                             app_display_name = ApplicationMetadata.CuraAppDisplayName,
+                             version = ApplicationMetadata.CuraVersion if not ApplicationMetadata.IsAlternateVersion else ApplicationMetadata.CuraBuildType,
+                             latest_url = ApplicationMetadata.CuraLatestURL,
+                             api_version = ApplicationMetadata.CuraSDKVersion,
+                             build_type = ApplicationMetadata.CuraBuildType,
+                             is_debug_mode = ApplicationMetadata.CuraDebugMode,
+                             tray_icon_name = "cura-icon-32.png" if not ApplicationMetadata.IsAlternateVersion else "cura-icon-32_wip.png",
+                             **kwargs)
 
         self.default_theme = "cura-light"
 
@@ -221,18 +222,19 @@ class CuraApplication(QtApplication):
 
         self._backend_plugins: List[BackendPlugin] = []
 
-        self._machine_settings_manager = MachineSettingsManager(self, parent = self)
-        self._material_management_model = None
-        self._quality_management_model = None
+        with PerformanceProfiler.measure("startup.cura_application_init.dependency_metadata"):
+            self._machine_settings_manager = MachineSettingsManager(self, parent = self)
+            self._material_management_model = None
+            self._quality_management_model = None
 
-        self._discovered_printer_model = DiscoveredPrintersModel(self, parent = self)
-        self._discovered_cloud_printers_model = DiscoveredCloudPrintersModel(self, parent = self)
-        self._first_start_machine_actions_model = None
-        self._welcome_pages_model = WelcomePagesModel(self, parent = self)
-        self._add_printer_pages_model = AddPrinterPagesModel(self, parent = self)
-        self._add_printer_pages_model_without_cancel = AddPrinterPagesModel(self, parent = self)
-        self._whats_new_pages_model = WhatsNewPagesModel(self, parent = self)
-        self._text_manager = TextManager(parent = self)
+            self._discovered_printer_model = DiscoveredPrintersModel(self, parent = self)
+            self._discovered_cloud_printers_model = DiscoveredCloudPrintersModel(self, parent = self)
+            self._first_start_machine_actions_model = None
+            self._welcome_pages_model = WelcomePagesModel(self, parent = self)
+            self._add_printer_pages_model = AddPrinterPagesModel(self, parent = self)
+            self._add_printer_pages_model_without_cancel = AddPrinterPagesModel(self, parent = self)
+            self._whats_new_pages_model = WhatsNewPagesModel(self, parent = self)
+            self._text_manager = TextManager(parent = self)
 
         self._quality_profile_drop_down_menu_model = None
         self._custom_quality_profile_drop_down_menu_model = None
@@ -345,22 +347,32 @@ class CuraApplication(QtApplication):
                 self._files_to_open.append(os.path.abspath(filename))
 
     def initialize(self) -> None:
-        self.__addExpectedResourceDirsAndSearchPaths()  # Must be added before init of super
+        with PerformanceProfiler.measure("startup.initialize.resource_paths"):
+            self.__addExpectedResourceDirsAndSearchPaths()  # Must be added before init of super
 
-        super().initialize(ApplicationMetadata.IsEnterpriseVersion)
+        with PerformanceProfiler.measure("startup.initialize.qt_application"):
+            super().initialize(ApplicationMetadata.IsEnterpriseVersion)
 
-        self._preferences.addPreference("cura/single_instance", False)
-        self._use_single_instance = self._preferences.getValue("cura/single_instance") or self._cli_args.single_instance
+        with PerformanceProfiler.measure("startup.initialize.preferences"):
+            self._preferences.addPreference("cura/single_instance", False)
+            self._use_single_instance = self._preferences.getValue("cura/single_instance") or self._cli_args.single_instance
 
-        self.__sendCommandToSingleInstance()
-        self._initializeSettingDefinitions()
-        self._initializeSettingFunctions()
-        self.__addAllResourcesAndContainerResources()
-        self.__addAllEmptyContainers()
-        self.__setLatestResouceVersionsForVersionUpgrade()
+        with PerformanceProfiler.measure("startup.initialize.single_instance"):
+            self.__sendCommandToSingleInstance()
+        with PerformanceProfiler.measure("startup.initialize.setting_definitions"):
+            self._initializeSettingDefinitions()
+        with PerformanceProfiler.measure("startup.initialize.setting_functions"):
+            self._initializeSettingFunctions()
+        with PerformanceProfiler.measure("startup.initialize.resource_storage_types"):
+            self.__addAllResourcesAndContainerResources()
+        with PerformanceProfiler.measure("startup.initialize.empty_containers"):
+            self.__addAllEmptyContainers()
+        with PerformanceProfiler.measure("startup.initialize.version_upgrade_setup"):
+            self.__setLatestResouceVersionsForVersionUpgrade()
 
-        self._machine_action_manager = MachineActionManager(self)
-        self._machine_action_manager.initialize()
+        with PerformanceProfiler.measure("startup.initialize.machine_action_manager"):
+            self._machine_action_manager = MachineActionManager(self)
+            self._machine_action_manager.initialize()
 
     def makeRenderer(self) -> CuraRenderer:
         return CuraRenderer(self)
@@ -846,27 +858,31 @@ class CuraApplication(QtApplication):
         :py:class:`Uranium.UM.PluginRegistry`
         """
 
-        self._plugin_registry.setCheckIfTrusted(ApplicationMetadata.IsEnterpriseVersion)
+        with PerformanceProfiler.measure("plugins.trust_checks"):
+            self._plugin_registry.setCheckIfTrusted(ApplicationMetadata.IsEnterpriseVersion)
 
-        self._plugin_registry.addType("profile_reader", self._addProfileReader)
-        self._plugin_registry.addType("profile_writer", self._addProfileWriter)
-        self._plugin_registry.addType("backend_plugin", self._addBackendPlugin)
+        with PerformanceProfiler.measure("plugins.cura_type_registration"):
+            self._plugin_registry.addType("profile_reader", self._addProfileReader)
+            self._plugin_registry.addType("profile_writer", self._addProfileWriter)
+            self._plugin_registry.addType("backend_plugin", self._addBackendPlugin)
 
         if Platform.isLinux():
             lib_suffixes = {"", "64", "32", "x32"}  # A few common ones on different distributions.
         else:
             lib_suffixes = {""}
-        for suffix in lib_suffixes:
-            self._plugin_registry.addPluginLocation(os.path.join(QtApplication.getInstallPrefix(), "lib" + suffix, "cura"))
+        with PerformanceProfiler.measure("plugins.location_setup"):
+            for suffix in lib_suffixes:
+                self._plugin_registry.addPluginLocation(os.path.join(QtApplication.getInstallPrefix(), "lib" + suffix, "cura"))
 
-        if not hasattr(sys, "frozen"):
-            self._plugin_registry.addPluginLocation(os.path.join(os.path.abspath(os.path.dirname(__file__)), "..", "plugins"))
-            self._plugin_registry.preloaded_plugins.append("ConsoleLogger")
+            if not hasattr(sys, "frozen"):
+                self._plugin_registry.addPluginLocation(os.path.join(os.path.abspath(os.path.dirname(__file__)), "..", "plugins"))
+                self._plugin_registry.preloaded_plugins.append("ConsoleLogger")
 
         # Since it's possible to get crashes in code before the sentrylogger is loaded, we want to start this plugin
         # as quickly as possible, as we might get unsolvable crash reports without it.
-        self._plugin_registry.preloaded_plugins.append("SentryLogger")
-        self._plugin_registry.loadPlugins()
+            self._plugin_registry.preloaded_plugins.append("SentryLogger")
+        with PerformanceProfiler.measure("plugins.uranium_load_plugins"):
+            self._plugin_registry.loadPlugins()
 
         if self.getBackend() is None:
             raise RuntimeError("Could not load the backend plugin!")
@@ -885,78 +901,100 @@ class CuraApplication(QtApplication):
             self.showSplashMessage(hint)
 
     def run(self):
-        super().run()
+        with PerformanceProfiler.measure("startup.run.qt_application"):
+            super().run()
 
-        self._log_hardware_info()
+        with PerformanceProfiler.measure("startup.run.hardware_info"):
+            self._log_hardware_info()
 
         Logger.debug("Using conan dependencies: {}", str(self.conanInstalls))
         Logger.debug("Using python dependencies: {}", str(self.pythonInstalls))
 
         Logger.log("i", "Initializing machine error checker")
-        self._machine_error_checker = MachineErrorChecker(self)
-        self._machine_error_checker.initialize()
-        self.processEvents()
+        with PerformanceProfiler.measure("startup.run.machine_error_checker"):
+            self._machine_error_checker = MachineErrorChecker(self)
+            self._machine_error_checker.initialize()
+            self.processEvents()
 
         Logger.log("i", "Initializing machine manager")
         self._setLoadingHint(self._i18n_catalog.i18nc("@info:progress", "Initializing machine manager..."))
-        self.getMachineManager()
-        self.processEvents()
+        with PerformanceProfiler.measure("startup.run.machine_manager"):
+            self.getMachineManager()
+            self.processEvents()
 
         Logger.log("i", "Initializing container manager")
-        self._container_manager = ContainerManager(self)
-        self.processEvents()
+        with PerformanceProfiler.measure("startup.run.container_manager"):
+            self._container_manager = ContainerManager(self)
+            self.processEvents()
 
         # Check if we should run as single instance or not. If so, set up a local socket server which listener which
         # coordinates multiple Cura instances and accepts commands.
         if self._use_single_instance:
-            self.__setUpSingleInstanceServer()
+            with PerformanceProfiler.measure("startup.run.single_instance_server"):
+                self.__setUpSingleInstanceServer()
 
         # Setup scene and build volume
         self._setLoadingHint(self._i18n_catalog.i18nc("@info:progress", "Initializing build volume..."))
-        root = self.getController().getScene().getRoot()
-        self._volume = BuildVolume.BuildVolume(self, root)
+        with PerformanceProfiler.measure("startup.run.build_volume"):
+            root = self.getController().getScene().getRoot()
+            self._volume = BuildVolume.BuildVolume(self, root)
 
         # initialize info objects
-        self._print_information = PrintInformation.PrintInformation(self)
-        self._cura_actions = CuraActions.CuraActions(self)
-        self._print_order_manager = PrintOrderManager(self.getObjectsModel().getNodes)
-        self.processEvents()
+        with PerformanceProfiler.measure("startup.run.models"):
+            self._print_information = PrintInformation.PrintInformation(self)
+            self._cura_actions = CuraActions.CuraActions(self)
+            self._print_order_manager = PrintOrderManager(self.getObjectsModel().getNodes)
+            self.processEvents()
         # Initialize setting visibility presets model.
-        self._setting_visibility_presets_model = SettingVisibilityPresetsModel(self.getPreferences(), parent = self)
+        with PerformanceProfiler.measure("startup.run.setting_visibility_presets_model"):
+            self._setting_visibility_presets_model = SettingVisibilityPresetsModel(self.getPreferences(), parent = self)
 
         # Initialize Cura API
-        self._cura_API.initialize()
-        self.processEvents()
-        self._output_device_manager.start()
-        self._welcome_pages_model.initialize()
-        self._add_printer_pages_model.initialize()
-        self._add_printer_pages_model_without_cancel.initialize(cancellable = False)
-        self._whats_new_pages_model.initialize()
+        with PerformanceProfiler.measure("startup.run.api"):
+            self._cura_API.initialize()
+            self.processEvents()
+        with PerformanceProfiler.measure("startup.run.output_devices"):
+            self._output_device_manager.start()
+        with PerformanceProfiler.measure("startup.run.page_models"):
+            self._welcome_pages_model.initialize()
+            self._add_printer_pages_model.initialize()
+            self._add_printer_pages_model_without_cancel.initialize(cancellable = False)
+            self._whats_new_pages_model.initialize()
 
         # Initialize the FileProviderModel
-        self._file_provider_model.initialize(self._onFileProviderEnabledChanged)
+        with PerformanceProfiler.measure("startup.run.file_providers"):
+            self._file_provider_model.initialize(self._onFileProviderEnabledChanged)
 
         # Detect in which mode to run and execute that mode
         if self._is_headless:
-            self.runWithoutGUI()
+            with PerformanceProfiler.measure("startup.run.headless"):
+                self.runWithoutGUI()
         else:
-            self.runWithGUI()
+            with PerformanceProfiler.measure("startup.run.gui"):
+                self.runWithGUI()
 
         self.started = True
+        PerformanceProfiler.mark("startup.first_usable_ui")
         self.initializationFinished.emit()
         Logger.log("d", "Booting Cura took %s seconds", time.time() - self._boot_loading_time)
 
         # For now use a timer to postpone some things that need to be done after the application and GUI are
         # initialized, for example opening files because they may show dialogs which can be closed due to incomplete
         # GUI initialization.
-        self._post_start_timer = QTimer(self)
-        self._post_start_timer.setInterval(1000)
-        self._post_start_timer.setSingleShot(True)
-        self._post_start_timer.timeout.connect(self._onPostStart)
-        self._post_start_timer.start()
+        with PerformanceProfiler.measure("startup.run.post_start_timer"):
+            self._post_start_timer = QTimer(self)
+            self._post_start_timer.setInterval(1000)
+            self._post_start_timer.setSingleShot(True)
+            self._post_start_timer.timeout.connect(self._onPostStart)
+            self._post_start_timer.start()
 
-        self._auto_save = AutoSave(self)
-        self._auto_save.initialize()
+        with PerformanceProfiler.measure("startup.run.auto_save"):
+            self._auto_save = AutoSave(self)
+            self._auto_save.initialize()
+
+        if PerformanceProfiler.should_exit_on_startup():
+            PerformanceProfiler.finish()
+            return
 
         self.exec()
 
@@ -995,57 +1033,63 @@ class CuraApplication(QtApplication):
 
         self._setLoadingHint(self._i18n_catalog.i18nc("@info:progress", "Setting up scene..."))
 
-        controller = self.getController()
+        with PerformanceProfiler.measure("startup.run.gui.scene_setup"):
+            controller = self.getController()
 
-        t = controller.getTool("TranslateTool")
-        if t:
-            t.setEnabledAxis([ToolHandle.XAxis, ToolHandle.YAxis, ToolHandle.ZAxis])
+            t = controller.getTool("TranslateTool")
+            if t:
+                t.setEnabledAxis([ToolHandle.XAxis, ToolHandle.YAxis, ToolHandle.ZAxis])
 
-        Selection.selectionChanged.connect(self.onSelectionChanged)
-        self._print_order_manager.printOrderChanged.connect(self._onPrintOrderChanged)
+            Selection.selectionChanged.connect(self.onSelectionChanged)
+            self._print_order_manager.printOrderChanged.connect(self._onPrintOrderChanged)
 
-        # Set default background color for scene
-        self.getRenderer().setBackgroundColor(QColor(245, 245, 245))
-        self.processEvents()
+            # Set default background color for scene
+            self.getRenderer().setBackgroundColor(QColor(245, 245, 245))
+            self.processEvents()
         # Initialize platform physics
-        self._physics = PlatformPhysics.PlatformPhysics(controller, self._volume)
+        with PerformanceProfiler.measure("startup.run.gui.platform_physics"):
+            self._physics = PlatformPhysics.PlatformPhysics(controller, self._volume)
 
         # Initialize camera
-        root = controller.getScene().getRoot()
-        camera = Camera("3d", root)
-        diagonal = self.getBuildVolume().getDiagonalSize()
-        if diagonal < 1: #No printer added yet. Set a default camera distance for normal-sized printers.
-            diagonal = 375
-        camera.setPosition(Vector(-80, 180, 700) * diagonal / 375)
-        camera.lookAt(Vector(0, 0, 0))
-        controller.getScene().setActiveCamera("3d")
+        with PerformanceProfiler.measure("startup.run.gui.camera"):
+            root = controller.getScene().getRoot()
+            camera = Camera("3d", root)
+            diagonal = self.getBuildVolume().getDiagonalSize()
+            if diagonal < 1: #No printer added yet. Set a default camera distance for normal-sized printers.
+                diagonal = 375
+            camera.setPosition(Vector(-80, 180, 700) * diagonal / 375)
+            camera.lookAt(Vector(0, 0, 0))
+            controller.getScene().setActiveCamera("3d")
 
-        # Initialize camera tool
-        camera_tool = controller.getTool("CameraTool")
-        if camera_tool:
-            camera_tool.setOrigin(Vector(0, 30, 0))
-            camera_tool.setZoomRange(0.1, 2000)
+            # Initialize camera tool
+            camera_tool = controller.getTool("CameraTool")
+            if camera_tool:
+                camera_tool.setOrigin(Vector(0, 30, 0))
+                camera_tool.setZoomRange(0.1, 2000)
 
-        # Initialize camera animations
-        self._camera_animation = CameraAnimation.CameraAnimation()
-        self._camera_animation.setCameraTool(self.getController().getTool("CameraTool"))
+            # Initialize camera animations
+            self._camera_animation = CameraAnimation.CameraAnimation()
+            self._camera_animation.setCameraTool(self.getController().getTool("CameraTool"))
 
         self._setLoadingHint(self._i18n_catalog.i18nc("@info:progress", "Loading interface..."))
 
         # Initialize QML engine
-        self.setMainQml(Resources.getPath(self.ResourceTypes.QmlFiles, "Cura.qml"))
-        self._qml_import_paths.append(Resources.getPath(self.ResourceTypes.QmlFiles))
-        self._setLoadingHint(self._i18n_catalog.i18nc("@info:progress", "Initializing engine..."))
-        self.initializeEngine()
-        self.getTheme().setCheckIfTrusted(ApplicationMetadata.IsEnterpriseVersion)
+        with PerformanceProfiler.measure("startup.run.gui.qml_engine"):
+            self.setMainQml(Resources.getPath(self.ResourceTypes.QmlFiles, "Cura.qml"))
+            self._qml_import_paths.append(Resources.getPath(self.ResourceTypes.QmlFiles))
+            self._setLoadingHint(self._i18n_catalog.i18nc("@info:progress", "Initializing engine..."))
+            self.initializeEngine()
+            self.getTheme().setCheckIfTrusted(ApplicationMetadata.IsEnterpriseVersion)
 
         # Initialize UI state
-        controller.setActiveStage("PrepareStage")
-        controller.setCameraTool("CameraTool")
-        controller.setSelectionTool("SelectionTool")
+        with PerformanceProfiler.measure("startup.run.gui.ui_state"):
+            controller.setActiveStage("PrepareStage")
+            controller.setCameraTool("CameraTool")
+            controller.setSelectionTool("SelectionTool")
 
         # Hide the splash screen
-        self.closeSplash()
+        with PerformanceProfiler.measure("startup.run.gui.close_splash"):
+            self.closeSplash()
 
     @pyqtSlot(result = QObject)
     def getDiscoveredPrintersModel(self, *args) -> "DiscoveredPrintersModel":

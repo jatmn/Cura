@@ -14,6 +14,7 @@ from UM.MimeTypeDatabase import MimeTypeDatabase, MimeType  # To add file types 
 from UM.Scene.GroupDecorator import GroupDecorator  # Added to the parent node if we load multiple nodes at once.
 
 from cura.CuraApplication import CuraApplication
+from cura import PerformanceProfiler
 from cura.Scene.BuildPlateDecorator import BuildPlateDecorator  # Added to the resulting scene node.
 from cura.Scene.ConvexHullDecorator import ConvexHullDecorator  # Added to group nodes if we load multiple nodes at once.
 from cura.Scene.CuraSceneNode import CuraSceneNode  # To create a node in the scene after reading the file.
@@ -86,10 +87,11 @@ class TrimeshReader(MeshReader):
         # try to figure out the format, but for GLTF, it loads it as a binary file with flags "rb", and the json.load()
         # doesn't like it. For some reason, this seems to happen with 3.5.7, but not 3.7.1. Below is a workaround to
         # pass a file object that has been opened with "r" instead "rb" to load a GLTF file.
-        if file_name.lower().endswith(".gltf"):
-            mesh_or_scene = trimesh.load(open(file_name, "r", encoding = "utf-8"), file_type = "gltf")
-        else:
-            mesh_or_scene = trimesh.load(file_name)
+        with PerformanceProfiler.measure("mesh.trimesh_reader.load", file_name = file_name):
+            if file_name.lower().endswith(".gltf"):
+                mesh_or_scene = trimesh.load(open(file_name, "r", encoding = "utf-8"), file_type = "gltf")
+            else:
+                mesh_or_scene = trimesh.load(file_name)
 
         meshes = []  # type: List[Union[trimesh.Trimesh, trimesh.Scene, Any]]
         if isinstance(mesh_or_scene, trimesh.Trimesh):
@@ -102,19 +104,22 @@ class TrimeshReader(MeshReader):
         for mesh in meshes:
             if not isinstance(mesh, trimesh.Trimesh):  # Trimesh can also receive point clouds, 2D paths, 3D paths or metadata. Skip those.
                 continue
-            mesh.merge_vertices()
-            mesh.remove_unreferenced_vertices()
-            mesh.fix_normals()
-            mesh_data = self._toMeshData(mesh, file_name)
+            with PerformanceProfiler.measure("mesh.trimesh_reader.normalize", file_name = file_name):
+                mesh.merge_vertices()
+                mesh.remove_unreferenced_vertices()
+                mesh.fix_normals()
+            with PerformanceProfiler.measure("mesh.trimesh_reader.to_mesh_data", file_name = file_name):
+                mesh_data = self._toMeshData(mesh, file_name)
 
-            file_base_name = os.path.basename(file_name)
-            new_node = CuraSceneNode()
-            new_node.setMeshData(mesh_data)
-            new_node.setSelectable(True)
-            new_node.setName(file_base_name if len(meshes) == 1 else "{file_base_name} {counter}".format(file_base_name = file_base_name, counter = str(len(nodes) + 1)))
-            new_node.addDecorator(BuildPlateDecorator(active_build_plate))
-            new_node.addDecorator(SliceableObjectDecorator())
-            nodes.append(new_node)
+            with PerformanceProfiler.measure("scene.mesh_insertion.decorate", file_name = file_name):
+                file_base_name = os.path.basename(file_name)
+                new_node = CuraSceneNode()
+                new_node.setMeshData(mesh_data)
+                new_node.setSelectable(True)
+                new_node.setName(file_base_name if len(meshes) == 1 else "{file_base_name} {counter}".format(file_base_name = file_base_name, counter = str(len(nodes) + 1)))
+                new_node.addDecorator(BuildPlateDecorator(active_build_plate))
+                new_node.addDecorator(SliceableObjectDecorator())
+                nodes.append(new_node)
 
         if len(nodes) == 1:
             return nodes[0]

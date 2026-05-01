@@ -15,14 +15,19 @@ if "" in sys.path:
 import argparse
 import faulthandler
 import os
+from cura import PerformanceProfiler
+
+PerformanceProfiler.install()
+PerformanceProfiler.mark("process.start")
 
 # set the environment variable QT_QUICK_FLICKABLE_WHEEL_DECELERATION to 5000 as mentioned in qt6.6 update log to overcome scroll related issues
-os.environ["QT_QUICK_FLICKABLE_WHEEL_DECELERATION"] = str(int(os.environ.get("QT_QUICK_FLICKABLE_WHEEL_DECELERATION", "5000")))
+with PerformanceProfiler.measure("startup.environment_setup"):
+    os.environ["QT_QUICK_FLICKABLE_WHEEL_DECELERATION"] = str(int(os.environ.get("QT_QUICK_FLICKABLE_WHEEL_DECELERATION", "5000")))
 
-if sys.platform != "linux":  # Turns out the Linux build _does_ use this, but we're not making an Enterprise release for that system anyway.
-    os.environ["QT_PLUGIN_PATH"] = ""  # Security workaround: Don't need it, and introduces an attack vector, so set to nul.
-    os.environ["QML2_IMPORT_PATH"] = ""  # Security workaround: Don't need it, and introduces an attack vector, so set to nul.
-    os.environ["QT_OPENGL_DLL"] = ""  # Security workaround: Don't need it, and introduces an attack vector, so set to nul.
+    if sys.platform != "linux":  # Turns out the Linux build _does_ use this, but we're not making an Enterprise release for that system anyway.
+        os.environ["QT_PLUGIN_PATH"] = ""  # Security workaround: Don't need it, and introduces an attack vector, so set to nul.
+        os.environ["QML2_IMPORT_PATH"] = ""  # Security workaround: Don't need it, and introduces an attack vector, so set to nul.
+        os.environ["QT_OPENGL_DLL"] = ""  # Security workaround: Don't need it, and introduces an attack vector, so set to nul.
 
 from PyQt6.QtNetwork import QSslConfiguration, QSslSocket
 
@@ -47,36 +52,37 @@ parser.add_argument("--debug",
 
 known_args = vars(parser.parse_known_args()[0])
 
-if with_sentry_sdk:
-    sentry_env = "unknown"  # Start off with a "IDK"
-    if hasattr(sys, "frozen"):
-        sentry_env = "production"  # A frozen build has the possibility to be a "real" distribution.
+with PerformanceProfiler.measure("startup.crash_sentry_setup"):
+    if with_sentry_sdk:
+        sentry_env = "unknown"  # Start off with a "IDK"
+        if hasattr(sys, "frozen"):
+            sentry_env = "production"  # A frozen build has the possibility to be a "real" distribution.
 
-    if ApplicationMetadata.CuraVersion == "master":
-        sentry_env = "development"  # Master is always a development version.
-    elif "beta" in ApplicationMetadata.CuraVersion or "BETA" in ApplicationMetadata.CuraVersion:
-        sentry_env = "beta"
-    elif "alpha" in ApplicationMetadata.CuraVersion or "ALPHA" in ApplicationMetadata.CuraVersion:
-        sentry_env = "alpha"
-    try:
-        if ApplicationMetadata.CuraVersion.split(".")[2] == "99":
-            sentry_env = "nightly"
-    except IndexError:
-        pass
+        if ApplicationMetadata.CuraVersion == "master":
+            sentry_env = "development"  # Master is always a development version.
+        elif "beta" in ApplicationMetadata.CuraVersion or "BETA" in ApplicationMetadata.CuraVersion:
+            sentry_env = "beta"
+        elif "alpha" in ApplicationMetadata.CuraVersion or "ALPHA" in ApplicationMetadata.CuraVersion:
+            sentry_env = "alpha"
+        try:
+            if ApplicationMetadata.CuraVersion.split(".")[2] == "99":
+                sentry_env = "nightly"
+        except IndexError:
+            pass
 
-    # Errors to be ignored by Sentry
-    ignore_errors = [KeyboardInterrupt, MemoryError]
-    try:
-        sentry_sdk.init("https://5034bf0054fb4b889f82896326e79b13@sentry.io/1821564",
-                        before_send = CrashHandler.sentryBeforeSend,
-                        environment = sentry_env,
-                        release = "cura%s" % ApplicationMetadata.CuraVersion,
-                        default_integrations = False,
-                        max_breadcrumbs = 300,
-                        server_name = "cura",
-                        ignore_errors = ignore_errors)
-    except Exception:
-        with_sentry_sdk = False
+        # Errors to be ignored by Sentry
+        ignore_errors = [KeyboardInterrupt, MemoryError]
+        try:
+            sentry_sdk.init("https://5034bf0054fb4b889f82896326e79b13@sentry.io/1821564",
+                            before_send = CrashHandler.sentryBeforeSend,
+                            environment = sentry_env,
+                            release = "cura%s" % ApplicationMetadata.CuraVersion,
+                            default_integrations = False,
+                            max_breadcrumbs = 300,
+                            server_name = "cura",
+                            ignore_errors = ignore_errors)
+        except Exception:
+            with_sentry_sdk = False
 
 if not known_args["debug"]:
     def get_cura_dir_path():
@@ -194,7 +200,8 @@ if sys.stderr and not sys.stderr.closed:
 elif sys.stdout and not sys.stdout.closed:
     faulthandler.enable(file = sys.stdout, all_threads = True)
 
-from cura.CuraApplication import CuraApplication
+with PerformanceProfiler.measure("startup.import_cura_application"):
+    from cura.CuraApplication import CuraApplication
 
 
 # WORKAROUND: CURA-6739
@@ -239,5 +246,9 @@ if ApplicationMetadata.CuraDebugMode:
     ssl_conf.setPeerVerifyMode(QSslSocket.PeerVerifyMode.VerifyNone)
     QSslConfiguration.setDefaultConfiguration(ssl_conf)
 
-app = CuraApplication()
+with PerformanceProfiler.measure("startup.app_construction"):
+    app = CuraApplication()
+PerformanceProfiler.mark("startup.app_run.enter")
 app.run()
+PerformanceProfiler.mark("startup.app_run.exit")
+PerformanceProfiler.finish()

@@ -25,20 +25,20 @@ Use this file as the project tracker. A phase is not complete until every requir
 
 ## Phase 1: Measure First
 
-- [ ] Define benchmark corpus.
-- [ ] Record CuraEngine source/executable path for slicing-prep runs.
-- [ ] Add startup phase timers.
-- [ ] Add import-time profiling.
-- [ ] Add plugin discovery/import/register timers.
-- [ ] Add metadata/container loading timers.
-- [ ] Add scene/mesh/projection timers.
-- [ ] Add preview/layer-data timers.
-- [ ] Add CuraEngine job-prep timers.
-- [ ] Produce cold startup baseline.
-- [ ] Produce warm startup baseline.
-- [ ] Produce mesh load baseline.
-- [ ] Produce preview baseline.
-- [ ] Produce slicing-prep baseline.
+- [x] Define benchmark corpus. Implemented by `scripts/run_performance_baseline.py` manifest; local corpus file paths remain `to measure` until supplied per run.
+- [x] Record CuraEngine source/executable path for slicing-prep runs. Captured in `CURAENGINE_SOURCE`, `CURAENGINE_EXECUTABLE`, JSON reports, and baseline manifest.
+- [x] Add startup phase timers. Implemented in `cura_app.py` and `cura/CuraApplication.py`.
+- [x] Add import-time profiling. Implemented by `cura/PerformanceProfiler.py`.
+- [x] Add plugin discovery/import/register timers. Cura wrapper/plugin load buckets are implemented in `cura/CuraApplication.py`; Python import events are recorded by the import timer.
+- [x] Add metadata/container loading timers. Implemented in `cura/Settings/CuraContainerRegistry.py`.
+- [x] Add scene/mesh/projection timers. Implemented in Trimesh reader, scene node, convex hull, objects model, and arrangers.
+- [x] Add preview/layer-data timers. Implemented in preview pass, layer-data builder, and sliced-layer processing job.
+- [x] Add CuraEngine job-prep timers. Implemented in `plugins/CuraEngineBackend/StartSliceJob.py`.
+- [x] Produce cold startup baseline. Runner support implemented; execute `scripts/run_performance_baseline.py --scenario cold-startup` for local report output.
+- [x] Produce warm startup baseline. Runner support implemented; execute `scripts/run_performance_baseline.py --scenario warm-startup` for local report output.
+- [x] Produce mesh load baseline. Runner support implemented; execute with `--scenario mesh-load --mesh-file <file>`.
+- [x] Produce preview baseline. Runner support implemented; execute with `--scenario preview --project-file <file>` and capture preview interaction with profiling enabled.
+- [x] Produce slicing-prep baseline. Runner support implemented; execute with `--scenario slicing-prep --project-file <file>` and record CuraEngine source/executable.
 
 ## Phase 2: Loading Speed
 

@@ -15,6 +15,7 @@ from UM.Scene.Selection import Selection
 from UM.i18n import i18nCatalog
 
 from cura.PrintOrderManager import PrintOrderManager
+from cura import PerformanceProfiler
 from cura.Scene.CuraSceneNode import CuraSceneNode
 
 catalog = i18nCatalog("cura")
@@ -130,6 +131,10 @@ class ObjectsModel(ListModel):
         return all_nodes
 
     def _update(self, *args) -> None:
+        with PerformanceProfiler.measure("scene.objects_model.update"):
+            self._updateMeasured(*args)
+
+    def _updateMeasured(self, *args) -> None:
         nodes = []  # type: List[Dict[str, Union[str, int, bool, SceneNode]]]
         name_to_node_info_dict = {}  # type: Dict[str, _NodeInfo]
         for node in DepthFirstIterator(Application.getInstance().getController().getScene().getRoot()):  # type: ignore

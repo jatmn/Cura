@@ -10,6 +10,7 @@ from UM.Settings.ContainerRegistry import ContainerRegistry
 
 from cura.Settings.ExtruderManager import ExtruderManager
 from cura.Scene import ConvexHullNode
+from cura import PerformanceProfiler
 
 import numpy
 
@@ -219,6 +220,7 @@ class ConvexHullDecorator(SceneNodeDecorator):
             self._onChanged()
 
     def _init2DConvexHullCache(self) -> None:
+        PerformanceProfiler.mark("scene.convex_hull.cache_invalidated")
         # Cache for the group code path in _compute2DConvexHull()
         self._2d_convex_hull_group_child_polygon = None  # type: Optional[Polygon]
         self._2d_convex_hull_group_result = None  # type: Optional[Polygon]
@@ -229,84 +231,85 @@ class ConvexHullDecorator(SceneNodeDecorator):
         self._2d_convex_hull_mesh_result = None  # type: Optional[Polygon]
 
     def _compute2DConvexHull(self) -> Optional[Polygon]:
-        if self._node is None:
-            return None
-        if self._node.callDecoration("isGroup"):
-            points = numpy.zeros((0, 2), dtype = numpy.int32)
-            for child in self._node.getChildren():
-                child_hull = child.callDecoration("_compute2DConvexHull")
-                if child_hull:
-                    try:
-                        points = numpy.append(points, child_hull.getPoints(), axis = 0)
-                    except ValueError:
-                        pass
+        with PerformanceProfiler.measure("scene.convex_hull.compute_2d"):
+            if self._node is None:
+                return None
+            if self._node.callDecoration("isGroup"):
+                points = numpy.zeros((0, 2), dtype = numpy.int32)
+                for child in self._node.getChildren():
+                    child_hull = child.callDecoration("_compute2DConvexHull")
+                    if child_hull:
+                        try:
+                            points = numpy.append(points, child_hull.getPoints(), axis = 0)
+                        except ValueError:
+                            pass
 
-                if points.size < 3:
-                    return None
-            child_polygon = Polygon(points)
+                    if points.size < 3:
+                        return None
+                child_polygon = Polygon(points)
 
-            # Check the cache
-            if child_polygon == self._2d_convex_hull_group_child_polygon:
-                return self._2d_convex_hull_group_result
+                # Check the cache
+                if child_polygon == self._2d_convex_hull_group_child_polygon:
+                    return self._2d_convex_hull_group_result
 
-            convex_hull = child_polygon.getConvexHull() #First calculate the normal convex hull around the points.
-            offset_hull = self._offsetHull(convex_hull) #Then apply the offset from the settings.
+                convex_hull = child_polygon.getConvexHull() #First calculate the normal convex hull around the points.
+                offset_hull = self._offsetHull(convex_hull) #Then apply the offset from the settings.
 
-            # Store the result in the cache
-            self._2d_convex_hull_group_child_polygon = child_polygon
-            self._2d_convex_hull_group_result = offset_hull
+                # Store the result in the cache
+                self._2d_convex_hull_group_child_polygon = child_polygon
+                self._2d_convex_hull_group_result = offset_hull
 
-            return offset_hull
+                return offset_hull
 
-        else:
-            convex_hull = Polygon([])
-            offset_hull = Polygon([])
-            mesh = self._node.getMeshData()
-            if mesh is None:
-                return Polygon([])  # Node has no mesh data, so just return an empty Polygon.
+            else:
+                convex_hull = Polygon([])
+                offset_hull = Polygon([])
+                mesh = self._node.getMeshData()
+                if mesh is None:
+                    return Polygon([])  # Node has no mesh data, so just return an empty Polygon.
 
-            world_transform = self._node.getWorldTransformation(copy = True)
+                world_transform = self._node.getWorldTransformation(copy = True)
 
-            # Check the cache
-            if mesh is self._2d_convex_hull_mesh and world_transform == self._2d_convex_hull_mesh_world_transform:
-                return self._offsetHull(self._2d_convex_hull_mesh_result)
+                # Check the cache
+                if mesh is self._2d_convex_hull_mesh and world_transform == self._2d_convex_hull_mesh_world_transform:
+                    return self._offsetHull(self._2d_convex_hull_mesh_result)
 
-            vertex_data = mesh.getConvexHullTransformedVertices(world_transform)
-            # Don't use data below 0.
-            # TODO; We need a better check for this as this gives poor results for meshes with long edges.
-            # Do not throw away vertices: the convex hull may be too small and objects can collide.
-            # vertex_data = vertex_data[vertex_data[:,1] >= -0.01]
+                vertex_data = mesh.getConvexHullTransformedVertices(world_transform)
+                # Don't use data below 0.
+                # TODO; We need a better check for this as this gives poor results for meshes with long edges.
+                # Do not throw away vertices: the convex hull may be too small and objects can collide.
+                # vertex_data = vertex_data[vertex_data[:,1] >= -0.01]
 
-            if vertex_data is not None and len(vertex_data) >= 4:  # type: ignore # mypy and numpy don't play along well just yet.
-                # Round the vertex data to 1/10th of a mm, then remove all duplicate vertices
-                # This is done to greatly speed up further convex hull calculations as the convex hull
-                # becomes much less complex when dealing with highly detailed models.
-                vertex_data = numpy.round(vertex_data, 1)
+                if vertex_data is not None and len(vertex_data) >= 4:  # type: ignore # mypy and numpy don't play along well just yet.
+                    # Round the vertex data to 1/10th of a mm, then remove all duplicate vertices
+                    # This is done to greatly speed up further convex hull calculations as the convex hull
+                    # becomes much less complex when dealing with highly detailed models.
+                    vertex_data = numpy.round(vertex_data, 1)
 
-                vertex_data = vertex_data[:, [0, 2]]  # Drop the Y components to project to 2D.
+                    vertex_data = vertex_data[:, [0, 2]]  # Drop the Y components to project to 2D.
 
-                # Grab the set of unique points.
-                #
-                # This basically finds the unique rows in the array by treating them as opaque groups of bytes
-                # which are as long as the 2 float64s in each row, and giving this view to numpy.unique() to munch.
-                # See http://stackoverflow.com/questions/16970982/find-unique-rows-in-numpy-array
-                vertex_byte_view = numpy.ascontiguousarray(vertex_data).view(
-                    numpy.dtype((numpy.void, vertex_data.dtype.itemsize * vertex_data.shape[1])))
-                _, idx = numpy.unique(vertex_byte_view, return_index = True)
-                vertex_data = vertex_data[idx]  # Select the unique rows by index.
+                    # Grab the set of unique points.
+                    #
+                    # This basically finds the unique rows in the array by treating them as opaque groups of bytes
+                    # which are as long as the 2 float64s in each row, and giving this view to numpy.unique() to munch.
+                    # See http://stackoverflow.com/questions/16970982/find-unique-rows-in-numpy-array
+                    vertex_byte_view = numpy.ascontiguousarray(vertex_data).view(
+                        numpy.dtype((numpy.void, vertex_data.dtype.itemsize * vertex_data.shape[1])))
+                    _, idx = numpy.unique(vertex_byte_view, return_index = True)
+                    vertex_data = vertex_data[idx]  # Select the unique rows by index.
 
-                hull = Polygon(vertex_data)
+                    hull = Polygon(vertex_data)
 
-                if len(vertex_data) >= 3:
-                    convex_hull = hull.getConvexHull()
-                    offset_hull = self._offsetHull(convex_hull)
+                    if len(vertex_data) >= 3:
+                        convex_hull = hull.getConvexHull()
+                        offset_hull = self._offsetHull(convex_hull)
 
-            # Store the result in the cache
-            self._2d_convex_hull_mesh = mesh
-            self._2d_convex_hull_mesh_world_transform = world_transform
-            self._2d_convex_hull_mesh_result = convex_hull
+                # Store the result in the cache
+                self._2d_convex_hull_mesh = mesh
+                self._2d_convex_hull_mesh_world_transform = world_transform
+                self._2d_convex_hull_mesh_result = convex_hull
 
-            return offset_hull
+                return offset_hull
 
     def _getHeadAndFans(self) -> Polygon:
         if not self._global_stack:
