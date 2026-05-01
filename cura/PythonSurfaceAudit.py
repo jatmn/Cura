@@ -52,7 +52,7 @@ PRODUCTION_PYTHON_SURFACES: Dict[str, PythonSurface] = {
         path = "cura/Machines/Models/SettingVisibilityPresetsModel.py",
         classification = "migration_candidate",
         owner = "ui",
-        python_work = ("QObject model shell", "preset population", "QML property updates"),
+        python_work = ("QObject model shell", "preference updates", "QML property updates"),
         native_task = "native.setting_visibility_model",
         completion_gate = "C++/Qt model owns QML properties, signals, population, ordering, and active preset state"
     ),
@@ -97,5 +97,11 @@ COMPLETED_NATIVE_SURFACES: Dict[str, Tuple[str, ...]] = {
         "tools/native_core/cura_native_core.cpp",
         "cura/UI/ObjectsModel.py",
         "tests/TestObjectsModel.py",
+    ),
+    "setting_visibility_model_core": (
+        "tools/native_core/cura_native_core.cpp",
+        "cura/Machines/Models/SettingVisibilityPresetsModel.py",
+        "cura/Settings/SettingVisibilityPreset.py",
+        "tests/TestNativeUIModel.py",
     ),
 }

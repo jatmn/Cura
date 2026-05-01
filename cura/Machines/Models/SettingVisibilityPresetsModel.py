@@ -32,7 +32,7 @@ class SettingVisibilityPresetsModel(QObject):
 
         basic_item = self.getVisibilityPresetById("basic")
         if basic_item is not None:
-            basic_visibile_settings = ";".join(basic_item.settings)
+            basic_visibile_settings = _cura_native_core.visibility_preset_settings_string(basic_item)
         else:
             Logger.log("w", "Unable to find the basic visibility preset.")
             basic_visibile_settings = ""
@@ -52,41 +52,25 @@ class SettingVisibilityPresetsModel(QObject):
         visible_settings = self._preferences.getValue("general/visible_settings")
 
         if not visible_settings:
-            new_visible_settings = self._active_preset_item.settings if self._active_preset_item is not None else []
-            self._preferences.setValue("general/visible_settings", ";".join(new_visible_settings))
+            new_visible_settings = _cura_native_core.visibility_preset_settings_string(self._active_preset_item) if self._active_preset_item is not None else ""
+            self._preferences.setValue("general/visible_settings", new_visible_settings)
         else:
             self._onPreferencesChanged("general/visible_settings")
 
         self.activePresetChanged.emit()
 
     def getVisibilityPresetById(self, item_id: str) -> Optional[SettingVisibilityPreset]:
-        result = None
-        for item in self._items:
-            if item.presetId == item_id:
-                result = item
-                break
-        return result
+        result = _cura_native_core.find_visibility_preset_by_id(self._items, item_id)
+        return None if result is None else result
 
     def _populate(self) -> None:
         from cura.CuraApplication import CuraApplication
-        items = []  # type: List[SettingVisibilityPreset]
-        items.append(self._custom_preset)
-        for file_path in Resources.getAllResourcesOfType(CuraApplication.ResourceTypes.SettingVisibilityPreset):
-            setting_visibility_preset = SettingVisibilityPreset()
-            try:
-                setting_visibility_preset.loadFromFile(file_path)
-            except Exception:
-                Logger.logException("e", "Failed to load setting preset %s", file_path)
-
-            items.append(setting_visibility_preset)
-
-        # Add the "all" visibility:
-        all_setting_visibility_preset = SettingVisibilityPreset(preset_id = "all", name = "All", weight = 9001)
-        all_setting_visibility_preset.setSettings(list(CuraApplication.getInstance().getMachineManager().getAllSettingKeys()))
-        items.append(all_setting_visibility_preset)
-        items = _cura_native_core.sort_visibility_presets(items)
-
-        self.setItems(items)
+        self.setItems(_cura_native_core.build_visibility_presets(
+            Resources.getAllResourcesOfType(CuraApplication.ResourceTypes.SettingVisibilityPreset),
+            SettingVisibilityPreset,
+            self._custom_preset,
+            CuraApplication.getInstance().getMachineManager().getAllSettingKeys()
+        ))
 
     @pyqtProperty("QVariantList", notify = onItemsChanged)
     def items(self) -> List[SettingVisibilityPreset]:
@@ -115,7 +99,7 @@ class SettingVisibilityPresetsModel(QObject):
             if current_visibility_string:
                 self._preferences.setValue("cura/custom_visible_settings", current_visibility_string)
 
-        new_visibility_string = ";".join(preset_item.settings)
+        new_visibility_string = _cura_native_core.visibility_preset_settings_string(preset_item)
         if preset_id == "custom":
             # Get settings from the stored custom data
             new_visibility_string = self._preferences.getValue("cura/custom_visible_settings")
@@ -142,14 +126,7 @@ class SettingVisibilityPresetsModel(QObject):
         if not visibility_string:
             return
 
-        visibility_set = set(visibility_string.split(";"))
-        matching_preset_item = None
-        for item in self._items:
-            if item.presetId == "custom":
-                continue
-            if set(item.settings) == visibility_set:
-                matching_preset_item = item
-                break
+        matching_preset_item = _cura_native_core.find_visibility_preset_matching_settings(self._items, visibility_string)
 
         item_to_set = self._active_preset_item
         if matching_preset_item is None:

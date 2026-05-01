@@ -1,12 +1,8 @@
-import os
-import urllib.parse
-from configparser import ConfigParser
 from typing import List
 
 from PyQt6.QtCore import pyqtProperty, QObject, pyqtSignal
 
-from UM.Logger import Logger
-from UM.MimeTypeDatabase import MimeTypeDatabase
+from cura.Native import _cura_native_core
 
 
 class SettingVisibilityPreset(QObject):
@@ -58,33 +54,10 @@ class SettingVisibilityPreset(QObject):
             self._settings = list(set(settings))  # filter out non unique
             self.onSettingsChanged.emit()
 
-    #   Load a preset from file. We expect a file that can be parsed by means of the config parser.
+    #   Load a preset from file. We expect an INI-style file parsed by the native core.
     #   The sections indicate the categories and the parameters placed in it (which don't need values) are the settings
     #   that should be considered visible.
     def loadFromFile(self, file_path: str) -> None:
-        mime_type = MimeTypeDatabase.getMimeTypeForFile(file_path)
-
-        item_id = urllib.parse.unquote_plus(mime_type.stripExtension(os.path.basename(file_path)))
-        if not os.path.isfile(file_path):
-            Logger.log("e", "[%s] is not a file", file_path)
-            return None
-
-        parser = ConfigParser(interpolation = None, allow_no_value = True)  # Accept options without any value,
-
-        parser.read([file_path])
-        if not parser.has_option("general", "name") or not parser.has_option("general", "weight"):
-            return None
-
-        settings = []  # type: List[str]
-        for section in parser.sections():
-            if section == "general":
-                continue
-
-            settings.append(section)
-            for option in parser[section].keys():
-                settings.append(option)
-        self.setSettings(settings)
-        self.setId(item_id)
-        self.setName(parser["general"]["name"])
-        self.setWeight(int(parser["general"]["weight"]))
+        _cura_native_core.load_visibility_preset_from_file(self, file_path)
+        return None
 

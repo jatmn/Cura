@@ -24,7 +24,7 @@ def test_setting_visibility_model_hotspot_and_qml_contract_are_documented():
     assert contract.signals == ("onItemsChanged", "activePresetChanged")
     assert "QObject" in contract.compatibility_wrapper
     assert contract.owner == "python_qobject"
-    assert contract.native_coverage == ("ordering",)
+    assert contract.native_coverage == ("population", "ordering", "id lookup", "active preset lookup", "settings serialization")
     assert contract.migration_status == "partial"
 
 

@@ -30,8 +30,8 @@ SETTING_VISIBILITY_PRESETS_CONTRACT = UIModelCompatibilityContract(
     plugin_surface = "QML menus and preferences pages consume the Python QObject property wrapper",
     compatibility_wrapper = "SettingVisibilityPresetsModel remains the QObject/QML-facing wrapper around preset storage",
     owner = "python_qobject",
-    algorithmic_work = ("population", "ordering"),
-    native_coverage = ("ordering",),
+    algorithmic_work = ("population", "ordering", "active preset lookup", "settings serialization"),
+    native_coverage = ("population", "ordering", "id lookup", "active preset lookup", "settings serialization"),
     migration_status = "partial",
     plugin_translation_only = False
 )

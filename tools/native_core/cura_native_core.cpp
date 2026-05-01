@@ -16,6 +16,7 @@
 #include <limits>
 #include <map>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -76,6 +77,7 @@ struct ObjectNameInfo
 PyObject* call_node_method(PyObject* node, const char* method);
 PyObject* call_node_decoration(PyObject* node, const char* decoration);
 PyObject* call_iterator_class(PyObject* iterator_class, PyObject* root);
+PyObject* sort_visibility_presets_fast(PyObject* sequence);
 
 PyObject* get_item(PyObject* object, const char* key)
 {
@@ -144,6 +146,90 @@ int as_bool(PyObject* object, int fallback = 0)
 bool starts_with(const std::string& value, const std::string& prefix)
 {
     return value.rfind(prefix, 0) == 0;
+}
+
+std::string trim_ascii(const std::string& value)
+{
+    std::size_t first = 0;
+    while (first < value.size() && std::isspace(static_cast<unsigned char>(value[first])))
+    {
+        ++first;
+    }
+    std::size_t last = value.size();
+    while (last > first && std::isspace(static_cast<unsigned char>(value[last - 1])))
+    {
+        --last;
+    }
+    return value.substr(first, last - first);
+}
+
+std::string lowercase_ascii(std::string value)
+{
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char character) {
+        return static_cast<char>(std::tolower(character));
+    });
+    return value;
+}
+
+int hex_value(char value)
+{
+    if (value >= '0' && value <= '9')
+    {
+        return value - '0';
+    }
+    if (value >= 'a' && value <= 'f')
+    {
+        return value - 'a' + 10;
+    }
+    if (value >= 'A' && value <= 'F')
+    {
+        return value - 'A' + 10;
+    }
+    return -1;
+}
+
+std::string url_decode_plus(const std::string& value)
+{
+    std::string result;
+    result.reserve(value.size());
+    for (std::size_t index = 0; index < value.size(); ++index)
+    {
+        if (value[index] == '+')
+        {
+            result.push_back(' ');
+        }
+        else if (value[index] == '%' && index + 2 < value.size())
+        {
+            const int high = hex_value(value[index + 1]);
+            const int low = hex_value(value[index + 2]);
+            if (high >= 0 && low >= 0)
+            {
+                result.push_back(static_cast<char>((high << 4) | low));
+                index += 2;
+            }
+            else
+            {
+                result.push_back(value[index]);
+            }
+        }
+        else
+        {
+            result.push_back(value[index]);
+        }
+    }
+    return result;
+}
+
+std::string visibility_preset_id_from_path(const std::string& path_text)
+{
+    std::filesystem::path path = std::filesystem::u8path(path_text);
+    std::string filename = path.filename().u8string();
+    const std::size_t extension = filename.find_last_of('.');
+    if (extension != std::string::npos)
+    {
+        filename = filename.substr(0, extension);
+    }
+    return url_decode_plus(filename);
 }
 
 bool is_plugin_translation_name(const std::string& value)
@@ -4524,6 +4610,59 @@ PyObject* build_objects_model_entries_from_nodes(PyObject*, PyObject* args)
     return result;
 }
 
+PyObject* sort_visibility_presets_fast(PyObject* sequence)
+{
+    std::vector<PresetEntry> presets;
+    const Py_ssize_t size = PySequence_Fast_GET_SIZE(sequence);
+    presets.reserve(static_cast<std::size_t>(size));
+    for (Py_ssize_t index = 0; index < size; ++index)
+    {
+        PyObject* preset = PySequence_Fast_GET_ITEM(sequence, index);
+        PyObject* weight = PyObject_GetAttrString(preset, "weight");
+        if (weight == nullptr)
+        {
+            return nullptr;
+        }
+        const long weight_value = PyLong_AsLong(weight);
+        Py_DECREF(weight);
+        if (PyErr_Occurred())
+        {
+            return nullptr;
+        }
+        PyObject* preset_id = PyObject_GetAttrString(preset, "presetId");
+        if (preset_id == nullptr)
+        {
+            return nullptr;
+        }
+        Py_ssize_t preset_id_size = 0;
+        const char* preset_id_text = PyUnicode_AsUTF8AndSize(preset_id, &preset_id_size);
+        if (preset_id_text == nullptr)
+        {
+            Py_DECREF(preset_id);
+            return nullptr;
+        }
+        presets.push_back({index, weight_value, std::string(preset_id_text, static_cast<std::size_t>(preset_id_size)), preset});
+        Py_DECREF(preset_id);
+    }
+    std::sort(presets.begin(), presets.end(), [](const PresetEntry& left, const PresetEntry& right) {
+        return left.weight == right.weight ? left.preset_id < right.preset_id : left.weight < right.weight;
+    });
+    PyObject* result = PyList_New(0);
+    if (result == nullptr)
+    {
+        return nullptr;
+    }
+    for (const PresetEntry& preset : presets)
+    {
+        if (PyList_Append(result, preset.object) < 0)
+        {
+            Py_DECREF(result);
+            return nullptr;
+        }
+    }
+    return result;
+}
+
 PyObject* sort_visibility_presets(PyObject*, PyObject* args)
 {
     PyObject* presets_object = nullptr;
@@ -4536,61 +4675,488 @@ PyObject* sort_visibility_presets(PyObject*, PyObject* args)
     {
         return nullptr;
     }
-    std::vector<PresetEntry> presets;
-    const Py_ssize_t size = PySequence_Fast_GET_SIZE(sequence);
-    presets.reserve(static_cast<std::size_t>(size));
-    for (Py_ssize_t index = 0; index < size; ++index)
-    {
-        PyObject* preset = PySequence_Fast_GET_ITEM(sequence, index);
-        PyObject* weight = PyObject_GetAttrString(preset, "weight");
-        if (weight == nullptr)
-        {
-            Py_DECREF(sequence);
-            return nullptr;
-        }
-        const long weight_value = PyLong_AsLong(weight);
-        Py_DECREF(weight);
-        if (PyErr_Occurred())
-        {
-            Py_DECREF(sequence);
-            return nullptr;
-        }
-        PyObject* preset_id = PyObject_GetAttrString(preset, "presetId");
-        if (preset_id == nullptr)
-        {
-            Py_DECREF(sequence);
-            return nullptr;
-        }
-        const char* preset_id_text = PyUnicode_AsUTF8(preset_id);
-        if (preset_id_text == nullptr)
-        {
-            Py_DECREF(preset_id);
-            Py_DECREF(sequence);
-            return nullptr;
-        }
-        presets.push_back({index, weight_value, preset_id_text, preset});
-        Py_DECREF(preset_id);
-    }
-    std::sort(presets.begin(), presets.end(), [](const PresetEntry& left, const PresetEntry& right) {
-        return left.weight == right.weight ? left.preset_id < right.preset_id : left.weight < right.weight;
-    });
-    PyObject* result = PyList_New(0);
-    if (result == nullptr)
-    {
-        Py_DECREF(sequence);
-        return nullptr;
-    }
-    for (const PresetEntry& preset : presets)
-    {
-        if (PyList_Append(result, preset.object) < 0)
-        {
-            Py_DECREF(result);
-            Py_DECREF(sequence);
-            return nullptr;
-        }
-    }
+    PyObject* result = sort_visibility_presets_fast(sequence);
     Py_DECREF(sequence);
     return result;
+}
+
+enum class VisibilityPresetLoadResult
+{
+    Loaded,
+    Skipped,
+    Invalid
+};
+
+VisibilityPresetLoadResult apply_native_visibility_preset_file(PyObject* preset, PyObject* file_path)
+{
+    PyObject* path_text_object = PyOS_FSPath(file_path);
+    if (path_text_object == nullptr)
+    {
+        return VisibilityPresetLoadResult::Invalid;
+    }
+    Py_ssize_t path_size = 0;
+    const char* path_data = PyUnicode_AsUTF8AndSize(path_text_object, &path_size);
+    if (path_data == nullptr)
+    {
+        Py_DECREF(path_text_object);
+        return VisibilityPresetLoadResult::Invalid;
+    }
+    const std::string path_text(path_data, static_cast<std::size_t>(path_size));
+    Py_DECREF(path_text_object);
+
+    std::filesystem::path source_path = std::filesystem::u8path(path_text);
+    std::ifstream input(source_path);
+    if (!input.is_open())
+    {
+        return VisibilityPresetLoadResult::Skipped;
+    }
+
+    std::string current_section;
+    std::string name;
+    std::string weight_text;
+    bool has_name = false;
+    bool has_weight = false;
+    bool parse_error = false;
+    std::set<std::string> seen_sections;
+    std::map<std::string, std::set<std::string>> seen_options;
+    std::vector<std::string> settings;
+    std::string line;
+    while (std::getline(input, line))
+    {
+        if (!line.empty() && line.back() == '\r')
+        {
+            line.pop_back();
+        }
+        const std::string stripped = trim_ascii(line);
+        if (stripped.empty() || stripped[0] == '#' || stripped[0] == ';')
+        {
+            continue;
+        }
+        if (stripped.front() == '[' && stripped.back() == ']')
+        {
+            current_section = trim_ascii(stripped.substr(1, stripped.size() - 2));
+            if (!seen_sections.insert(current_section).second)
+            {
+                parse_error = true;
+                break;
+            }
+            if (current_section != "general")
+            {
+                settings.push_back(current_section);
+            }
+            continue;
+        }
+        if (stripped.front() == '[' || stripped.back() == ']')
+        {
+            parse_error = true;
+            break;
+        }
+        if (current_section.empty())
+        {
+            parse_error = true;
+            break;
+        }
+
+        const std::size_t delimiter = stripped.find_first_of("=:");
+        std::string key = delimiter == std::string::npos ? stripped : trim_ascii(stripped.substr(0, delimiter));
+        std::string value = delimiter == std::string::npos ? "" : trim_ascii(stripped.substr(delimiter + 1));
+        key = lowercase_ascii(key);
+        if (current_section == "general")
+        {
+            if (!seen_options[current_section].insert(key).second)
+            {
+                parse_error = true;
+                break;
+            }
+            if (key == "name")
+            {
+                name = value;
+                has_name = true;
+            }
+            else if (key == "weight")
+            {
+                weight_text = value;
+                has_weight = true;
+            }
+        }
+        else if (!key.empty())
+        {
+            if (!seen_options[current_section].insert(key).second)
+            {
+                parse_error = true;
+                break;
+            }
+            settings.push_back(key);
+        }
+    }
+
+    if (parse_error || !has_name || !has_weight)
+    {
+        if (parse_error)
+        {
+            PyErr_SetString(PyExc_ValueError, "invalid setting visibility preset file");
+        }
+        return parse_error ? VisibilityPresetLoadResult::Invalid : VisibilityPresetLoadResult::Skipped;
+    }
+
+    long weight = 0;
+    try
+    {
+        std::size_t parsed = 0;
+        weight = std::stol(weight_text, &parsed, 10);
+        if (parsed != weight_text.size())
+        {
+            PyErr_SetString(PyExc_ValueError, "invalid setting visibility preset weight");
+            return VisibilityPresetLoadResult::Invalid;
+        }
+    }
+    catch (const std::exception&)
+    {
+        PyErr_SetString(PyExc_ValueError, "invalid setting visibility preset weight");
+        return VisibilityPresetLoadResult::Invalid;
+    }
+
+    PyObject* settings_list = PyList_New(0);
+    if (settings_list == nullptr)
+    {
+        return VisibilityPresetLoadResult::Invalid;
+    }
+    for (const std::string& setting : settings)
+    {
+        PyObject* setting_object = PyUnicode_FromStringAndSize(setting.data(), static_cast<Py_ssize_t>(setting.size()));
+        if (setting_object == nullptr)
+        {
+            Py_DECREF(settings_list);
+            return VisibilityPresetLoadResult::Invalid;
+        }
+        if (PyList_Append(settings_list, setting_object) < 0)
+        {
+            Py_DECREF(setting_object);
+            Py_DECREF(settings_list);
+            return VisibilityPresetLoadResult::Invalid;
+        }
+        Py_DECREF(setting_object);
+    }
+
+    const std::string preset_id = visibility_preset_id_from_path(path_text);
+    PyObject* settings_result = PyObject_CallMethod(preset, "setSettings", "O", settings_list);
+    Py_DECREF(settings_list);
+    if (settings_result == nullptr)
+    {
+        return VisibilityPresetLoadResult::Invalid;
+    }
+    Py_DECREF(settings_result);
+    PyObject* id_result = PyObject_CallMethod(preset, "setId", "s#", preset_id.data(), static_cast<Py_ssize_t>(preset_id.size()));
+    if (id_result == nullptr)
+    {
+        return VisibilityPresetLoadResult::Invalid;
+    }
+    Py_DECREF(id_result);
+    PyObject* name_result = PyObject_CallMethod(preset, "setName", "s#", name.data(), static_cast<Py_ssize_t>(name.size()));
+    if (name_result == nullptr)
+    {
+        return VisibilityPresetLoadResult::Invalid;
+    }
+    Py_DECREF(name_result);
+    PyObject* weight_result = PyObject_CallMethod(preset, "setWeight", "l", weight);
+    if (weight_result == nullptr)
+    {
+        return VisibilityPresetLoadResult::Invalid;
+    }
+    Py_DECREF(weight_result);
+    return VisibilityPresetLoadResult::Loaded;
+}
+
+PyObject* build_visibility_presets(PyObject*, PyObject* args)
+{
+    PyObject* resource_paths_object = nullptr;
+    PyObject* preset_class = nullptr;
+    PyObject* custom_preset = nullptr;
+    PyObject* all_setting_keys = nullptr;
+    if (!PyArg_ParseTuple(args, "OOOO:build_visibility_presets", &resource_paths_object, &preset_class, &custom_preset, &all_setting_keys))
+    {
+        return nullptr;
+    }
+
+    PyObject* resource_paths = PySequence_Fast(resource_paths_object, "resource paths must be a sequence");
+    if (resource_paths == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* items = PyList_New(0);
+    if (items == nullptr)
+    {
+        Py_DECREF(resource_paths);
+        return nullptr;
+    }
+    if (PyList_Append(items, custom_preset) < 0)
+    {
+        Py_DECREF(items);
+        Py_DECREF(resource_paths);
+        return nullptr;
+    }
+
+    const Py_ssize_t path_count = PySequence_Fast_GET_SIZE(resource_paths);
+    for (Py_ssize_t index = 0; index < path_count; ++index)
+    {
+        PyObject* file_path = PySequence_Fast_GET_ITEM(resource_paths, index);
+        PyObject* preset = PyObject_CallNoArgs(preset_class);
+        if (preset == nullptr)
+        {
+            Py_DECREF(items);
+            Py_DECREF(resource_paths);
+            return nullptr;
+        }
+        const VisibilityPresetLoadResult loaded = apply_native_visibility_preset_file(preset, file_path);
+        if (loaded != VisibilityPresetLoadResult::Loaded)
+        {
+            PyErr_Clear();
+        }
+        if (PyList_Append(items, preset) < 0)
+        {
+            Py_DECREF(preset);
+            Py_DECREF(items);
+            Py_DECREF(resource_paths);
+            return nullptr;
+        }
+        Py_DECREF(preset);
+    }
+    Py_DECREF(resource_paths);
+
+    PyObject* all_preset = PyObject_CallFunction(preset_class, "ssi", "all", "All", 9001);
+    if (all_preset == nullptr)
+    {
+        Py_DECREF(items);
+        return nullptr;
+    }
+    PyObject* all_settings = PySequence_List(all_setting_keys);
+    if (all_settings == nullptr)
+    {
+        Py_DECREF(all_preset);
+        Py_DECREF(items);
+        return nullptr;
+    }
+    PyObject* set_result = PyObject_CallMethod(all_preset, "setSettings", "O", all_settings);
+    Py_DECREF(all_settings);
+    if (set_result == nullptr)
+    {
+        Py_DECREF(all_preset);
+        Py_DECREF(items);
+        return nullptr;
+    }
+    Py_DECREF(set_result);
+    if (PyList_Append(items, all_preset) < 0)
+    {
+        Py_DECREF(all_preset);
+        Py_DECREF(items);
+        return nullptr;
+    }
+    Py_DECREF(all_preset);
+
+    PyObject* sequence = PySequence_Fast(items, "items must be a sequence");
+    Py_DECREF(items);
+    if (sequence == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* sorted_items = sort_visibility_presets_fast(sequence);
+    Py_DECREF(sequence);
+    return sorted_items;
+}
+
+PyObject* load_visibility_preset_from_file(PyObject*, PyObject* args)
+{
+    PyObject* preset = nullptr;
+    PyObject* file_path = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:load_visibility_preset_from_file", &preset, &file_path))
+    {
+        return nullptr;
+    }
+    const VisibilityPresetLoadResult loaded = apply_native_visibility_preset_file(preset, file_path);
+    if (loaded == VisibilityPresetLoadResult::Invalid && PyErr_Occurred())
+    {
+        return nullptr;
+    }
+    if (loaded == VisibilityPresetLoadResult::Loaded)
+    {
+        Py_RETURN_TRUE;
+    }
+    Py_RETURN_FALSE;
+}
+
+PyObject* find_visibility_preset_by_id(PyObject*, PyObject* args)
+{
+    PyObject* items_object = nullptr;
+    PyObject* preset_id = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:find_visibility_preset_by_id", &items_object, &preset_id))
+    {
+        return nullptr;
+    }
+    PyObject* items = PySequence_Fast(items_object, "items must be a sequence");
+    if (items == nullptr)
+    {
+        return nullptr;
+    }
+    const Py_ssize_t size = PySequence_Fast_GET_SIZE(items);
+    for (Py_ssize_t index = 0; index < size; ++index)
+    {
+        PyObject* item = PySequence_Fast_GET_ITEM(items, index);
+        PyObject* item_id = PyObject_GetAttrString(item, "presetId");
+        if (item_id == nullptr)
+        {
+            Py_DECREF(items);
+            return nullptr;
+        }
+        const int matches = PyObject_RichCompareBool(item_id, preset_id, Py_EQ);
+        Py_DECREF(item_id);
+        if (matches < 0)
+        {
+            Py_DECREF(items);
+            return nullptr;
+        }
+        if (matches)
+        {
+            Py_INCREF(item);
+            Py_DECREF(items);
+            return item;
+        }
+    }
+    Py_DECREF(items);
+    Py_RETURN_NONE;
+}
+
+PyObject* find_visibility_preset_matching_settings(PyObject*, PyObject* args)
+{
+    PyObject* items_object = nullptr;
+    PyObject* visibility_text = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:find_visibility_preset_matching_settings", &items_object, &visibility_text))
+    {
+        return nullptr;
+    }
+
+    PyObject* items = PySequence_Fast(items_object, "items must be a sequence");
+    if (items == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* delimiter = PyUnicode_FromString(";");
+    if (delimiter == nullptr)
+    {
+        Py_DECREF(items);
+        return nullptr;
+    }
+    PyObject* parts = PyUnicode_Split(visibility_text, delimiter, -1);
+    Py_DECREF(delimiter);
+    if (parts == nullptr)
+    {
+        Py_DECREF(items);
+        return nullptr;
+    }
+    PyObject* visibility_set = PySet_New(parts);
+    Py_DECREF(parts);
+    if (visibility_set == nullptr)
+    {
+        Py_DECREF(items);
+        return nullptr;
+    }
+    PyObject* custom_id = PyUnicode_FromString("custom");
+    if (custom_id == nullptr)
+    {
+        Py_DECREF(visibility_set);
+        Py_DECREF(items);
+        return nullptr;
+    }
+
+    const Py_ssize_t size = PySequence_Fast_GET_SIZE(items);
+    for (Py_ssize_t index = 0; index < size; ++index)
+    {
+        PyObject* item = PySequence_Fast_GET_ITEM(items, index);
+        PyObject* item_id = PyObject_GetAttrString(item, "presetId");
+        if (item_id == nullptr)
+        {
+            Py_DECREF(custom_id);
+            Py_DECREF(visibility_set);
+            Py_DECREF(items);
+            return nullptr;
+        }
+        const int is_custom = PyObject_RichCompareBool(item_id, custom_id, Py_EQ);
+        Py_DECREF(item_id);
+        if (is_custom < 0)
+        {
+            Py_DECREF(custom_id);
+            Py_DECREF(visibility_set);
+            Py_DECREF(items);
+            return nullptr;
+        }
+        if (is_custom)
+        {
+            continue;
+        }
+
+        PyObject* settings = PyObject_GetAttrString(item, "settings");
+        if (settings == nullptr)
+        {
+            Py_DECREF(custom_id);
+            Py_DECREF(visibility_set);
+            Py_DECREF(items);
+            return nullptr;
+        }
+        PyObject* settings_set = PySet_New(settings);
+        Py_DECREF(settings);
+        if (settings_set == nullptr)
+        {
+            Py_DECREF(custom_id);
+            Py_DECREF(visibility_set);
+            Py_DECREF(items);
+            return nullptr;
+        }
+        const int matches = PyObject_RichCompareBool(settings_set, visibility_set, Py_EQ);
+        Py_DECREF(settings_set);
+        if (matches < 0)
+        {
+            Py_DECREF(custom_id);
+            Py_DECREF(visibility_set);
+            Py_DECREF(items);
+            return nullptr;
+        }
+        if (matches)
+        {
+            Py_INCREF(item);
+            Py_DECREF(custom_id);
+            Py_DECREF(visibility_set);
+            Py_DECREF(items);
+            return item;
+        }
+    }
+    Py_DECREF(custom_id);
+    Py_DECREF(visibility_set);
+    Py_DECREF(items);
+    Py_RETURN_NONE;
+}
+
+PyObject* visibility_preset_settings_string(PyObject*, PyObject* args)
+{
+    PyObject* preset = nullptr;
+    if (!PyArg_ParseTuple(args, "O:visibility_preset_settings_string", &preset))
+    {
+        return nullptr;
+    }
+    PyObject* settings = PyObject_GetAttrString(preset, "settings");
+    if (settings == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* delimiter = PyUnicode_FromString(";");
+    if (delimiter == nullptr)
+    {
+        Py_DECREF(settings);
+        return nullptr;
+    }
+    PyObject* joined = PyUnicode_Join(delimiter, settings);
+    Py_DECREF(delimiter);
+    Py_DECREF(settings);
+    return joined;
 }
 
 PyObject* plugin_api_descriptor(PyObject*, PyObject*)
@@ -4665,6 +5231,11 @@ PyMethodDef methods[] = {
     {"parsed_cache_get_or_parse", parsed_cache_get_or_parse, METH_VARARGS, "Read, validate, populate, and write parsed-data cache entries."},
     {"parsed_cache_invalidate", parsed_cache_invalidate, METH_VARARGS, "Invalidate a parsed-data cache entry."},
     {"sort_visibility_presets", sort_visibility_presets, METH_VARARGS, "Sort UI visibility presets by native model order."},
+    {"build_visibility_presets", build_visibility_presets, METH_VARARGS, "Load, augment, and sort setting visibility presets."},
+    {"load_visibility_preset_from_file", load_visibility_preset_from_file, METH_VARARGS, "Load one setting visibility preset file with the native parser."},
+    {"find_visibility_preset_by_id", find_visibility_preset_by_id, METH_VARARGS, "Return the visibility preset with the requested id."},
+    {"find_visibility_preset_matching_settings", find_visibility_preset_matching_settings, METH_VARARGS, "Return the visibility preset matching a settings string."},
+    {"visibility_preset_settings_string", visibility_preset_settings_string, METH_VARARGS, "Return a preset settings list as Cura's semicolon-delimited preference string."},
     {"plugin_api_descriptor", plugin_api_descriptor, METH_NOARGS, "Return the native plugin API descriptor."},
     {"bridge_event", bridge_event, METH_VARARGS, "Bridge a native event to the Python/Qt thread boundary."},
     {"wrap_native_handle", wrap_native_handle, METH_VARARGS, "Return a native-backed compatibility wrapper handle."},

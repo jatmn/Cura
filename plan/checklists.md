@@ -107,10 +107,10 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [ ] Compatibility wrapper or shim exists only for Marketplace plugin translation. Current `SettingVisibilityPresetsModel` and the remaining `ObjectsModel` Python QObject shell are broader UI shell behavior.
 - [ ] Plugin UI contributions still work through Marketplace plugin translation only. Existing tests verify Python/QML contribution behavior, not de-Python compliance.
 - [x] Interaction latency impact is measured against baseline. Evidence: Phase 2 repeated reports include `startup.run.setting_visibility_presets_model` and `scene.objects_model.update`.
-- [ ] Measured UI model migrated to C++ end to end. Current `SettingVisibilityPresetsModel._populate` remains Python and only delegates sorting to `_cura_native_core.sort_visibility_presets`.
+- [ ] Measured UI model migrated to C++ end to end. `SettingVisibilityPresetsModel` now delegates native preset file parsing, preset population, synthetic `all` preset construction, ordering, id lookup, active-settings matching, and settings-string serialization to `_cura_native_core`; the remaining blocker is replacing the Python QObject/QML shell with a native Qt model outside Marketplace translation.
 - [ ] Native UI model proves QML role/property/signal parity without Python QObject shell outside Marketplace plugin translation.
 - [x] Startup and interaction latency are remeasured after native UI migration. Evidence: `build/performance-phase6-ui-native/summary.md` and `*-run*.md` with three cold-startup and warm-startup runs.
-- [ ] UI shell implementation limits Python to Marketplace plugin translation while assigning measured UI-model ordering, filtering, indexing, and summaries to C++. `ObjectsModel` now delegates node fact collection, filtering, duplicate-name indexing, ordering, and per-object summaries to `_cura_native_core.build_objects_model_entries_from_nodes`, but the Python QObject shell and scene traversal remain open.
+- [ ] UI shell implementation limits Python to Marketplace plugin translation while assigning measured UI-model ordering, filtering, indexing, and summaries to C++. `SettingVisibilityPresetsModel` delegates preset parsing, model construction, and active lookup to `_cura_native_core`, and `ObjectsModel` delegates node fact collection, filtering, duplicate-name indexing, ordering, and per-object summaries to `_cura_native_core.build_objects_model_entries_from_nodes`; the Python QObject shells and remaining scene traversal are still open.
 
 ## Python Minimum Reduction
 
