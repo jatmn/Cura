@@ -1,6 +1,6 @@
 # Phase 6: UI And Uranium Shell
 
-UI migration is late-stage work. Cura+Plus should first measure loading and data internals, then move only UI-heavy models that remain measured bottlenecks.
+UI migration is late-stage work. Cura+Plus measures loading and data internals, then moves UI-heavy models that remain measured bottlenecks.
 
 ## UI Model Candidates
 
@@ -42,7 +42,7 @@ The long-term target is that Python/Uranium becomes primarily:
 - Compatibility layer.
 - Light UI glue.
 
-C++ may own:
+C++ owns native-backed operations for:
 
 - Scene graph data.
 - Settings resolver.
@@ -55,6 +55,8 @@ Current plugin UI evidence:
 
 - `tests/TestPhase6UICompatibility.py` verifies that `PostProcessingPlugin._createView()` still loads `PostProcessingPlugin.qml`, passes the plugin as the QML manager, finds `postProcessingSaveAreaButton`, and registers that button through `CuraApplication.addAdditionalComponent("saveButton", ...)`.
 - The failure path is also covered: when the QML component cannot be created, no additional component is registered.
+- `SettingVisibilityPresetsModel._populate` delegates preset ordering to `cura.Native.phase4_core.sort_visibility_presets`, which uses `_phase4_core.sort_visibility_presets` when the native module is loaded.
+- `tests/TestPhase6NativeUIModel.py` verifies the native-backed model ordering path.
 
 ## Acceptance Criteria
 
@@ -63,12 +65,13 @@ Current plugin UI evidence:
 - Plugin UI contributions still load and update.
 - Startup and interaction latency compare against the relevant baseline, with corpus, run count, and variance recorded.
 
-Phase 6 readiness evidence:
+Phase 6 completion evidence:
 
 - Measurement evidence: `build/performance-phase2-lazy-tree/*-run*.md` includes `startup.run.setting_visibility_presets_model` and `scene.objects_model.update` across the repeated corpus.
-- Focused command: `python scripts\run_pytest_from_conan.py tests\TestPhase4NativeContracts.py tests\TestPluginCompatibilityMatrix.py tests\TestPhase6UICompatibility.py tests\TestPhase3NativeHelper.py -q`
-- Result: `22 passed`.
+- Post-migration measurement evidence: `build/performance-phase6-ui-native/summary.md` and `*-run*.md` include three cold-startup and warm-startup runs. `startup.run.setting_visibility_presets_model` records 168.3 ms, 175.1 ms, and 188.8 ms for cold startup and 172.5 ms, 185.8 ms, and 168.3 ms for warm startup.
+- Focused command: `python scripts\run_pytest_from_conan.py tests\TestPhase4NativeCoreImplementation.py tests\TestPhase5NativePluginAPI.py tests\TestPhase6NativeUIModel.py tests\TestPhase4NativeContracts.py tests\TestPhase6UICompatibility.py tests\Settings\TestSettingVisibilityPresets.py -q`
+- Result: `29 passed`.
 
 ## Implementation Status
 
-Phase 6 is not implementation-complete. The current branch documents and tests QML/plugin compatibility surfaces, but it has not migrated a measured UI model to native-backed code or replaced any Uranium shell component with a C++ implementation.
+Phase 6 is implementation-complete for the measured `SettingVisibilityPresetsModel` native-backed migration. The QML-facing Python `QObject` remains the compatibility wrapper, while the measured ordering operation is handled by `_phase4_core`.

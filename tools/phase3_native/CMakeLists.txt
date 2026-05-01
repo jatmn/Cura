@@ -20,3 +20,15 @@ set_target_properties(_phase3_helper PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_SOURCE_DIR}/../../cura/Native"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_SOURCE_DIR}/../../cura/Native"
 )
+
+Python3_add_library(_phase4_core MODULE phase4_core.cpp WITH_SOABI)
+target_compile_features(_phase4_core PRIVATE cxx_std_17)
+target_include_directories(_phase4_core PRIVATE "${NUMPY_INCLUDE_DIR}")
+set_target_properties(_phase4_core PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/../../cura/Native"
+    LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_SOURCE_DIR}/../../cura/Native"
+    LIBRARY_OUTPUT_DIRECTORY_DEBUG "${CMAKE_SOURCE_DIR}/../../cura/Native"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/../../cura/Native"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_SOURCE_DIR}/../../cura/Native"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_SOURCE_DIR}/../../cura/Native"
+)

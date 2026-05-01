@@ -2,7 +2,6 @@
 #  Cura is released under the terms of the LGPLv3 or higher.
 import uuid
 
-import numpy
 from enum import IntEnum
 import time
 from typing import Any, cast, Dict, List, Optional, Set, Tuple
@@ -25,6 +24,7 @@ from UM.Settings.Validator import ValidatorState
 from UM.Settings.SettingRelation import RelationType
 
 from cura.CuraApplication import CuraApplication
+from cura.Native.phase4_core import build_backend_plugin_payload, build_slicing_vertices
 from cura.Scene.CuraSceneNode import CuraSceneNode
 from cura.OneAtATimeIterator import OneAtATimeIterator
 from cura.Settings.ExtruderManager import ExtruderManager
@@ -279,27 +279,26 @@ class StartSliceJob(Job):
         for extruder_stack in global_stack.extruderList:
             self._buildExtruderMessage(extruder_stack)
 
-        backend_plugins = CuraApplication.getInstance().getBackendPlugins()
+        backend_plugin_payload = build_backend_plugin_payload([
+            {
+                "id": plugin.getId(),
+                "use": plugin.usePlugin(),
+                "slots": plugin.getSupportedSlots(),
+                "address": plugin.getAddress(),
+                "port": plugin.getPort(),
+                "plugin_name": plugin.getPluginId(),
+                "plugin_version": plugin.getVersion(),
+            }
+            for plugin in CuraApplication.getInstance().getBackendPlugins()
+        ])
 
-        # Sort backend plugins by name. Not a very good strategy, but at least it is repeatable. This will be improved later.
-        backend_plugins = sorted(backend_plugins, key=lambda backend_plugin: backend_plugin.getId())
-
-        for plugin in backend_plugins:
-            if not plugin.usePlugin():
-                continue
-            for slot in plugin.getSupportedSlots():
-                # Right now we just send the message for every slot that we support. A single plugin can support
-                # multiple slots
-                # In the future the frontend will need to decide what slots that a plugin actually supports should
-                # also be used. For instance, if you have two plugins and each of them support a_generate and b_generate
-                # only one of each can actually be used (eg; plugin 1 does both, plugin 1 does a_generate and 2 does
-                # b_generate, etc).
-                plugin_message = self._slice_message.addRepeatedMessage("engine_plugins")
-                plugin_message.id = slot
-                plugin_message.address = plugin.getAddress()
-                plugin_message.port = plugin.getPort()
-                plugin_message.plugin_name = plugin.getPluginId()
-                plugin_message.plugin_version = plugin.getVersion()
+        for payload in backend_plugin_payload:
+            plugin_message = self._slice_message.addRepeatedMessage("engine_plugins")
+            plugin_message.id = payload["id"]
+            plugin_message.address = payload["address"]
+            plugin_message.port = payload["port"]
+            plugin_message.plugin_name = payload["plugin_name"]
+            plugin_message.plugin_version = payload["plugin_version"]
 
         for group in filtered_object_groups:
             group_message = self._slice_message.addRepeatedMessage("object_lists")
@@ -314,25 +313,10 @@ class StartSliceJob(Job):
                 rot_scale = object.getWorldTransformation().getTransposed().getData()[0:3, 0:3]
                 translate = object.getWorldTransformation().getData()[:3, 3]
 
-                # This effectively performs a limited form of MeshData.getTransformed that ignores normals.
-                verts = mesh_data.getVertices()
-                verts = verts.dot(rot_scale)
-                verts += translate
-
-                # Convert from Y up axes to Z up axes. Equals a 90 degree rotation.
-                verts[:, [1, 2]] = verts[:, [2, 1]]
-                verts[:, 1] *= -1
-
                 obj = group_message.addRepeatedMessage("objects")
                 obj.id = id(object)
                 obj.name = object.getName()
-                indices = mesh_data.getIndices()
-                if indices is not None:
-                    flat_verts = numpy.take(verts, indices.flatten(), axis=0)
-                else:
-                    flat_verts = numpy.array(verts)
-
-                obj.vertices = flat_verts
+                obj.vertices = build_slicing_vertices(mesh_data.getVertices(), rot_scale, translate, mesh_data.getIndices())
 
                 uv_coordinates = mesh_data.getUVCoordinates()
                 if uv_coordinates is not None:

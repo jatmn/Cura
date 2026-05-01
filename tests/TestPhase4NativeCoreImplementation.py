@@ -1,0 +1,130 @@
+import numpy
+import pytest
+
+from cura.Native.phase4_core import (
+    bridge_event,
+    build_backend_plugin_payload,
+    build_slicing_vertices,
+    build_scene_graph,
+    filter_build_plate,
+    mesh_metadata,
+    native_core_available,
+    plugin_api_descriptor,
+    resolve_setting,
+    summarize_preview_layers,
+    wrap_native_handle,
+)
+from cura.Settings.SettingVisibilityPreset import SettingVisibilityPreset
+from cura.Native.phase4_core import sort_visibility_presets
+
+
+def test_phase4_native_core_module_is_built_and_loaded():
+    assert native_core_available() is True
+
+
+def test_native_mesh_metadata_core_reports_geometry_bounds():
+    vertices = numpy.array([
+        [1.0, 2.0, 3.0],
+        [-4.0, 5.0, 6.0],
+        [7.0, -8.0, 9.0],
+    ], dtype = numpy.float32)
+
+    metadata = mesh_metadata(vertices)
+
+    assert metadata["vertex_count"] == 3
+    assert metadata["bounds_min"] == [-4.0, -8.0, 3.0]
+    assert metadata["bounds_max"] == [7.0, 5.0, 9.0]
+
+
+def test_native_scene_graph_and_build_plate_index_core():
+    entries = [
+        {"id": 1, "parent": None, "build_plate": 0, "visible": True},
+        {"id": 2, "parent": 1, "build_plate": 0, "visible": True},
+        {"id": 3, "parent": 1, "build_plate": 1, "visible": True},
+        {"id": 4, "parent": None, "build_plate": 0, "visible": False},
+    ]
+
+    graph = build_scene_graph(entries)
+
+    assert graph["node_count"] == 4
+    assert graph["root_ids"] == [1, 4]
+    assert graph["children"][1] == [2, 3]
+    assert graph["build_plates"][0] == [1, 2, 4]
+    assert filter_build_plate(entries, 0) == [1, 2]
+
+
+def test_native_preview_data_model_summary():
+    summary = summarize_preview_layers([
+        {"layer_nr": 0, "segments": [(0, 0), (1, 1)]},
+        {"layer_nr": 1, "segments": [(2, 2)]},
+    ])
+
+    assert summary == {"layer_count": 2, "segment_count": 3}
+
+
+def test_native_settings_resolver_uses_cura_stack_order():
+    stacks = [
+        {"type": "definition", "settings": {"speed": {"value": 50}}},
+        {"type": "quality", "settings": {"speed": {"value": 60}}},
+        {"type": "user", "settings": {"speed": {"value": 70}}},
+    ]
+
+    assert resolve_setting(stacks, "speed", "value") == 70
+    assert resolve_setting(stacks, "missing", "value") is None
+
+
+def test_native_slicing_backend_payload_builder_sorts_and_filters_plugins():
+    payload = build_backend_plugin_payload([
+        {"id": "z", "use": True, "slots": ["b"], "address": "10.0.0.2", "port": 2, "plugin_name": "Zed", "plugin_version": "2"},
+        {"id": "a", "use": True, "slots": ["a", "c"], "address": "10.0.0.1", "port": 1, "plugin_name": "Alpha", "plugin_version": "1"},
+        {"id": "m", "use": False, "slots": ["skip"], "address": "10.0.0.3", "port": 3, "plugin_name": "Muted", "plugin_version": "3"},
+    ])
+
+    assert payload == [
+        {"id": "a", "address": "10.0.0.1", "port": 1, "plugin_name": "Alpha", "plugin_version": "1"},
+        {"id": "c", "address": "10.0.0.1", "port": 1, "plugin_name": "Alpha", "plugin_version": "1"},
+        {"id": "b", "address": "10.0.0.2", "port": 2, "plugin_name": "Zed", "plugin_version": "2"},
+    ]
+
+
+def test_native_slicing_vertex_payload_builder_matches_python_transform():
+    vertices = numpy.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype = numpy.float32)
+    rot_scale = numpy.identity(3)
+    translate = numpy.array([10.0, 20.0, 30.0])
+    indices = numpy.array([[1, 0]], dtype = numpy.int32)
+    expected = vertices.astype(numpy.float64).dot(rot_scale)
+    expected += translate
+    expected[:, [1, 2]] = expected[:, [2, 1]]
+    expected[:, 1] *= -1
+    expected = numpy.take(expected, indices.flatten(), axis = 0)
+
+    result = build_slicing_vertices(vertices, rot_scale, translate, indices)
+
+    assert numpy.array_equal(result, expected)
+
+
+def test_native_slicing_vertex_payload_builder_rejects_invalid_indices():
+    vertices = numpy.array([[1.0, 2.0, 3.0]], dtype = numpy.float32)
+
+    with pytest.raises(IndexError):
+        build_slicing_vertices(vertices, numpy.identity(3), numpy.zeros(3), numpy.array([2]))
+
+
+def test_native_ui_visibility_preset_order_matches_qml_contract():
+    heavy = SettingVisibilityPreset(preset_id = "heavy", name = "Heavy", weight = 20)
+    light_b = SettingVisibilityPreset(preset_id = "b", name = "B", weight = 10)
+    light_a = SettingVisibilityPreset(preset_id = "a", name = "A", weight = 10)
+
+    assert [item.presetId for item in sort_visibility_presets([heavy, light_b, light_a])] == ["a", "b", "heavy"]
+
+
+def test_native_plugin_api_event_bridge_and_wrapper_handles_are_real_surfaces():
+    descriptor = plugin_api_descriptor()
+    event = bridge_event("selectionChanged", {"node": 42})
+    wrapper = wrap_native_handle("scene_node", 42)
+
+    assert descriptor["abi"] == "cura.native.plugin.v1"
+    assert descriptor["legacy_python_plugins_supported"] is True
+    assert event["thread_affinity"] == "python_qt_main_thread"
+    assert event["payload"] == {"node": 42}
+    assert wrapper == {"kind": "scene_node", "id": 42, "owner": "native_core"}

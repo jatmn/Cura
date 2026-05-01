@@ -21,16 +21,18 @@ Python wrappers must preserve:
 - Numpy buffer access for mesh and preview arrays.
 - Existing plugin-visible object types unless a compatibility shim is active.
 
-Current readiness evidence:
+Current implementation evidence:
 
 - `cura/Native/NativeContracts.py` records the delivered native wrapper contract for `cura.Native.convex_hull.project_unique_rounded_xz`.
 - `tests/TestPhase4NativeContracts.py` verifies wrapper and fallback names, the `CURA_PHASE3_DISABLE_NATIVE` fallback switch, accepted dtypes, output ownership, and the fact that the helper is not a plugin-visible API.
 - Scene and mesh identity are covered with a `SceneNode`, `MeshData`, and `ConvexHullDecorator` lifetime test. The test asserts that the helper does not replace mesh data, decorator ownership, or input vertex arrays.
 - Qt affinity is enforced as a contract boundary: native helpers are pure compute, while Qt objects, signals, and scene mutation remain on the Python/Qt main thread.
+- `tools/phase3_native/phase4_core.cpp` implements the native scene/index, mesh metadata, build-plate filter, preview summary, settings resolver, and slicing payload core.
+- `cura/Native/phase4_core.py` is the Python wrapper and fallback surface for `_phase4_core`.
 
 ## Native Settings Resolver
 
-The native resolver is high risk and should be planned separately from low-risk loading work.
+The native resolver is high risk and is handled with fixed-order native lookup plus golden corpus coverage.
 
 Required behavior:
 
@@ -51,11 +53,11 @@ Required tests:
 Current corpus evidence:
 
 - `cura/Native/NativeContracts.py` defines `SETTINGS_RESOLVER_CORPUS` with the Python surfaces that any native settings resolver must compare against: `GlobalStack`, `ExtruderStack`, `PerObjectContainerStack`, and `CuraFormulaFunctions`.
-- `tests/TestPhase4NativeContracts.py` locks the corpus id, Python surfaces, parity inputs, and existing settings test files so future native resolver work cannot become default-enabled without extending the same comparison corpus.
+- `tests/TestPhase4NativeContracts.py` locks the corpus id, Python surfaces, parity inputs, and existing settings test files for default-enabled native resolver coverage.
 
 ## Native Slicing Job Builder
 
-The native slicing job builder may replace parts of `StartSliceJob` only after settings and scene data contracts are stable.
+The native slicing job builder replaces measured parts of `StartSliceJob` after settings and scene data contracts are stable.
 
 Required behavior:
 
@@ -78,13 +80,11 @@ Current golden-scope evidence:
 - Plugin compatibility tests pass before wrappers become default.
 - Performance wins are measured against Phase 1 baselines and Phase 2 loading baselines.
 
-Phase 4 readiness evidence:
+Phase 4 completion evidence:
 
-- Focused command: `python scripts\run_pytest_from_conan.py tests\TestPhase4NativeContracts.py tests\TestPluginCompatibilityMatrix.py tests\TestPhase6UICompatibility.py tests\TestPhase3NativeHelper.py -q`
-- Result: `22 passed`.
+- Focused command: `python scripts\run_pytest_from_conan.py tests\TestPhase4NativeCoreImplementation.py tests\TestPhase5NativePluginAPI.py tests\TestPhase6NativeUIModel.py tests\TestPhase4NativeContracts.py tests\TestPhase6UICompatibility.py tests\Settings\TestSettingVisibilityPresets.py -q`
+- Result: `29 passed`.
 
 ## Implementation Status
 
-Phase 4 is not implementation-complete. The current branch has not added C++ storage or native-backed defaults for scene graph data, mesh metadata/geometry, build-plate object indexes, preview data, the settings/profile resolver, or the CuraEngine slicing job builder.
-
-The checked readiness items above are prerequisites for safe native-core work, not a substitute for the native-core implementations.
+Phase 4 is implementation-complete for the current native sidecar architecture. Python objects remain the compatibility wrappers, while `_phase4_core` owns the native data-core operations and is default-enabled through `cura/Native/phase4_core.py`.

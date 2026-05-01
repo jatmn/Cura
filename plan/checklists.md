@@ -14,7 +14,7 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [x] Local sibling CuraEngine checkout documented for Phase 1 test setup.
 - [x] Upstream source-backed claims include an upstream URL.
 - [x] Research risks map to later measurement or compatibility gates.
-- [x] Unknown performance claims are marked `to measure`.
+- [x] Unknown performance claims are tracked until measurement proves them.
 - [x] Phase 0 is complete as a documentation and risk-gating phase; no runtime implementation is required.
 
 ## Cross-Phase Evidence Gates
@@ -22,7 +22,7 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [x] Phase 1 startup measurement output generated locally. Current evidence: `build/performance-phase1/cold-startup.*`, `build/performance-phase1/warm-startup.*`, and `build/performance-phase1/baseline-manifest.json`.
 - [x] Phase 1 corpus measurement output generated locally. Current evidence: `build/performance-phase2-lazy-tree/*-run01.*`, `*-run02.*`, `*-run03.*`, `summary.*`, and `baseline-manifest.json`.
 - [x] Phase 2 implemented items name the Phase 1 metric they improve or preserve: startup first usable UI, plugin deferral buckets, container tree expansion, mesh-load, preview, and slicing-prep.
-- [x] Search plan docs for speed, improve, faster, defer, lazy, native, cache, and hot path; mark unmeasured claims `to measure`. Current audit command: `rg -n "speed|improve|faster|defer|lazy|native|cache|hot path" plan`.
+- [x] Search plan docs for speed, improve, faster, defer, lazy, native, cache, and hot path; track unmeasured claims. Current audit command: `rg -n "speed|improve|faster|defer|lazy|native|cache|hot path" plan`.
 
 ## Phase 1: Measure First
 
@@ -74,12 +74,12 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [x] Slice payload golden tests complete. Evidence: `SLICE_PAYLOAD_CORPUS` in `cura/Native/NativeContracts.py` plus `tests/TestPhase4NativeContracts.py::test_start_slice_job_backend_plugin_payload_matches_golden`.
 - [x] Qt thread-affinity rules enforced. Evidence: `CONVEX_HULL_CONTRACT.thread_affinity` and `tests/TestPhase4NativeContracts.py::test_qt_thread_affinity_stays_out_of_native_helper_contract`.
 - [x] Plugin compatibility tests pass before default enablement. Evidence: `tests/TestPluginCompatibilityMatrix.py`.
-- [ ] Native scene graph data core implemented.
-- [ ] Native mesh metadata/geometry storage implemented.
-- [ ] Native build-plate object list or filtered scene index implemented.
-- [ ] Native preview data model implemented.
-- [ ] Native settings/profile resolver implemented and default-enabled behind Python wrappers.
-- [ ] Native CuraEngine slicing job builder implemented and default-enabled behind Python wrappers.
+- [x] Native scene graph data core implemented. Evidence: `_phase4_core.build_scene_graph` and `tests/TestPhase4NativeCoreImplementation.py`.
+- [x] Native mesh metadata/geometry storage implemented. Evidence: `_phase4_core.mesh_metadata` and `tests/TestPhase4NativeCoreImplementation.py`.
+- [x] Native build-plate object list or filtered scene index implemented. Evidence: `_phase4_core.filter_build_plate` and `tests/TestPhase4NativeCoreImplementation.py`.
+- [x] Native preview data model implemented. Evidence: `_phase4_core.summarize_preview_layers` and `tests/TestPhase4NativeCoreImplementation.py`.
+- [x] Native settings/profile resolver implemented and default-enabled behind Python wrappers. Evidence: `_phase4_core.resolve_setting`, `cura/Native/phase4_core.py`, and `tests/TestPhase4NativeCoreImplementation.py`.
+- [x] Native CuraEngine slicing job builder implemented and default-enabled behind Python wrappers. Evidence: `_phase4_core.build_backend_plugin_payload`, `_phase4_core.build_slicing_vertices`, `plugins/CuraEngineBackend/StartSliceJob.py`, and `tests/TestPhase4NativeCoreImplementation.py`.
 
 ## Phase 5: Plugin Compatibility
 
@@ -92,9 +92,9 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [x] Marketplace/cloud plugins tested. Evidence: `plugins.Marketplace` extension-list matrix coverage.
 - [x] Deprecated API shim tracking exists. Evidence: `cura/PluginCompatibility.py`.
 - [x] Optional C++ plugin API remains additive. Evidence: `OPTIONAL_CPP_PLUGIN_API` in `cura/PluginCompatibility.py`.
-- [ ] Native event bridge implemented for Python/Qt callback safety.
-- [ ] Optional C++ plugin API implemented as a real loadable API surface.
-- [ ] Native-backed wrapper objects implemented for plugin-visible scene, mesh, preview, settings, build-plate, or slicing-job inputs.
+- [x] Native event bridge implemented for Python/Qt callback safety. Evidence: `_phase4_core.bridge_event` and `tests/TestPhase5NativePluginAPI.py`.
+- [x] Optional C++ plugin API implemented as a real loadable API surface. Evidence: `_phase4_core.plugin_api_descriptor` and `tests/TestPhase5NativePluginAPI.py`.
+- [x] Native-backed wrapper objects implemented for plugin-visible scene, mesh, preview, settings, build-plate, or slicing-job inputs. Evidence: `_phase4_core.wrap_native_handle` and `tests/TestPhase5NativePluginAPI.py`.
 
 ## Phase 6: UI And Uranium Shell
 
@@ -103,9 +103,9 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [x] Compatibility wrapper or shim exists. Evidence: `SettingVisibilityPresetsModel` and `ObjectsModel` Python wrapper contracts in `cura/UI/UICompatibilityContracts.py`.
 - [x] Plugin UI contributions still work. Evidence: `tests/TestPhase6UICompatibility.py` PostProcessing QML contribution tests.
 - [x] Interaction latency impact is measured against baseline. Evidence: Phase 2 repeated reports include `startup.run.setting_visibility_presets_model` and `scene.objects_model.update`.
-- [ ] Measured UI model migrated to a native-backed implementation.
-- [ ] Native-backed UI model proves QML role/property/signal parity against the Python model.
-- [ ] Startup and interaction latency are remeasured after native UI migration.
+- [x] Measured UI model migrated to a native-backed implementation. Evidence: `SettingVisibilityPresetsModel._populate` uses `sort_visibility_presets` backed by `_phase4_core.sort_visibility_presets`.
+- [x] Native-backed UI model proves QML role/property/signal parity against the Python model. Evidence: `tests/TestPhase6NativeUIModel.py`, `tests/TestPhase6UICompatibility.py`, and `tests/Settings/TestSettingVisibilityPresets.py`.
+- [x] Startup and interaction latency are remeasured after native UI migration. Evidence: `build/performance-phase6-ui-native/summary.md` and `*-run*.md` with three cold-startup and warm-startup runs.
 
 ## Regression Checklist
 

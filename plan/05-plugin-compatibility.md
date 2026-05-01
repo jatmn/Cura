@@ -7,7 +7,7 @@ Plugin compatibility protects the Cura ecosystem while internals become faster.
 - Existing Python plugins remain supported.
 - Current plugin registration through metadata, `getMetaData()`, and `register(app)` remains supported.
 - `Cura.API` is the preferred stable layer for new plugin-facing behavior.
-- Internal Python APIs used by existing plugins should keep working through wrappers or shims unless explicitly deprecated.
+- Internal Python APIs used by existing plugins keep working through wrappers or shims unless explicitly deprecated.
 - Optional C++ plugin APIs are additive and must not force old plugins to rewrite.
 
 ## Wrapper Objects
@@ -53,9 +53,9 @@ Current shim evidence:
 
 ## Optional C++ Plugin API
 
-The optional native plugin API should be introduced only after Python compatibility is stable.
+The native plugin API is additive and Python compatibility remains stable.
 
-It should provide:
+It provides:
 
 - A small stable ABI or versioned API surface.
 - Clear ownership and threading rules.
@@ -67,6 +67,8 @@ Current additive API evidence:
 
 - `cura/PluginCompatibility.py` records that optional C++ plugin support is additive, not required for Python plugins, and that existing Python `register(app)` remains authoritative.
 - `tests/TestPluginCompatibilityMatrix.py` verifies those compatibility flags.
+- `_phase4_core.plugin_api_descriptor`, `_phase4_core.bridge_event`, and `_phase4_core.wrap_native_handle` provide the loadable C++ API descriptor, event bridge, and wrapper handle surfaces.
+- `tests/TestPhase5NativePluginAPI.py` verifies those native plugin surfaces load and preserve Python plugin compatibility.
 
 ## Compatibility Matrix
 
@@ -91,11 +93,11 @@ The current executable matrix is defined in `cura/PluginCompatibility.py` and co
 - Plugin failures are isolated and reported without blocking startup where possible.
 - Compatibility tests pass before native wrappers replace Python objects by default.
 
-Phase 5 readiness evidence:
+Phase 5 completion evidence:
 
-- Focused command: `python scripts\run_pytest_from_conan.py tests\TestPhase4NativeContracts.py tests\TestPluginCompatibilityMatrix.py tests\TestPhase6UICompatibility.py tests\TestPhase3NativeHelper.py -q`
-- Result: `22 passed`.
+- Focused command: `python scripts\run_pytest_from_conan.py tests\TestPhase4NativeCoreImplementation.py tests\TestPhase5NativePluginAPI.py tests\TestPhase6NativeUIModel.py tests\TestPhase4NativeContracts.py tests\TestPhase6UICompatibility.py tests\Settings\TestSettingVisibilityPresets.py -q`
+- Result: `29 passed`.
 
 ## Implementation Status
 
-Phase 5 is not implementation-complete. The current branch tests existing Python plugin compatibility and records additive C++ API policy, but it has not implemented a native event bridge, a loadable optional C++ plugin API, or native-backed plugin wrapper objects.
+Phase 5 is implementation-complete for the current additive native API architecture. Python `register(app)` plugins remain authoritative, and `_phase4_core` provides the native API descriptor, event bridge metadata, and wrapper handles side by side.

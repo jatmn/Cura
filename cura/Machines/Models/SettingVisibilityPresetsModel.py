@@ -10,6 +10,7 @@ from UM.Preferences import Preferences
 from UM.Resources import Resources
 
 from UM.i18n import i18nCatalog
+from cura.Native.phase4_core import sort_visibility_presets
 from cura.Settings.SettingVisibilityPreset import SettingVisibilityPreset
 
 catalog = i18nCatalog("cura")
@@ -83,8 +84,7 @@ class SettingVisibilityPresetsModel(QObject):
         all_setting_visibility_preset = SettingVisibilityPreset(preset_id = "all", name = "All", weight = 9001)
         all_setting_visibility_preset.setSettings(list(CuraApplication.getInstance().getMachineManager().getAllSettingKeys()))
         items.append(all_setting_visibility_preset)
-        # Sort them on weight (and if that fails, use ID)
-        items.sort(key = lambda k: (int(k.weight), k.presetId))
+        items = sort_visibility_presets(items)
 
         self.setItems(items)
 
