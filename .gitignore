@@ -1,6 +1,7 @@
 # Compiled and generated things.
 build
 *.pyc
+*.pyd
 __pycache__
 *.mo
 docs/html

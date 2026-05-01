@@ -19,7 +19,7 @@ The guiding rule is simple: measure before rewriting. Phase 1 must establish rep
 | 0 | [Research Sources](00-research-sources.md) | Source-backed facts and risks. |
 | 1 | [Measure First](01-measure-first.md) | Opt-in profiler hooks, baseline runner, startup, mesh-load, preview, slicing-prep reports, and repeat summaries. |
 | 2 | [Loading Speed](02-loading-speed.md) | Deferred Marketplace/cloud/network startup work, parsed-data cache helper, lazy unused printer tree startup behavior, and compatibility tests. |
-| 3 | [C++ Hot Paths](03-cpp-hot-paths.md) | Small C++ helpers for measured isolated bottlenecks. |
+| 3 | [C++ Hot Paths](03-cpp-hot-paths.md) | Native convex-hull preparation helper for a measured scene hot path. |
 | 4 | [Native Cores](04-native-cores.md) | Native data cores behind Python wrappers. |
 | 5 | [Plugin Compatibility](05-plugin-compatibility.md) | Compatibility contract, shims, bridge, and optional C++ plugin API. |
 | 6 | [UI And Uranium Shell](06-ui-and-uranium-shell.md) | Late-stage UI model migration and long-term shell reduction. |
@@ -30,6 +30,7 @@ The guiding rule is simple: measure before rewriting. Phase 1 must establish rep
 - Phase 0 documentation and research gates are complete.
 - Phase 1 measurement infrastructure and local baseline evidence are complete for the current corpus. Local startup reports exist in `build/performance-phase1/`; the completed three-run corpus evidence is in `build/performance-phase2-lazy-tree/`.
 - Phase 2 implemented behavior-preserving deferrals for Marketplace update checks, Marketplace cloud package sync, and UM3 network discovery startup, plus a parsed-data cache helper, lazy unused printer tree startup behavior, focused compatibility tests, and three-run timing evidence.
+- Phase 3 implemented the first native helper for the measured `scene.convex_hull.compute_2d` bucket. The helper keeps the Python wrapper/fallback surface, preserves convex-hull golden behavior, documents numpy ownership/copy behavior, and records a local helper benchmark in `build/performance-phase3/`.
 - Full active-printer-first settings resolver loading remains a future implementation gate because it requires changing the settings/container registry startup order and proving resolved-setting parity.
 - Windows Conan launcher support was tightened so benchmark and normal launches use the generated Python/Conan DLL roots instead of accidentally resolving incompatible system Python DLLs.
 

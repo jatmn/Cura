@@ -11,6 +11,7 @@ from UM.Settings.ContainerRegistry import ContainerRegistry
 from cura.Settings.ExtruderManager import ExtruderManager
 from cura.Scene import ConvexHullNode
 from cura import PerformanceProfiler
+from cura.Native.convex_hull import project_unique_rounded_xz
 
 import numpy
 
@@ -281,22 +282,8 @@ class ConvexHullDecorator(SceneNodeDecorator):
                 # vertex_data = vertex_data[vertex_data[:,1] >= -0.01]
 
                 if vertex_data is not None and len(vertex_data) >= 4:  # type: ignore # mypy and numpy don't play along well just yet.
-                    # Round the vertex data to 1/10th of a mm, then remove all duplicate vertices
-                    # This is done to greatly speed up further convex hull calculations as the convex hull
-                    # becomes much less complex when dealing with highly detailed models.
-                    vertex_data = numpy.round(vertex_data, 1)
-
-                    vertex_data = vertex_data[:, [0, 2]]  # Drop the Y components to project to 2D.
-
-                    # Grab the set of unique points.
-                    #
-                    # This basically finds the unique rows in the array by treating them as opaque groups of bytes
-                    # which are as long as the 2 float64s in each row, and giving this view to numpy.unique() to munch.
-                    # See http://stackoverflow.com/questions/16970982/find-unique-rows-in-numpy-array
-                    vertex_byte_view = numpy.ascontiguousarray(vertex_data).view(
-                        numpy.dtype((numpy.void, vertex_data.dtype.itemsize * vertex_data.shape[1])))
-                    _, idx = numpy.unique(vertex_byte_view, return_index = True)
-                    vertex_data = vertex_data[idx]  # Select the unique rows by index.
+                    # Round to 1/10th of a mm, project to X/Z, then remove duplicates.
+                    vertex_data = project_unique_rounded_xz(vertex_data)
 
                     hull = Polygon(vertex_data)
 

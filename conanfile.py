@@ -581,6 +581,7 @@ class CuraConan(ConanFile):
         copy(self, "*", os.path.join(self.recipe_folder, "tests"), os.path.join(self.export_sources_folder, "tests"))
         copy(self, "*", os.path.join(self.recipe_folder, "cura"), os.path.join(self.export_sources_folder, "cura"))
         copy(self, "*", os.path.join(self.recipe_folder, "packaging"), os.path.join(self.export_sources_folder, "packaging"))
+        copy(self, "*", os.path.join(self.recipe_folder, "tools"), os.path.join(self.export_sources_folder, "tools"))
         copy(self, "*", os.path.join(self.recipe_folder, ".run_templates"), os.path.join(self.export_sources_folder, ".run_templates"))
         copy(self, "cura_app.py", self.recipe_folder, self.export_sources_folder)
 
@@ -694,11 +695,22 @@ class CuraConan(ConanFile):
             pot.generate()
 
     def build(self):
+        self._build_phase3_native_helper()
         for po_file in Path(self.source_folder, "resources", "i18n").glob("**/*.po"):
             mo_file = Path(self.build_folder, po_file.with_suffix('.mo').relative_to(self.source_folder))
             mo_file = mo_file.parent.joinpath("LC_MESSAGES", mo_file.name)
             mkdir(self, str(unix_path(self, Path(mo_file).parent)))
             self.run(f"msgfmt {po_file} -o {mo_file} -f", env="conanbuild")
+
+    def _build_phase3_native_helper(self):
+        python_executable = self._script_dir.joinpath("python.exe" if self.settings.os == "Windows" else "python")
+        source_dir = Path(self.source_folder, "tools", "phase3_native")
+        build_dir = Path(self.build_folder, "phase3-native")
+        self.run(
+            f'cmake -S "{source_dir}" -B "{build_dir}" -DPython3_EXECUTABLE="{python_executable}"',
+            env = "conanbuild"
+        )
+        self.run(f'cmake --build "{build_dir}" --config {self.settings.build_type}', env = "conanbuild")
 
     def deploy(self):
         ''' Note: this deploy step is actually used to prepare for building a Cura distribution with pyinstaller, which is not

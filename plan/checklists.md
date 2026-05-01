@@ -57,13 +57,14 @@ Use this file as the project tracker. A phase is not complete until every requir
 
 ## Phase 3: C++ Hot Paths
 
-- [ ] Hot path selected from profiler data.
-- [ ] Python oracle test added.
-- [ ] Native helper boundary documented.
-- [ ] Python fallback available.
-- [ ] Numpy ownership/copy behavior documented.
-- [ ] Golden output matches current Python behavior.
-- [ ] Benchmark proves measured improvement.
+- [x] Hot path selected from profiler data. Selected `scene.convex_hull.compute_2d` from `build/performance-phase2-lazy-tree/*-run*.md`.
+- [x] Python oracle test added. `tests/TestPhase3NativeHelper.py` compares the native wrapper with `project_unique_rounded_xz_python`.
+- [x] Native helper boundary documented. `cura/Native/README.md` and `plan/03-cpp-hot-paths.md` describe the rounded X/Z projection and duplicate-removal boundary.
+- [x] Native helper is part of the normal build/package flow. `conanfile.py` exports `tools/phase3_native`, builds the helper in `build()`, and packages the generated module through the existing `cura` package copy.
+- [x] Python fallback available. `cura/Native/convex_hull.py` falls back to the Python implementation and supports `CURA_PHASE3_DISABLE_NATIVE=1`.
+- [x] Numpy ownership/copy behavior documented. `cura/Native/README.md` and `plan/03-cpp-hot-paths.md` state that the helper returns a new contiguous array and does not mutate input.
+- [x] Golden output matches current Python behavior. `tests/TestPhase3NativeHelper.py`, `tests/TestConvexHullDecorator.py`, and `tests/TestBuildVolume.py` passed against the native helper path.
+- [x] Benchmark proves measured improvement. `build/performance-phase3/convex-hull-helper.json` records 2.2816x speedup for 5000 vertices, 1.6464x for 50000 vertices, and 1.6462x for 200000 vertices over 25 repeats.
 
 ## Phase 4: Native Cores
 
