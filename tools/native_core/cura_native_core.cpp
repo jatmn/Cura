@@ -400,9 +400,9 @@ PyObject* build_slicing_vertices(PyObject*, PyObject* args)
         return nullptr;
     }
 
-    PyArrayObject* vertex_array = reinterpret_cast<PyArrayObject*>(PyArray_FROM_OTF(vertices, NPY_DOUBLE, NPY_ARRAY_IN_ARRAY));
-    PyArrayObject* rot_array = reinterpret_cast<PyArrayObject*>(PyArray_FROM_OTF(rot_scale, NPY_DOUBLE, NPY_ARRAY_IN_ARRAY));
-    PyArrayObject* translate_array = reinterpret_cast<PyArrayObject*>(PyArray_FROM_OTF(translate, NPY_DOUBLE, NPY_ARRAY_IN_ARRAY));
+    PyArrayObject* vertex_array = reinterpret_cast<PyArrayObject*>(PyArray_FROM_OTF(vertices, NPY_FLOAT, NPY_ARRAY_IN_ARRAY | NPY_ARRAY_FORCECAST));
+    PyArrayObject* rot_array = reinterpret_cast<PyArrayObject*>(PyArray_FROM_OTF(rot_scale, NPY_FLOAT, NPY_ARRAY_IN_ARRAY | NPY_ARRAY_FORCECAST));
+    PyArrayObject* translate_array = reinterpret_cast<PyArrayObject*>(PyArray_FROM_OTF(translate, NPY_FLOAT, NPY_ARRAY_IN_ARRAY | NPY_ARRAY_FORCECAST));
     PyArrayObject* index_array = nullptr;
     if (indices != Py_None)
     {
@@ -416,7 +416,9 @@ PyObject* build_slicing_vertices(PyObject*, PyObject* args)
         Py_XDECREF(index_array);
         return nullptr;
     }
-    if (PyArray_NDIM(vertex_array) != 2 || PyArray_DIM(vertex_array, 1) < 3 || PyArray_SIZE(rot_array) < 9 || PyArray_SIZE(translate_array) < 3)
+    if (PyArray_NDIM(vertex_array) != 2 || PyArray_DIM(vertex_array, 1) != 3 ||
+        PyArray_NDIM(rot_array) != 2 || PyArray_DIM(rot_array, 0) != 3 || PyArray_DIM(rot_array, 1) != 3 ||
+        PyArray_SIZE(translate_array) != 3)
     {
         Py_DECREF(vertex_array);
         Py_DECREF(rot_array);
@@ -428,7 +430,7 @@ PyObject* build_slicing_vertices(PyObject*, PyObject* args)
 
     const npy_intp output_rows = index_array != nullptr ? PyArray_SIZE(index_array) : PyArray_DIM(vertex_array, 0);
     npy_intp output_shape[2] = {output_rows, 3};
-    PyObject* result = PyArray_SimpleNew(2, output_shape, NPY_DOUBLE);
+    PyObject* result = PyArray_SimpleNew(2, output_shape, NPY_FLOAT);
     if (result == nullptr)
     {
         Py_DECREF(vertex_array);
@@ -438,11 +440,11 @@ PyObject* build_slicing_vertices(PyObject*, PyObject* args)
         return nullptr;
     }
 
-    const auto* vertex_data = static_cast<const double*>(PyArray_DATA(vertex_array));
-    const auto* rot_data = static_cast<const double*>(PyArray_DATA(rot_array));
-    const auto* translate_data = static_cast<const double*>(PyArray_DATA(translate_array));
+    const auto* vertex_data = static_cast<const float*>(PyArray_DATA(vertex_array));
+    const auto* rot_data = static_cast<const float*>(PyArray_DATA(rot_array));
+    const auto* translate_data = static_cast<const float*>(PyArray_DATA(translate_array));
     const auto* index_data = index_array != nullptr ? static_cast<const npy_intp*>(PyArray_DATA(index_array)) : nullptr;
-    auto* output_data = static_cast<double*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(result)));
+    auto* output_data = static_cast<float*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(result)));
     const npy_intp vertex_columns = PyArray_DIM(vertex_array, 1);
     for (npy_intp row = 0; row < output_rows; ++row)
     {
@@ -457,10 +459,10 @@ PyObject* build_slicing_vertices(PyObject*, PyObject* args)
             PyErr_SetString(PyExc_IndexError, "slicing vertex index out of range");
             return nullptr;
         }
-        const double* source = vertex_data + source_row * vertex_columns;
-        const double transformed_x = source[0] * rot_data[0] + source[1] * rot_data[3] + source[2] * rot_data[6] + translate_data[0];
-        const double transformed_y = source[0] * rot_data[1] + source[1] * rot_data[4] + source[2] * rot_data[7] + translate_data[1];
-        const double transformed_z = source[0] * rot_data[2] + source[1] * rot_data[5] + source[2] * rot_data[8] + translate_data[2];
+        const float* source = vertex_data + source_row * vertex_columns;
+        const float transformed_x = source[0] * rot_data[0] + source[1] * rot_data[3] + source[2] * rot_data[6] + translate_data[0];
+        const float transformed_y = source[0] * rot_data[1] + source[1] * rot_data[4] + source[2] * rot_data[7] + translate_data[1];
+        const float transformed_z = source[0] * rot_data[2] + source[1] * rot_data[5] + source[2] * rot_data[8] + translate_data[2];
         output_data[row * 3] = transformed_x;
         output_data[row * 3 + 1] = -transformed_z;
         output_data[row * 3 + 2] = transformed_y;

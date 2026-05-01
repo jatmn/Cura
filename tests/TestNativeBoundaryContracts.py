@@ -158,7 +158,12 @@ def test_start_slice_job_backend_plugin_payload_matches_golden(monkeypatch):
     assert plugin_message.port == 12345
     assert plugin_message.plugin_name == "GoldenBackend"
     assert plugin_message.plugin_version == "1.2.3"
-    assert slice_message.repeated["object_lists"][0].repeated["objects"][0].id == id(node)
+    object_message = slice_message.repeated["object_lists"][0].repeated["objects"][0]
+    assert object_message.id == id(node)
+    assert object_message.vertices.dtype == numpy.float32
+    assert object_message.vertices.flags.c_contiguous
+    assert object_message.vertices.shape[1] == 3
+    assert object_message.vertices.nbytes == object_message.vertices.shape[0] * 3 * 4
 
 
 def test_qt_thread_affinity_stays_out_of_native_helper_contract():

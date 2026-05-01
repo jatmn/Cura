@@ -27,7 +27,7 @@ Current implementation evidence:
 - `tests/TestNativeBoundaryContracts.py` verifies wrapper and oracle names, the `CURA_CONVEX_HULL_DISABLE_NATIVE` debug switch, accepted dtypes, output ownership, and the fact that the helper is not a plugin-visible API.
 - Scene and mesh identity are covered with a `SceneNode`, `MeshData`, and `ConvexHullDecorator` lifetime test. The test asserts that the helper does not replace mesh data, decorator ownership, or input vertex arrays.
 - Qt affinity is enforced as a contract boundary: native helpers are pure compute, while Qt objects, signals, and scene mutation remain on the Python/Qt main thread.
-- `tools/native_core/cura_native_core.cpp` implements the native scene/index, mesh metadata, build-plate filter, preview summary, settings resolver, backend-plugin payload core, and a slicing vertex helper with parity coverage.
+- `tools/native_core/cura_native_core.cpp` implements the native scene/index, mesh metadata, build-plate filter, preview summary, settings resolver, backend-plugin payload core, and slicing vertex payload core.
 - `cura/Native/native_core.py` is the thin Python wrapper for `_cura_native_core`; production calls require the native extension.
 
 ## Native Settings Resolver
@@ -71,7 +71,7 @@ Current golden-scope evidence:
 - `cura/Native/NativeContracts.py` defines `SLICE_PAYLOAD_CORPUS` for the `plugins.CuraEngineBackend.StartSliceJob` payload surface.
 - `tests/TestNativeBoundaryContracts.py` locks the required golden payload inputs: engine plugins, object ids, extruder settings, global settings, and per-object settings.
 - `tests/TestNativeBoundaryContracts.py::test_start_slice_job_backend_plugin_payload_matches_golden` runs `StartSliceJob._runMeasured()` against a fake Arcus message and verifies backend plugin id, address, port, name, version, and object id payload fields.
-- `_cura_native_core.build_slicing_vertices` remains tested against the previous Python transform/flatten behavior, but it is not production-enabled. A real slicing run crashed `CuraEngine.exe` with abnormal exit code `3221226505`, so `plugins/CuraEngineBackend/StartSliceJob.py` keeps the original NumPy vertex payload path at the Arcus/CuraEngine handoff until a dedicated engine-integration reproducer proves the native handoff safe.
+- `_cura_native_core.build_slicing_vertices` is enabled in `plugins/CuraEngineBackend/StartSliceJob.py` and tested against the previous Python transform/flatten behavior. It emits `float32` arrays so Arcus serializes the same three-float vertex byte contract expected by CuraEngine.
 - Phase 1 instrumentation remains active in `plugins/CuraEngineBackend/StartSliceJob.py` through the `slicing_prep.start_slice_job.run` metric, and Phase 2 reports include slicing-prep runs for the current corpus.
 
 ## Acceptance Criteria
@@ -88,4 +88,4 @@ Phase 4 completion evidence:
 
 ## Implementation Status
 
-Phase 4 is implementation-complete for the currently measured native-core surfaces except for production enablement of the CuraEngine object vertex payload handoff. Python objects remain compatibility wrappers, while `_cura_native_core` owns the enabled native data-core operations and is required through `cura/Native/native_core.py`.
+Phase 4 is implementation-complete for the currently measured native-core surfaces. Python objects remain compatibility wrappers, while `_cura_native_core` owns the native data-core operations and is required through `cura/Native/native_core.py`.

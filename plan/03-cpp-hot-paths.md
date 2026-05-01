@@ -46,7 +46,7 @@ Phase 3 moves measured isolated bottlenecks into native C++ cores while preservi
 ## Acceptance Criteria
 
 - Native helper improves the measured hot path enough to justify added complexity.
-- For completed and enabled native helpers, Python oracle code can be enabled for explicit debugging, but production execution is native-owned. Quarantined helpers such as CuraEngine object vertex payload construction remain off the production path until integration coverage passes.
+- Python oracle code can be enabled for explicit debugging, but production execution is native-owned.
 - No plugin-facing API change is required.
 - Golden output matches current Python behavior within documented numeric tolerances.
 

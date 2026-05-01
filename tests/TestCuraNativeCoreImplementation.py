@@ -120,10 +120,10 @@ def test_native_slicing_backend_payload_builder_rejects_invalid_enabled_slots():
 
 def test_native_slicing_vertex_payload_builder_matches_python_transform():
     vertices = numpy.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype = numpy.float32)
-    rot_scale = numpy.identity(3)
-    translate = numpy.array([10.0, 20.0, 30.0])
+    rot_scale = numpy.identity(3, dtype = numpy.float32)
+    translate = numpy.array([10.0, 20.0, 30.0], dtype = numpy.float32)
     indices = numpy.array([[1, 0]], dtype = numpy.int32)
-    expected = vertices.astype(numpy.float64).dot(rot_scale)
+    expected = vertices.dot(rot_scale)
     expected += translate
     expected[:, [1, 2]] = expected[:, [2, 1]]
     expected[:, 1] *= -1
@@ -132,6 +132,10 @@ def test_native_slicing_vertex_payload_builder_matches_python_transform():
     result = build_slicing_vertices(vertices, rot_scale, translate, indices)
 
     assert numpy.array_equal(result, expected)
+    assert result.dtype == numpy.float32
+    assert result.flags.c_contiguous
+    assert result.shape == expected.shape
+    assert result.nbytes == expected.shape[0] * 3 * 4
 
 
 def test_native_slicing_vertex_payload_builder_rejects_invalid_indices():
@@ -139,6 +143,17 @@ def test_native_slicing_vertex_payload_builder_rejects_invalid_indices():
 
     with pytest.raises(IndexError):
         build_slicing_vertices(vertices, numpy.identity(3), numpy.zeros(3), numpy.array([2]))
+
+
+def test_native_slicing_vertex_payload_builder_rejects_invalid_shapes():
+    with pytest.raises(ValueError, match = "invalid slicing vertex inputs"):
+        build_slicing_vertices(numpy.zeros((1, 4), dtype = numpy.float32), numpy.identity(3), numpy.zeros(3))
+
+    with pytest.raises(ValueError, match = "invalid slicing vertex inputs"):
+        build_slicing_vertices(numpy.zeros((1, 3), dtype = numpy.float32), numpy.identity(4), numpy.zeros(3))
+
+    with pytest.raises(ValueError, match = "invalid slicing vertex inputs"):
+        build_slicing_vertices(numpy.zeros((1, 3), dtype = numpy.float32), numpy.identity(3), numpy.zeros(4))
 
 
 def test_native_ui_visibility_preset_order_matches_qml_contract():

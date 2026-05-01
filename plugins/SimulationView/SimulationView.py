@@ -40,7 +40,7 @@ from .SimulationViewProxy import SimulationViewProxy
 import numpy
 import os.path
 
-from typing import Optional, TYPE_CHECKING, List, cast
+from typing import Any, Optional, TYPE_CHECKING, List, cast
 
 if TYPE_CHECKING:
     from UM.Scene.SceneNode import SceneNode
@@ -58,7 +58,17 @@ class SimulationView(CuraView):
     LAYER_VIEW_TYPE_LINE_TYPE = 1
     LAYER_VIEW_TYPE_FEEDRATE = 2
     LAYER_VIEW_TYPE_THICKNESS = 3
+    LAYER_VIEW_TYPE_LINE_WIDTH = 4
+    LAYER_VIEW_TYPE_FLOW = 5
     SIMULATION_FACTOR = 2
+    _valid_layer_view_types = {
+        LAYER_VIEW_TYPE_MATERIAL_TYPE,
+        LAYER_VIEW_TYPE_LINE_TYPE,
+        LAYER_VIEW_TYPE_FEEDRATE,
+        LAYER_VIEW_TYPE_THICKNESS,
+        LAYER_VIEW_TYPE_LINE_WIDTH,
+        LAYER_VIEW_TYPE_FLOW,
+    }
 
     _no_layers_warning_preference = "view/no_layers_warning"
 
@@ -156,7 +166,7 @@ class SimulationView(CuraView):
         return OpenGLContext.isLegacyOpenGL() or bool(Application.getInstance().getPreferences().getValue("view/force_layer_view_compatibility_mode"))
 
     def _resetSettings(self) -> None:
-        self._layer_view_type = 0  # type: int # 0 is material color, 1 is color by linetype, 2 is speed, 3 is layer thickness
+        self._layer_view_type = self.LAYER_VIEW_TYPE_LINE_TYPE
         self._extruder_count = 0
         self._extruder_opacity = [[1.0, 1.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0]]
         self._show_travel_moves = False
@@ -500,6 +510,8 @@ class SimulationView(CuraView):
 
         :param layer_view_type: integer as in SimulationView.qml and this class
         """
+        if layer_view_type not in self._valid_layer_view_types:
+            layer_view_type = self.LAYER_VIEW_TYPE_LINE_TYPE
 
         if layer_view_type != self._layer_view_type:
             self._layer_view_type = layer_view_type
@@ -509,6 +521,21 @@ class SimulationView(CuraView):
         """Return the layer view type, integer as in SimulationView.qml and this class"""
 
         return self._layer_view_type
+
+    @classmethod
+    def _getValidSimulationViewType(cls, layer_view_type: Any) -> int:
+        try:
+            numeric_view_type = float(layer_view_type)
+        except (TypeError, ValueError):
+            return cls.LAYER_VIEW_TYPE_LINE_TYPE
+
+        if not math.isfinite(numeric_view_type):
+            return cls.LAYER_VIEW_TYPE_LINE_TYPE
+
+        view_type = int(numeric_view_type)
+        if view_type not in cls._valid_layer_view_types:
+            return cls.LAYER_VIEW_TYPE_LINE_TYPE
+        return view_type
 
     def setExtruderOpacity(self, extruder_nr: int, opacity: float) -> None:
         """Set the extruder opacity
@@ -930,7 +957,7 @@ class SimulationView(CuraView):
         self._only_show_top_layers = bool(Application.getInstance().getPreferences().getValue("view/only_show_top_layers"))
         self._compatibility_mode = self._evaluateCompatibilityMode()
 
-        self.setSimulationViewType(int(float(Application.getInstance().getPreferences().getValue("layerview/layer_view_type"))))
+        self.setSimulationViewType(self._getValidSimulationViewType(Application.getInstance().getPreferences().getValue("layerview/layer_view_type")))
 
         for extruder_nr, extruder_opacity in enumerate(Application.getInstance().getPreferences().getValue("layerview/extruder_opacities").split("|")):
             try:

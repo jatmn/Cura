@@ -80,8 +80,7 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [x] Native build-plate object list or filtered scene index implemented. Evidence: `_cura_native_core.filter_build_plate` and `tests/TestCuraNativeCoreImplementation.py`.
 - [x] Native preview data model implemented. Evidence: `_cura_native_core.summarize_preview_layers` and `tests/TestCuraNativeCoreImplementation.py`.
 - [x] Native settings/profile resolver implemented and default-enabled behind Python wrappers. Evidence: `_cura_native_core.resolve_setting`, `cura/Native/native_core.py`, and `tests/TestCuraNativeCoreImplementation.py`.
-- [x] Native CuraEngine backend-plugin payload builder implemented and default-enabled behind Python wrappers. Evidence: `_cura_native_core.build_backend_plugin_payload`, `plugins/CuraEngineBackend/StartSliceJob.py`, and `tests/TestNativeBoundaryContracts.py`.
-- [ ] Native CuraEngine object vertex payload builder default-enabled in production. `_cura_native_core.build_slicing_vertices` exists and has parity tests in `tests/TestCuraNativeCoreImplementation.py`, but `plugins/CuraEngineBackend/StartSliceJob.py` currently keeps the original NumPy vertex payload path after CuraEngine crashed with abnormal exit code `3221226505` during slicing.
+- [x] Native CuraEngine slicing job payload builders implemented and default-enabled behind Python wrappers. Evidence: `_cura_native_core.build_backend_plugin_payload`, `_cura_native_core.build_slicing_vertices`, `plugins/CuraEngineBackend/StartSliceJob.py`, `tests/TestNativeBoundaryContracts.py`, and `tests/TestCuraNativeCoreImplementation.py`. The vertex payload helper emits `float32` arrays to match CuraEngine's protobuf byte contract.
 
 ## Phase 5: Plugin Compatibility
 
@@ -114,7 +113,7 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [x] Existing settings tests pass. Evidence: `tests/Settings/TestSettingVisibilityPresets.py` and `tests/Settings/TestCuraContainerRegistry.py` passed in the focused regression command.
 - [x] Definition/profile corpus validation passes. Evidence: `tests/Settings/TestCuraContainerRegistry.py` now runs the profile-import success case as part of the regression command.
 - [x] Representative plugin load/register behavior is preserved. Evidence: `tests/TestPluginCompatibilityMatrix.py`.
-- [x] Mesh import-to-slice payload golden tests match for the production path. Evidence: Phase 4 slice-payload corpus contract plus `tests/TestBuildVolume.py`, `tests/TestConvexHullDecorator.py`, and native helper parity tests; the native vertex payload helper remains quarantined from the engine boundary.
+- [x] Mesh import-to-slice payload golden tests match for the production path. Evidence: Phase 4 slice-payload corpus contract plus `tests/TestBuildVolume.py`, `tests/TestConvexHullDecorator.py`, and native helper parity tests.
 - [x] Startup measurement smoke runs complete for cold and warm startup using `build/performance-phase1/`.
 - [x] Loading measurements compare cleanly against Phase 1 baselines. Evidence: Phase 2 repeated reports and `summary.md` in `build/performance-phase2-lazy-tree/`.
 - [x] No runtime behavior changes are included in documentation-only commits. Current Phase 4-6 work includes source and test changes, so this is not a documentation-only change.

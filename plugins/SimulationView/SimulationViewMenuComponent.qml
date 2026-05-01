@@ -17,6 +17,24 @@ Cura.ExpandableComponent
 
     contentHeaderTitle: catalog.i18nc("@label", "Color scheme")
 
+    function getLayerViewType()
+    {
+        if (UM.SimulationView.compatibilityMode)
+        {
+            return 1;
+        }
+
+        var rawSelectedType = UM.Preferences.getValue("layerview/layer_view_type");
+        var selectedType = Number(rawSelectedType);
+        if (rawSelectedType === "" || rawSelectedType === null ||
+                isNaN(selectedType) || !isFinite(selectedType) ||
+                selectedType < 0 || selectedType >= layerViewTypes.count)
+        {
+            return 1;
+        }
+        return selectedType;
+    }
+
     Connections
     {
         target: UM.Preferences
@@ -27,8 +45,9 @@ Cura.ExpandableComponent
                 return;
             }
 
-            layerTypeCombobox.currentIndex = UM.SimulationView.compatibilityMode ? 1 : UM.Preferences.getValue("layerview/layer_view_type")
+            layerTypeCombobox.currentIndex = base.getLayerViewType()
             layerTypeCombobox.updateLegends(layerTypeCombobox.currentIndex)
+            viewSettings.layer_view_type = layerTypeCombobox.currentIndex
             viewSettings.extruder_opacities = UM.Preferences.getValue("layerview/extruder_opacities").split("|")
             viewSettings.show_travel_moves = UM.Preferences.getValue("layerview/show_travel_moves")
             viewSettings.show_helpers = UM.Preferences.getValue("layerview/show_helpers")
@@ -101,12 +120,13 @@ Cura.ExpandableComponent
         property bool show_starts: UM.Preferences.getValue("layerview/show_starts")
 
         // If we are in compatibility mode, we only show the "line type"
-        property bool show_legend: UM.SimulationView.compatibilityMode ? true : UM.Preferences.getValue("layerview/layer_view_type") == 1
-        property bool show_gradient: UM.SimulationView.compatibilityMode ? false : UM.Preferences.getValue("layerview/layer_view_type") == 2 || UM.Preferences.getValue("layerview/layer_view_type") == 3
-        property bool show_feedrate_gradient: show_gradient && UM.Preferences.getValue("layerview/layer_view_type") == 2
-        property bool show_thickness_gradient: show_gradient && UM.Preferences.getValue("layerview/layer_view_type") == 3
-        property bool show_line_width_gradient: show_gradient && UM.Preferences.getValue("layerview/layer_view_type") == 4
-        property bool show_flow_rate_gradient: show_gradient && UM.Preferences.getValue("layerview/layer_view_type") == 5
+        property int layer_view_type: base.getLayerViewType()
+        property bool show_legend: UM.SimulationView.compatibilityMode ? true : layer_view_type == 1
+        property bool show_gradient: UM.SimulationView.compatibilityMode ? false : layer_view_type == 2 || layer_view_type == 3
+        property bool show_feedrate_gradient: show_gradient && layer_view_type == 2
+        property bool show_thickness_gradient: show_gradient && layer_view_type == 3
+        property bool show_line_width_gradient: show_gradient && layer_view_type == 4
+        property bool show_flow_rate_gradient: show_gradient && layer_view_type == 5
         property bool only_show_top_layers: UM.Preferences.getValue("view/only_show_top_layers")
         property int top_layer_count: UM.Preferences.getValue("view/top_layer_count")
 
@@ -147,6 +167,9 @@ Cura.ExpandableComponent
                 text: catalog.i18nc("@label:listbox", "Flow"),
                 type_id: 5
             })
+            layerTypeCombobox.currentIndex = base.getLayerViewType();
+            viewSettings.layer_view_type = layerTypeCombobox.currentIndex;
+            layerTypeCombobox.updateLegends(layerTypeCombobox.currentIndex);
         }
 
         Cura.ComboBox
@@ -163,13 +186,15 @@ Cura.ExpandableComponent
 
             Component.onCompleted:
             {
-                currentIndex = UM.SimulationView.compatibilityMode ? 1 : UM.Preferences.getValue("layerview/layer_view_type");
+                currentIndex = base.getLayerViewType();
+                viewSettings.layer_view_type = currentIndex;
                 updateLegends(currentIndex);
             }
 
             function updateLegends(type_id)
             {
                 // Update the visibility of the legends.
+                viewSettings.layer_view_type = type_id;
                 viewSettings.show_legend = UM.SimulationView.compatibilityMode || (type_id == 1);
                 viewSettings.show_gradient = !UM.SimulationView.compatibilityMode &&
                   (type_id == 2 || type_id == 3 || type_id == 4 || type_id == 5) ;
@@ -489,22 +514,22 @@ Cura.ExpandableComponent
                     if (UM.SimulationView.layerActivity && CuraApplication.platformActivity)
                     {
                         // Feedrate selected
-                        if (UM.Preferences.getValue("layerview/layer_view_type") == 2)
+                        if (viewSettings.layer_view_type == 2)
                         {
                             return parseFloat(UM.SimulationView.minFeedrate).toFixed(2)
                         }
                         // Layer thickness selected
-                        if (UM.Preferences.getValue("layerview/layer_view_type") == 3)
+                        if (viewSettings.layer_view_type == 3)
                         {
                             return parseFloat(UM.SimulationView.minThickness).toFixed(2)
                         }
                         // Line width selected
-                        if(UM.Preferences.getValue("layerview/layer_view_type") == 4)
+                        if(viewSettings.layer_view_type == 4)
                         {
                             return parseFloat(UM.SimulationView.minLineWidth).toFixed(2);
                         }
                         // Flow Rate selected
-                        if(UM.Preferences.getValue("layerview/layer_view_type") == 5)
+                        if(viewSettings.layer_view_type == 5)
                         {
                             return parseFloat(UM.SimulationView.minFlowRate).toFixed(2);
                         }
@@ -522,22 +547,22 @@ Cura.ExpandableComponent
                     if (UM.SimulationView.layerActivity && CuraApplication.platformActivity)
                     {
                         // Feedrate selected
-                        if (UM.Preferences.getValue("layerview/layer_view_type") == 2)
+                        if (viewSettings.layer_view_type == 2)
                         {
                             return "mm/s"
                         }
                         // Layer thickness selected
-                        if (UM.Preferences.getValue("layerview/layer_view_type") == 3)
+                        if (viewSettings.layer_view_type == 3)
                         {
                             return "mm"
                         }
                         //Line width selected
-                        if(UM.Preferences.getValue("layerview/layer_view_type") == 4)
+                        if(viewSettings.layer_view_type == 4)
                         {
                             return "mm"
                         }
                         // Flow Rate selected
-                        if (UM.Preferences.getValue("layerview/layer_view_type") == 5)
+                        if (viewSettings.layer_view_type == 5)
                         {
                             return "mm³/s"
                         }
@@ -555,22 +580,22 @@ Cura.ExpandableComponent
                     if (UM.SimulationView.layerActivity && CuraApplication.platformActivity)
                     {
                         // Feedrate selected
-                        if (UM.Preferences.getValue("layerview/layer_view_type") == 2)
+                        if (viewSettings.layer_view_type == 2)
                         {
                             return parseFloat(UM.SimulationView.maxFeedrate).toFixed(2)
                         }
                         // Layer thickness selected
-                        if (UM.Preferences.getValue("layerview/layer_view_type") == 3)
+                        if (viewSettings.layer_view_type == 3)
                         {
                             return parseFloat(UM.SimulationView.maxThickness).toFixed(2)
                         }
                         //Line width selected
-                        if(UM.Preferences.getValue("layerview/layer_view_type") == 4)
+                        if(viewSettings.layer_view_type == 4)
                         {
                             return parseFloat(UM.SimulationView.maxLineWidth).toFixed(2);
                         }
                         // Flow rate selected
-                        if(UM.Preferences.getValue("layerview/layer_view_type") == 5)
+                        if(viewSettings.layer_view_type == 5)
                         {
                             return parseFloat(UM.SimulationView.maxFlowRate).toFixed(2);
                         }

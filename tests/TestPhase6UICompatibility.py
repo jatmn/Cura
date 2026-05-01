@@ -12,6 +12,7 @@ from cura.UI.UICompatibilityContracts import (
     UI_MODEL_COMPATIBILITY_CONTRACTS,
 )
 from plugins.PostProcessingPlugin.PostProcessingPlugin import PostProcessingPlugin
+from plugins.SimulationView.SimulationView import SimulationView
 
 
 def test_setting_visibility_model_hotspot_and_qml_contract_are_documented():
@@ -44,6 +45,15 @@ def test_objects_model_compatibility_wrapper_documents_scene_node_role():
     assert "node" in OBJECTS_MODEL_CONTRACT.roles
     assert "itemsChanged" in OBJECTS_MODEL_CONTRACT.signals
     assert "SceneNode" in OBJECTS_MODEL_CONTRACT.plugin_surface
+
+
+def test_simulation_view_type_falls_back_to_line_type_for_invalid_preferences():
+    assert SimulationView._getValidSimulationViewType("") == SimulationView.LAYER_VIEW_TYPE_LINE_TYPE
+    assert SimulationView._getValidSimulationViewType("Infinity") == SimulationView.LAYER_VIEW_TYPE_LINE_TYPE
+    assert SimulationView._getValidSimulationViewType(None) == SimulationView.LAYER_VIEW_TYPE_LINE_TYPE
+    assert SimulationView._getValidSimulationViewType("-1") == SimulationView.LAYER_VIEW_TYPE_LINE_TYPE
+    assert SimulationView._getValidSimulationViewType("6") == SimulationView.LAYER_VIEW_TYPE_LINE_TYPE
+    assert SimulationView._getValidSimulationViewType("2") == SimulationView.LAYER_VIEW_TYPE_FEEDRATE
 
 
 def test_post_processing_plugin_qml_contribution_reaches_additional_components():
