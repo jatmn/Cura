@@ -91,7 +91,11 @@ The current executable matrix is defined in `cura/PluginCompatibility.py` and co
 - Plugin failures are isolated and reported without blocking startup where possible.
 - Compatibility tests pass before native wrappers replace Python objects by default.
 
-Phase 5 completion evidence:
+Phase 5 readiness evidence:
 
 - Focused command: `python scripts\run_pytest_from_conan.py tests\TestPhase4NativeContracts.py tests\TestPluginCompatibilityMatrix.py tests\TestPhase6UICompatibility.py tests\TestPhase3NativeHelper.py -q`
 - Result: `22 passed`.
+
+## Implementation Status
+
+Phase 5 is not implementation-complete. The current branch tests existing Python plugin compatibility and records additive C++ API policy, but it has not implemented a native event bridge, a loadable optional C++ plugin API, or native-backed plugin wrapper objects.

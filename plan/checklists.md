@@ -74,6 +74,12 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [x] Slice payload golden tests complete. Evidence: `SLICE_PAYLOAD_CORPUS` in `cura/Native/NativeContracts.py` plus `tests/TestPhase4NativeContracts.py::test_start_slice_job_backend_plugin_payload_matches_golden`.
 - [x] Qt thread-affinity rules enforced. Evidence: `CONVEX_HULL_CONTRACT.thread_affinity` and `tests/TestPhase4NativeContracts.py::test_qt_thread_affinity_stays_out_of_native_helper_contract`.
 - [x] Plugin compatibility tests pass before default enablement. Evidence: `tests/TestPluginCompatibilityMatrix.py`.
+- [ ] Native scene graph data core implemented.
+- [ ] Native mesh metadata/geometry storage implemented.
+- [ ] Native build-plate object list or filtered scene index implemented.
+- [ ] Native preview data model implemented.
+- [ ] Native settings/profile resolver implemented and default-enabled behind Python wrappers.
+- [ ] Native CuraEngine slicing job builder implemented and default-enabled behind Python wrappers.
 
 ## Phase 5: Plugin Compatibility
 
@@ -86,6 +92,9 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [x] Marketplace/cloud plugins tested. Evidence: `plugins.Marketplace` extension-list matrix coverage.
 - [x] Deprecated API shim tracking exists. Evidence: `cura/PluginCompatibility.py`.
 - [x] Optional C++ plugin API remains additive. Evidence: `OPTIONAL_CPP_PLUGIN_API` in `cura/PluginCompatibility.py`.
+- [ ] Native event bridge implemented for Python/Qt callback safety.
+- [ ] Optional C++ plugin API implemented as a real loadable API surface.
+- [ ] Native-backed wrapper objects implemented for plugin-visible scene, mesh, preview, settings, build-plate, or slicing-job inputs.
 
 ## Phase 6: UI And Uranium Shell
 
@@ -94,6 +103,9 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [x] Compatibility wrapper or shim exists. Evidence: `SettingVisibilityPresetsModel` and `ObjectsModel` Python wrapper contracts in `cura/UI/UICompatibilityContracts.py`.
 - [x] Plugin UI contributions still work. Evidence: `tests/TestPhase6UICompatibility.py` PostProcessing QML contribution tests.
 - [x] Interaction latency impact is measured against baseline. Evidence: Phase 2 repeated reports include `startup.run.setting_visibility_presets_model` and `scene.objects_model.update`.
+- [ ] Measured UI model migrated to a native-backed implementation.
+- [ ] Native-backed UI model proves QML role/property/signal parity against the Python model.
+- [ ] Startup and interaction latency are remeasured after native UI migration.
 
 ## Regression Checklist
 

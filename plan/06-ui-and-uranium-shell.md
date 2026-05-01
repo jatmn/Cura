@@ -63,8 +63,12 @@ Current plugin UI evidence:
 - Plugin UI contributions still load and update.
 - Startup and interaction latency compare against the relevant baseline, with corpus, run count, and variance recorded.
 
-Phase 6 completion evidence:
+Phase 6 readiness evidence:
 
 - Measurement evidence: `build/performance-phase2-lazy-tree/*-run*.md` includes `startup.run.setting_visibility_presets_model` and `scene.objects_model.update` across the repeated corpus.
 - Focused command: `python scripts\run_pytest_from_conan.py tests\TestPhase4NativeContracts.py tests\TestPluginCompatibilityMatrix.py tests\TestPhase6UICompatibility.py tests\TestPhase3NativeHelper.py -q`
 - Result: `22 passed`.
+
+## Implementation Status
+
+Phase 6 is not implementation-complete. The current branch documents and tests QML/plugin compatibility surfaces, but it has not migrated a measured UI model to native-backed code or replaced any Uranium shell component with a C++ implementation.

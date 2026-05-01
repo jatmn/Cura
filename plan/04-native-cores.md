@@ -21,7 +21,7 @@ Python wrappers must preserve:
 - Numpy buffer access for mesh and preview arrays.
 - Existing plugin-visible object types unless a compatibility shim is active.
 
-Current implementation evidence:
+Current readiness evidence:
 
 - `cura/Native/NativeContracts.py` records the delivered native wrapper contract for `cura.Native.convex_hull.project_unique_rounded_xz`.
 - `tests/TestPhase4NativeContracts.py` verifies wrapper and fallback names, the `CURA_PHASE3_DISABLE_NATIVE` fallback switch, accepted dtypes, output ownership, and the fact that the helper is not a plugin-visible API.
@@ -78,7 +78,13 @@ Current golden-scope evidence:
 - Plugin compatibility tests pass before wrappers become default.
 - Performance wins are measured against Phase 1 baselines and Phase 2 loading baselines.
 
-Phase 4 completion evidence:
+Phase 4 readiness evidence:
 
 - Focused command: `python scripts\run_pytest_from_conan.py tests\TestPhase4NativeContracts.py tests\TestPluginCompatibilityMatrix.py tests\TestPhase6UICompatibility.py tests\TestPhase3NativeHelper.py -q`
 - Result: `22 passed`.
+
+## Implementation Status
+
+Phase 4 is not implementation-complete. The current branch has not added C++ storage or native-backed defaults for scene graph data, mesh metadata/geometry, build-plate object indexes, preview data, the settings/profile resolver, or the CuraEngine slicing job builder.
+
+The checked readiness items above are prerequisites for safe native-core work, not a substitute for the native-core implementations.
