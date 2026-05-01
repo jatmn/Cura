@@ -28,10 +28,18 @@ The guiding rule is simple: measure before rewriting. Phase 1 must establish rep
 ## Current Branch Status
 
 - Phase 0 documentation and research gates are complete.
-- Phase 1 measurement infrastructure is implemented. Local cold and warm startup reports were generated in `build/performance-phase1/`; mesh-load, preview, and slicing-prep corpus reports still require local benchmark files or an interaction harness and remain `to measure`.
-- Phase 2 includes low-risk deferrals for Marketplace update checks, Marketplace cloud package sync, and UM3 network discovery startup, plus a parsed-data cache helper and focused compatibility tests.
+- Phase 1 measurement infrastructure is implemented, but Phase 1 is not fully complete until mesh-load, preview, and slicing-prep baselines are captured with real corpus files. Local cold and warm startup reports were generated in `build/performance-phase1/`.
+- Phase 2 is partially implemented. Completed work includes low-risk deferrals for Marketplace update checks, Marketplace cloud package sync, and UM3 network discovery startup, plus a parsed-data cache helper and focused compatibility tests.
 - Active-printer-first loading, full lazy definition/profile expansion, and native/C++ rewrites are intentionally not enabled yet because they still need complete measurement evidence and parity tests.
 - Windows Conan launcher support was tightened so benchmark and normal launches use the generated Python/Conan DLL roots instead of accidentally resolving incompatible system Python DLLs.
+
+## Completion Audit
+
+The tracker uses strict completion semantics:
+
+- A checked item means the named work itself is complete and has evidence in source, tests, generated reports, or linked documentation.
+- An unchecked item means the named work is not complete, even if supporting infrastructure exists.
+- Deferred, gated, or intentionally skipped work is not marked complete. If a narrower implementation landed, it is tracked as its own completed item.
 
 ## Non-Goals
 

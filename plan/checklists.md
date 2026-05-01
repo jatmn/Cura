@@ -21,7 +21,7 @@ Use this file as the project tracker. A phase is not complete until every requir
 
 - [x] Phase 1 startup measurement output generated locally. Current evidence: `build/performance-phase1/cold-startup.*`, `build/performance-phase1/warm-startup.*`, and `build/performance-phase1/baseline-manifest.json`.
 - [ ] Every later phase plan item names the Phase 1 metric it must improve or preserve.
-- [ ] Search plan docs for speed, improve, faster, defer, lazy, native, cache, and hot path; mark unmeasured claims `to measure`.
+- [x] Search plan docs for speed, improve, faster, defer, lazy, native, cache, and hot path; mark unmeasured claims `to measure`. Current audit command: `rg -n "speed|improve|faster|defer|lazy|native|cache|hot path" plan`.
 
 ## Phase 1: Measure First
 
@@ -43,14 +43,15 @@ Use this file as the project tracker. A phase is not complete until every requir
 
 ## Phase 2: Loading Speed
 
-- [x] Active-printer-first startup design explicitly deferred until complete local Phase 1 startup/container-loading reports prove the relevant loading metric; Phase 2 keeps current eager settings behavior to preserve resolved-setting parity.
-- [x] Full unused printer definitions explicitly deferred until Phase 1 definition-loading reports and resolved-setting parity tests exist. Cache helper exists; registry integration remains intentionally gated.
-- [x] Marketplace/cloud plugins deferred until needed after Phase 1 proves plugin startup cost. Automatic Marketplace update checks and initial cloud package sync are deferred and measured by `marketplace.deferred_update_check` and `marketplace_cloud.deferred_package_check`.
-- [x] Network discovery moved off startup critical path after Phase 1 proves network discovery cost. UM3 ZeroConf/cloud discovery starts through the event loop and is measured by `network_discovery.deferred_start`.
-- [x] Parsed definition/profile/material cache implemented after Phase 1 proves parse or deserialize cost. `cura/Settings/ParsedDataCache.py` provides a versioned parsed-data cache helper keyed by path, mtime, resource type, setting version, and profile id.
+- [ ] Active-printer-first startup implemented with resolved-setting parity tests and startup/container-loading evidence. Current state: intentionally not implemented.
+- [ ] Full unused printer definition/profile lazy expansion implemented with resolved-setting parity tests. Current state: intentionally not implemented.
+- [x] Marketplace automatic update check implementation moved out of construction and is measured by `marketplace.deferred_update_check`.
+- [x] Marketplace cloud package sync implementation moved out of `initializationFinished` handling and is measured by `marketplace_cloud.deferred_package_check`.
+- [x] UM3 network discovery startup implementation moved onto the application event loop and is measured by `network_discovery.deferred_start`.
+- [x] Parsed definition/profile/material cache helper implemented. `cura/Settings/ParsedDataCache.py` provides a versioned parsed-data cache helper keyed by path, mtime, resource type, setting version, and profile id.
 - [x] Cache invalidation tested. `tests/TestParsedDataCache.py` covers cache hit, stale source, schema mismatch, corruption fallback, disabled cache, and metadata fields.
 - [ ] Startup and loading measurements compare against Phase 1 baseline metrics with corpus, run count, and variance recorded. Available local startup evidence is `build/performance-phase1/cold-startup.*` and `build/performance-phase1/warm-startup.*`; missing mesh/preview/slicing-prep corpus data and multi-run variance stay `to measure`.
-- [x] Plugin behavior remains compatible after deferred activation. `tests/TestDeferredLoading.py` covers Marketplace update checks, cloud package checks, and UM3 network discovery activation after deferral.
+- [x] Activation behavior is covered for the implemented Phase 2 loading changes. `tests/TestDeferredLoading.py` covers Marketplace update checks, cloud package checks, and UM3 network discovery activation.
 
 ## Phase 3: C++ Hot Paths
 
