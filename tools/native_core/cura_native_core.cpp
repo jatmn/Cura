@@ -5675,6 +5675,180 @@ int collect_node_points_recursive(PyObject* node, std::vector<double>& output, P
     return collect_mesh_points(node, output);
 }
 
+bool get_point_axis(PyObject* point, const char* axis, double& value)
+{
+    PyObject* item = PyObject_GetAttrString(point, axis);
+    if (item == nullptr || item == Py_None)
+    {
+        Py_XDECREF(item);
+        return false;
+    }
+    value = PyFloat_AsDouble(item);
+    Py_DECREF(item);
+    if (PyErr_Occurred())
+    {
+        return false;
+    }
+    return true;
+}
+
+bool get_node_bounding_center(PyObject* node, double& center_x, double& center_z)
+{
+    PyObject* bounding_box = PyObject_CallMethod(node, "getBoundingBox", nullptr);
+    if (bounding_box == nullptr || bounding_box == Py_None)
+    {
+        Py_XDECREF(bounding_box);
+        return false;
+    }
+    PyObject* center = PyObject_GetAttrString(bounding_box, "center");
+    Py_DECREF(bounding_box);
+    if (center == nullptr || center == Py_None)
+    {
+        Py_XDECREF(center);
+        return false;
+    }
+    const bool ok = get_point_axis(center, "x", center_x) && get_point_axis(center, "z", center_z);
+    Py_DECREF(center);
+    return ok;
+}
+
+PyObject* add_bounding_boxes(PyObject* left, PyObject* right)
+{
+    if (left == nullptr || left == Py_None)
+    {
+        Py_XINCREF(right);
+        return right;
+    }
+    return PyNumber_Add(left, right);
+}
+
+bool compute_all_at_once_shrinkage_center(PyObject* root, double& center_x, double& center_z)
+{
+    if (root == nullptr || root == Py_None)
+    {
+        return false;
+    }
+    PyObject* children = PyObject_CallMethod(root, "getChildren", nullptr);
+    if (children == nullptr || children == Py_None)
+    {
+        Py_XDECREF(children);
+        return false;
+    }
+    PyObject* sequence = PySequence_Fast(children, "children must be a sequence");
+    Py_DECREF(children);
+    if (sequence == nullptr)
+    {
+        return false;
+    }
+
+    PyObject* accumulated = nullptr;
+    const Py_ssize_t size = PySequence_Fast_GET_SIZE(sequence);
+    for (Py_ssize_t index = 0; index < size; ++index)
+    {
+        PyObject* printed_node = PySequence_Fast_GET_ITEM(sequence, index);
+        PyObject* is_sliceable = call_node_decoration(printed_node, "isSliceable");
+        PyObject* is_group = call_node_decoration(printed_node, "isGroup");
+        const bool include_node = (is_sliceable != nullptr && PyObject_IsTrue(is_sliceable)) || (is_group != nullptr && PyObject_IsTrue(is_group));
+        Py_XDECREF(is_sliceable);
+        Py_XDECREF(is_group);
+        if (!include_node)
+        {
+            continue;
+        }
+        PyObject* bounding_box = PyObject_CallMethod(printed_node, "getBoundingBox", nullptr);
+        if (bounding_box == nullptr || bounding_box == Py_None)
+        {
+            Py_XDECREF(bounding_box);
+            continue;
+        }
+        PyObject* next = add_bounding_boxes(accumulated, bounding_box);
+        Py_DECREF(bounding_box);
+        Py_XDECREF(accumulated);
+        accumulated = next;
+        if (accumulated == nullptr)
+        {
+            Py_DECREF(sequence);
+            return false;
+        }
+    }
+    Py_DECREF(sequence);
+    if (accumulated == nullptr)
+    {
+        return false;
+    }
+    PyObject* center = PyObject_GetAttrString(accumulated, "center");
+    Py_DECREF(accumulated);
+    if (center == nullptr || center == Py_None)
+    {
+        Py_XDECREF(center);
+        return false;
+    }
+    const bool ok = get_point_axis(center, "x", center_x) && get_point_axis(center, "z", center_z);
+    Py_DECREF(center);
+    return ok;
+}
+
+bool compute_one_at_a_time_shrinkage_center(PyObject* node, PyObject* root, double& center_x, double& center_z)
+{
+    if (node == nullptr || node == Py_None)
+    {
+        return false;
+    }
+    PyObject* ancestor = node;
+    Py_INCREF(ancestor);
+    while (true)
+    {
+        PyObject* parent = PyObject_CallMethod(ancestor, "getParent", nullptr);
+        if (parent == nullptr)
+        {
+            Py_DECREF(ancestor);
+            return false;
+        }
+        if (parent == Py_None || parent == root)
+        {
+            Py_DECREF(parent);
+            break;
+        }
+        Py_DECREF(ancestor);
+        ancestor = parent;
+    }
+    const bool ok = get_node_bounding_center(ancestor, center_x, center_z);
+    Py_DECREF(ancestor);
+    return ok;
+}
+
+PyObject* translated_head_polygon_points(PyObject* head_polygon, double offset_x, double offset_y)
+{
+    PyObject* head_array = PyArray_FROM_OTF(head_polygon, NPY_DOUBLE, NPY_ARRAY_IN_ARRAY);
+    if (head_array == nullptr)
+    {
+        return nullptr;
+    }
+    PyArrayObject* arr = reinterpret_cast<PyArrayObject*>(head_array);
+    if (PyArray_NDIM(arr) != 2 || PyArray_DIM(arr, 1) < 2)
+    {
+        Py_DECREF(head_array);
+        PyErr_SetString(PyExc_ValueError, "head/fans polygon must be an Nx2 coordinate array");
+        return nullptr;
+    }
+    PyObject* translated = PyArray_NewCopy(arr, NPY_CORDER);
+    Py_DECREF(head_array);
+    if (translated == nullptr)
+    {
+        return nullptr;
+    }
+    PyArrayObject* translated_arr = reinterpret_cast<PyArrayObject*>(translated);
+    const npy_intp rows = PyArray_DIM(translated_arr, 0);
+    const npy_intp columns = PyArray_DIM(translated_arr, 1);
+    auto* data = static_cast<double*>(PyArray_DATA(translated_arr));
+    for (npy_intp row = 0; row < rows; ++row)
+    {
+        data[row * columns] -= offset_x;
+        data[row * columns + 1] -= offset_y;
+    }
+    return translated;
+}
+
 PyArrayObject* apply_offset_to_hull_array(PyArrayObject* hull_array, PyObject* settings)
 {
     bool hull_array_is_new_reference = false;
@@ -5990,6 +6164,337 @@ PyObject* hull_array_to_float32(PyArrayObject* hull_array)
     return float32_array;
 }
 
+PyObject* compute_convex_hull_2d_for_node_from_stack(PyObject*, PyObject* args)
+{
+    PyObject* node = nullptr;
+    PyObject* convex_hull_node_type = nullptr;
+    const char* mode = "offset";
+    PyObject* global_stack = nullptr;
+    double raft_thickness = 0.0;
+    PyObject* setting_resolver = nullptr;
+    if (!PyArg_ParseTuple(args, "OOsOd|O:compute_convex_hull_2d_for_node_from_stack", &node, &convex_hull_node_type, &mode, &global_stack, &raft_thickness, &setting_resolver))
+    {
+        return nullptr;
+    }
+
+    std::string mode_str = mode ? mode : "offset";
+
+    // Check ConvexHullNode decorator (only for raw/offset modes; boundary/head modes always recompute)
+    if (mode_str != "boundary" && mode_str != "head_full" && convex_hull_node_type != nullptr && convex_hull_node_type != Py_None)
+    {
+        PyObject* decorator = PyObject_CallMethod(node, "getDecorator", "O", convex_hull_node_type);
+        if (decorator != nullptr && decorator != Py_None)
+        {
+            PyObject* hull = PyObject_CallMethod(decorator, "getHull", nullptr);
+            Py_DECREF(decorator);
+            if (hull != nullptr && hull != Py_None)
+            {
+                PyObject* points_array = extract_polygon_points(hull);
+                Py_DECREF(hull);
+                if (points_array != nullptr)
+                {
+                    return points_array;
+                }
+                return nullptr;
+            }
+            Py_XDECREF(hull);
+        }
+        Py_XDECREF(decorator);
+    }
+
+    std::vector<double> points;
+    if (collect_node_points_recursive(node, points, convex_hull_node_type) < 0)
+    {
+        return nullptr;
+    }
+
+    if (points.size() < 6)
+    {
+        npy_intp shape[2] = {0, 2};
+        return PyArray_SimpleNew(2, shape, NPY_FLOAT32);
+    }
+
+    npy_intp point_shape[2] = {static_cast<npy_intp>(points.size() / 2), 2};
+    PyObject* point_array = PyArray_SimpleNew(2, point_shape, NPY_FLOAT64);
+    if (point_array == nullptr)
+    {
+        return nullptr;
+    }
+    std::memcpy(PyArray_DATA(reinterpret_cast<PyArrayObject*>(point_array)), points.data(), points.size() * sizeof(double));
+
+    PyArrayObject* hull_array = reinterpret_cast<PyArrayObject*>(convex_hull_2d(reinterpret_cast<PyArrayObject*>(point_array), true));
+    Py_DECREF(point_array);
+    if (hull_array == nullptr)
+    {
+        return nullptr;
+    }
+
+    if (mode_str == "raw")
+    {
+        PyObject* result = hull_array_to_float32(hull_array);
+        Py_DECREF(hull_array);
+        return result;
+    }
+
+    // Build settings dict in C++ from global_stack
+    PyObject* settings = PyDict_New();
+    if (settings == nullptr)
+    {
+        Py_DECREF(hull_array);
+        return nullptr;
+    }
+
+    // scale_x from node decoration
+    double scale_x = 1.0;
+    if (node != nullptr && node != Py_None)
+    {
+        PyObject* sx = PyObject_CallMethod(node, "callDecoration", "s", "getScaleX");
+        if (sx != nullptr && sx != Py_None)
+        {
+            if (PyFloat_Check(sx))
+            {
+                scale_x = PyFloat_AsDouble(sx);
+            }
+            else if (PyLong_Check(sx))
+            {
+                scale_x = static_cast<double>(PyLong_AsLong(sx));
+            }
+            Py_DECREF(sx);
+        }
+        else
+        {
+            Py_XDECREF(sx);
+        }
+    }
+    set_dict_item_steals(settings, "scale_x", PyFloat_FromDouble(scale_x));
+
+    // shrinkage_xy
+    double shrinkage_xy = 100.0;
+    if (global_stack != nullptr && global_stack != Py_None)
+    {
+        PyObject* val = PyObject_CallMethod(global_stack, "getProperty", "ss", "material_shrinkage_percentage_xy", "value");
+        if (val != nullptr && val != Py_None)
+        {
+            if (PyFloat_Check(val)) shrinkage_xy = PyFloat_AsDouble(val);
+            else if (PyLong_Check(val)) shrinkage_xy = static_cast<double>(PyLong_AsLong(val));
+            Py_DECREF(val);
+        }
+        else Py_XDECREF(val);
+    }
+    set_dict_item_steals(settings, "shrinkage_xy", PyFloat_FromDouble(shrinkage_xy));
+
+    auto get_setting_property = [&](const char* stack_key, const char* property_name) -> PyObject* {
+        if (setting_resolver != nullptr && setting_resolver != Py_None)
+        {
+            return PyObject_CallMethod(setting_resolver, "_getSettingProperty", "ss", stack_key, property_name);
+        }
+        if (global_stack != nullptr && global_stack != Py_None)
+        {
+            return PyObject_CallMethod(global_stack, "getProperty", "ss", stack_key, property_name);
+        }
+        Py_RETURN_NONE;
+    };
+
+    auto setting_double = [&](const char* stack_key, double fallback) {
+        PyObject* val = get_setting_property(stack_key, "value");
+        double dval = fallback;
+        if (val != nullptr && val != Py_None)
+        {
+            if (PyFloat_Check(val)) dval = PyFloat_AsDouble(val);
+            else if (PyLong_Check(val)) dval = static_cast<double>(PyLong_AsLong(val));
+        }
+        Py_XDECREF(val);
+        return dval;
+    };
+
+    auto set_setting = [&](const char* key, const char* stack_key, double fallback) {
+        const double dval = setting_double(stack_key, fallback);
+        set_dict_item_steals(settings, key, PyFloat_FromDouble(dval));
+    };
+
+    PyObject* print_seq = PyUnicode_FromString("all_at_once");
+    if (global_stack != nullptr && global_stack != Py_None)
+    {
+        PyObject* val = PyObject_CallMethod(global_stack, "getProperty", "ss", "print_sequence", "value");
+        if (val != nullptr && val != Py_None)
+        {
+            Py_DECREF(print_seq);
+            print_seq = PyObject_Str(val);
+            Py_DECREF(val);
+        }
+        else Py_XDECREF(val);
+    }
+    if (print_seq == nullptr)
+    {
+        print_seq = PyUnicode_FromString("all_at_once");
+    }
+    const bool one_at_a_time = print_seq != nullptr && PyUnicode_CompareWithASCIIString(print_seq, "one_at_a_time") == 0;
+    set_dict_item_steals(settings, "print_sequence", print_seq);
+    print_seq = nullptr;
+
+    PyObject* is_group = call_node_decoration(node, "isGroup");
+    if (is_group != nullptr && PyObject_IsTrue(is_group))
+    {
+        shrinkage_xy = 100.0;
+        set_dict_item_steals(settings, "shrinkage_xy", PyFloat_FromDouble(shrinkage_xy));
+    }
+    Py_XDECREF(is_group);
+
+    double shrinkage_center_x = 0.0;
+    double shrinkage_center_z = 0.0;
+    if (shrinkage_xy > 0.0 && shrinkage_xy != 100.0)
+    {
+        PyObject* root = setting_resolver != nullptr && setting_resolver != Py_None ? PyObject_GetAttrString(setting_resolver, "_root") : nullptr;
+        bool center_found = false;
+        if (one_at_a_time)
+        {
+            center_found = compute_one_at_a_time_shrinkage_center(node, root, shrinkage_center_x, shrinkage_center_z);
+        }
+        else
+        {
+            center_found = compute_all_at_once_shrinkage_center(root, shrinkage_center_x, shrinkage_center_z);
+        }
+        Py_XDECREF(root);
+        if (!center_found)
+        {
+            shrinkage_xy = 100.0;
+            set_dict_item_steals(settings, "shrinkage_xy", PyFloat_FromDouble(shrinkage_xy));
+        }
+    }
+    set_dict_item_steals(settings, "shrinkage_center_x", PyFloat_FromDouble(shrinkage_center_x));
+    set_dict_item_steals(settings, "shrinkage_center_z", PyFloat_FromDouble(shrinkage_center_z));
+
+    // xy_offset = max(xy_offset, xy_offset_layer_0)
+    double xy_offset = setting_double("xy_offset", 0.0);
+    double xy_offset_layer_0 = setting_double("xy_offset_layer_0", 0.0);
+    double xy_offset_max = std::max(xy_offset, xy_offset_layer_0);
+    set_dict_item_steals(settings, "xy_offset", PyFloat_FromDouble(xy_offset_max));
+
+    // mold_enabled
+    int mold_enabled = 0;
+    PyObject* mold_value = get_setting_property("mold_enabled", "value");
+    if (mold_value != nullptr && mold_value != Py_None)
+    {
+        mold_enabled = PyObject_IsTrue(mold_value);
+    }
+    Py_XDECREF(mold_value);
+    set_dict_item_steals(settings, "mold_enabled", PyBool_FromLong(mold_enabled));
+
+    set_setting("mold_width", "mold_width", 0.0);
+
+    set_setting("skirt_brim_line_count", "skirt_brim_line_count", 0.0);
+    set_setting("initial_layer_line_width_factor", "initial_layer_line_width_factor", 100.0);
+    set_setting("skirt_gap", "skirt_gap", 0.0);
+    set_setting("line_width", "line_width", 0.35);
+    set_setting("machine_width", "machine_width", 0.0);
+    set_setting("machine_depth", "machine_depth", 0.0);
+    set_setting("raft_margin", "raft_margin", 0.0);
+    set_setting("brim_line_count", "brim_line_count", 0.0);
+    set_setting("skirt_brim_line_width", "skirt_brim_line_width", 0.0);
+    set_setting("skirt_line_count", "skirt_line_count", 0.0);
+
+    // adhesion_type
+    PyObject* adhesion_type = PyUnicode_FromString("none");
+    if (global_stack != nullptr && global_stack != Py_None)
+    {
+        PyObject* val = PyObject_CallMethod(global_stack, "getProperty", "ss", "adhesion_type", "value");
+        if (val != nullptr && val != Py_None)
+        {
+            Py_DECREF(adhesion_type);
+            adhesion_type = PyObject_Str(val);
+            Py_DECREF(val);
+        }
+        else Py_XDECREF(val);
+    }
+    if (adhesion_type == nullptr)
+    {
+        adhesion_type = PyUnicode_FromString("none");
+    }
+    set_dict_item_steals(settings, "adhesion_type", adhesion_type);
+    adhesion_type = nullptr;
+
+    // raft_thickness passed directly
+    set_dict_item_steals(settings, "raft_thickness", PyFloat_FromDouble(raft_thickness));
+
+    if (mode_str == "head_full")
+    {
+        PyObject* head_polygon = Py_None;
+        if (global_stack != nullptr && global_stack != Py_None)
+        {
+            head_polygon = PyObject_CallMethod(global_stack, "getHeadAndFansCoordinates", nullptr);
+        }
+        if (head_polygon == nullptr || head_polygon == Py_None)
+        {
+            Py_XDECREF(head_polygon);
+            Py_INCREF(Py_None);
+            set_dict_item_steals(settings, "head_with_fans_polygon", Py_None);
+        }
+        else
+        {
+            double nozzle_offset_x = setting_double("machine_nozzle_offset_x", 0.0);
+            double nozzle_offset_y = setting_double("machine_nozzle_offset_y", 0.0);
+            PyObject* translated = translated_head_polygon_points(head_polygon, nozzle_offset_x, nozzle_offset_y);
+            Py_DECREF(head_polygon);
+            if (translated == nullptr)
+            {
+                Py_DECREF(settings);
+                Py_DECREF(hull_array);
+                return nullptr;
+            }
+            set_dict_item_steals(settings, "head_with_fans_polygon", translated);
+        }
+    }
+    else
+    {
+        Py_INCREF(Py_None);
+        set_dict_item_steals(settings, "head_with_fans_polygon", Py_None);
+    }
+
+    PyArrayObject* offset_array = apply_offset_to_hull_array(hull_array, settings);
+    Py_DECREF(hull_array);
+    if (offset_array == nullptr)
+    {
+        Py_DECREF(settings);
+        return nullptr;
+    }
+
+    if (mode_str == "offset")
+    {
+        PyObject* result = hull_array_to_float32(offset_array);
+        Py_DECREF(offset_array);
+        Py_DECREF(settings);
+        return result;
+    }
+
+    PyArrayObject* adhesion_array = apply_adhesion_margin_to_hull_array(offset_array, settings);
+    Py_DECREF(offset_array);
+    if (adhesion_array == nullptr)
+    {
+        Py_DECREF(settings);
+        return nullptr;
+    }
+
+    if (mode_str == "boundary")
+    {
+        PyObject* result = hull_array_to_float32(adhesion_array);
+        Py_DECREF(adhesion_array);
+        Py_DECREF(settings);
+        return result;
+    }
+
+    // mode_str == "head_full"
+    PyArrayObject* head_array = apply_head_fans_to_hull_array(adhesion_array, settings);
+    Py_DECREF(adhesion_array);
+    Py_DECREF(settings);
+    if (head_array == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* result = hull_array_to_float32(head_array);
+    Py_DECREF(head_array);
+    return result;
+}
+
 PyObject* compute_convex_hull_2d_for_node(PyObject*, PyObject* args)
 {
     PyObject* node = nullptr;
@@ -6113,6 +6618,86 @@ PyObject* apply_offset_to_hull(PyObject*, PyObject* args)
     return float32_result;
 }
 
+PyObject* apply_adhesion_margin_to_hull_from_stack(PyObject*, PyObject* args)
+{
+    PyObject* hull_array = nullptr;
+    PyObject* global_stack = nullptr;
+    PyObject* setting_resolver = nullptr;
+    if (!PyArg_ParseTuple(args, "O!O|O:apply_adhesion_margin_to_hull_from_stack", &PyArray_Type, &hull_array, &global_stack, &setting_resolver))
+    {
+        return nullptr;
+    }
+
+    PyObject* settings = PyDict_New();
+    if (settings == nullptr)
+    {
+        return nullptr;
+    }
+
+    auto get_setting_property = [&](const char* stack_key, const char* property_name) -> PyObject* {
+        if (setting_resolver != nullptr && setting_resolver != Py_None)
+        {
+            return PyObject_CallMethod(setting_resolver, "_getSettingProperty", "ss", stack_key, property_name);
+        }
+        if (global_stack != nullptr && global_stack != Py_None)
+        {
+            return PyObject_CallMethod(global_stack, "getProperty", "ss", stack_key, property_name);
+        }
+        Py_RETURN_NONE;
+    };
+
+    auto set_setting = [&](const char* key, const char* stack_key, double fallback) {
+        double dval = fallback;
+        PyObject* val = get_setting_property(stack_key, "value");
+        if (val != nullptr && val != Py_None)
+        {
+            if (PyFloat_Check(val)) dval = PyFloat_AsDouble(val);
+            else if (PyLong_Check(val)) dval = static_cast<double>(PyLong_AsLong(val));
+        }
+        Py_XDECREF(val);
+        set_dict_item_steals(settings, key, PyFloat_FromDouble(dval));
+    };
+
+    set_setting("machine_width", "machine_width", 0.0);
+    set_setting("machine_depth", "machine_depth", 0.0);
+    set_setting("raft_margin", "raft_margin", 0.0);
+    set_setting("skirt_gap", "skirt_gap", 0.0);
+    set_setting("skirt_brim_line_count", "skirt_brim_line_count", 0.0);
+    set_setting("skirt_brim_line_width", "skirt_brim_line_width", 0.0);
+    set_setting("skirt_line_count", "skirt_line_count", 0.0);
+    set_setting("brim_line_count", "brim_line_count", 0.0);
+
+    // adhesion_type as string
+    PyObject* adhesion_type = PyUnicode_FromString("none");
+    if (global_stack != nullptr && global_stack != Py_None)
+    {
+        PyObject* val = PyObject_CallMethod(global_stack, "getProperty", "ss", "adhesion_type", "value");
+        if (val != nullptr && val != Py_None)
+        {
+            Py_DECREF(adhesion_type);
+            adhesion_type = PyObject_Str(val);
+            Py_DECREF(val);
+        }
+        else Py_XDECREF(val);
+    }
+    if (adhesion_type == nullptr)
+    {
+        adhesion_type = PyUnicode_FromString("none");
+    }
+    set_dict_item_steals(settings, "adhesion_type", adhesion_type);
+    adhesion_type = nullptr;
+
+    PyArrayObject* result = apply_adhesion_margin_to_hull_array(reinterpret_cast<PyArrayObject*>(hull_array), settings);
+    Py_DECREF(settings);
+    if (result == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* float32_result = hull_array_to_float32(result);
+    Py_DECREF(result);
+    return float32_result;
+}
+
 PyObject* apply_adhesion_margin_to_hull(PyObject*, PyObject* args)
 {
     PyArrayObject* hull_array = nullptr;
@@ -6170,9 +6755,11 @@ PyMethodDef methods[] = {
     {"plugin_api_descriptor", plugin_api_descriptor, METH_NOARGS, "Return the native plugin API descriptor."},
     {"bridge_event", bridge_event, METH_VARARGS, "Bridge a native event to the Python/Qt thread boundary."},
     {"wrap_native_handle", wrap_native_handle, METH_VARARGS, "Return a native-backed compatibility wrapper handle."},
+    {"compute_convex_hull_2d_for_node_from_stack", compute_convex_hull_2d_for_node_from_stack, METH_VARARGS, "Compute 2D convex hull with settings loaded from global_stack."},
     {"compute_convex_hull_2d_for_node", compute_convex_hull_2d_for_node, METH_VARARGS, "Compute 2D convex hull with offsets and adhesion margins for a scene node."},
     {"apply_offset_to_hull", apply_offset_to_hull, METH_VARARGS, "Apply shrinkage and horizontal expansion offsets to a hull array."},
     {"apply_adhesion_margin_to_hull", apply_adhesion_margin_to_hull, METH_VARARGS, "Apply adhesion margin to a hull array."},
+    {"apply_adhesion_margin_to_hull_from_stack", apply_adhesion_margin_to_hull_from_stack, METH_VARARGS, "Apply adhesion margin using settings from global_stack."},
     {nullptr, nullptr, 0, nullptr}
 };
 

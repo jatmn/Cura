@@ -107,3 +107,4 @@ Ultimaker-Cura.spec
 curaengine_plugin_gradual_flow
 curaengine_plugin_gradual_flow.exe
 .openclaude-profile.json
+cura/Native/*.pdb

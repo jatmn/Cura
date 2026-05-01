@@ -17,6 +17,35 @@ mocked_controller.isToolOperationActive = MagicMock(return_value = False)
 mocked_application.getController = MagicMock(return_value = mocked_controller)
 
 
+def _mocked_global_stack():
+    stack = MagicMock()
+
+    def get_property(key, property_name):
+        values = {
+            "material_shrinkage_percentage_xy": 100.0,
+            "xy_offset": 0.0,
+            "xy_offset_layer_0": 0.0,
+            "mold_enabled": False,
+            "mold_width": 0.0,
+            "print_sequence": "all_at_once",
+            "skirt_brim_line_count": 0,
+            "initial_layer_line_width_factor": 100.0,
+            "skirt_gap": 0.0,
+            "line_width": 0.35,
+            "adhesion_type": "none",
+            "machine_width": 0.0,
+            "machine_depth": 0.0,
+            "raft_margin": 0.0,
+            "brim_line_count": 0,
+            "skirt_brim_line_width": 0.0,
+            "skirt_line_count": 0,
+        }
+        return values.get(key)
+
+    stack.getProperty = MagicMock(side_effect = get_property)
+    return stack
+
+
 class NonPrintingDecorator(SceneNodeDecorator):
     def isNonPrintingMesh(self):
         return True
@@ -157,9 +186,7 @@ def test_compute2DConvexHullMeshData(convex_hull_decorator):
     with patch("UM.Application.Application.getInstance", MagicMock(return_value=mocked_application)):
         convex_hull_decorator.setNode(node)
 
-    mocked_stack = MagicMock()
-    mocked_stack.getProperty = MagicMock(return_value=1)
-    convex_hull_decorator._global_stack = mocked_stack
+    convex_hull_decorator._global_stack = _mocked_global_stack()
 
     assert convex_hull_decorator._compute2DConvexHull() == Polygon([[5.0, -5.0], [-5.0, -5.0], [-5.0, 5.0], [5.0, 5.0]])
 
@@ -173,9 +200,7 @@ def test_compute2DConvexHullMeshDataGrouped(convex_hull_decorator):
     mb = MeshBuilder()
     mb.addCube(10, 10, 10)
     node.setMeshData(mb.build())
-    mocked_stack = MagicMock()
-    mocked_stack.getProperty = MagicMock(return_value=1)
-    convex_hull_decorator._global_stack = mocked_stack
+    convex_hull_decorator._global_stack = _mocked_global_stack()
 
     convex_hull_decorator._getSettingProperty = MagicMock(return_value=0)
 
@@ -183,9 +208,7 @@ def test_compute2DConvexHullMeshDataGrouped(convex_hull_decorator):
         convex_hull_decorator.setNode(parent_node)
         with patch("cura.Settings.ExtruderManager.ExtruderManager.getInstance"):
             copied_decorator = copy.deepcopy(convex_hull_decorator)
-            mocked_stack = MagicMock()
-            mocked_stack.getProperty = MagicMock(return_value=1)
-            copied_decorator._global_stack = mocked_stack
+            copied_decorator._global_stack = _mocked_global_stack()
             copied_decorator._getSettingProperty = MagicMock(return_value=0)
         node.addDecorator(copied_decorator)
-    assert convex_hull_decorator._compute2DConvexHull() == Polygon([[-5.0, 5.0], [5.0, 5.0], [5.0, -5.0], [-5.0, -5.0]])
+    assert convex_hull_decorator._compute2DConvexHull() == Polygon([[5.0, -5.0], [-5.0, -5.0], [-5.0, 5.0], [5.0, 5.0]])
