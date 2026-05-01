@@ -5,6 +5,7 @@ import os.path
 from PyQt6.QtCore import pyqtProperty, pyqtSignal, pyqtSlot, QObject
 from typing import Callable, cast, Dict, List, Optional
 
+from cura import PerformanceProfiler
 from cura.CuraApplication import CuraApplication  # Creating QML objects and managing packages.
 from UM.Extension import Extension  # We are implementing the main object of an extension here.
 from UM.PluginRegistry import PluginRegistry  # To find out where we are stored (the proper way).
@@ -33,13 +34,17 @@ class Marketplace(Extension, QObject):
         preferences.addPreference("info/automatic_plugin_update_check", True)
         self._local_package_list = LocalPackageList(self)
         if preferences.getValue("info/automatic_plugin_update_check"):
-            self._local_package_list.checkForUpdates(self._package_manager.local_packages)
+            CuraApplication.getInstance().callLater(self._checkForUpdatesAfterStartup)
 
         self._package_manager.installedPackagesChanged.connect(self.checkIfRestartNeeded)
 
         self._tab_shown: int = 0
         self._restart_needed = False
         self.missingPackageDialog = None
+
+    def _checkForUpdatesAfterStartup(self) -> None:
+        with PerformanceProfiler.measure("marketplace.deferred_update_check"):
+            self._local_package_list.checkForUpdates(self._package_manager.local_packages)
 
     def getTabShown(self) -> int:
         return self._tab_shown

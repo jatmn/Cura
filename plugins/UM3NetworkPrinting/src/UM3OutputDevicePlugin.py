@@ -4,6 +4,7 @@ from typing import Optional, Callable, Dict
 
 from UM.Signal import Signal
 from cura.CuraApplication import CuraApplication
+from cura import PerformanceProfiler
 
 from UM.OutputDevice.OutputDeviceManager import ManualDeviceAdditionAttempt
 from UM.OutputDevice.OutputDevicePlugin import OutputDevicePlugin
@@ -28,6 +29,8 @@ class UM3OutputDevicePlugin(OutputDevicePlugin):
 
         # Create a cloud output device manager that abstracts all cloud connection logic away.
         self._cloud_output_device_manager = CloudOutputDeviceManager()
+        self._start_requested = False
+        self._started = False
 
         # Refresh network connections when another machine was selected in Cura.
         # This ensures no output devices are still connected that do not belong to the new active machine.
@@ -36,18 +39,31 @@ class UM3OutputDevicePlugin(OutputDevicePlugin):
     def start(self):
         """Start looking for devices in the network and cloud."""
 
-        self._network_output_device_manager.start()
-        self._cloud_output_device_manager.start()
+        self._start_requested = True
+        CuraApplication.getInstance().callLater(self._startDiscoveryAfterStartup)
+
+    def _startDiscoveryAfterStartup(self) -> None:
+        if self._started or not self._start_requested:
+            return
+        self._started = True
+        with PerformanceProfiler.measure("network_discovery.deferred_start"):
+            self._network_output_device_manager.start()
+            self._cloud_output_device_manager.start()
 
     # Stop network and cloud discovery.
     def stop(self) -> None:
+        self._start_requested = False
+        self._started = False
         self._network_output_device_manager.stop()
         self._cloud_output_device_manager.stop()
 
     def startDiscovery(self) -> None:
         """Restart network discovery."""
 
-        self._network_output_device_manager.startDiscovery()
+        if self._started:
+            self._network_output_device_manager.startDiscovery()
+        else:
+            self._startDiscoveryAfterStartup()
 
     def refreshConnections(self) -> None:
         """Force refreshing the network connections."""

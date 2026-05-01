@@ -62,3 +62,15 @@ Cache acceptance requires:
 - Add-printer, material selection, quality selection, Marketplace, cloud, backup, and plugin screens still load their deferred data correctly.
 - Existing plugin registration behavior is preserved once plugins are activated.
 - Cache corruption or invalidation failure falls back to source files without blocking startup permanently.
+
+## Phase 2 Implementation
+
+The first Phase 2 loading-speed changes are implemented by:
+
+- `plugins/UM3NetworkPrinting/src/UM3OutputDevicePlugin.py`: network and cloud discovery registration remains eager, but ZeroConf/cloud sync startup is deferred through the application event loop and measured with `network_discovery.deferred_start`.
+- `plugins/Marketplace/Marketplace.py`: automatic Marketplace update checks are deferred out of Marketplace construction and measured with `marketplace.deferred_update_check`.
+- `plugins/Marketplace/CloudSync/CloudPackageChecker.py`: initial logged-in account package sync is deferred out of `initializationFinished` handling and measured with `marketplace_cloud.deferred_package_check`.
+- `cura/Settings/ParsedDataCache.py`: versioned parsed-data cache helper for definition/profile/material-style parsed data, keyed by source path, source modification time, resource type, setting version, and profile id, with safe fallback to source parsing on corruption or stale metadata.
+- `tests/TestParsedDataCache.py`: cache hit, stale source invalidation, schema-version invalidation, corrupted-cache fallback, disabled-cache behavior, and invalidation metadata coverage.
+
+Broader active-printer-first and full-definition lazy expansion remain gated on Phase 1 baseline reports and should be wired to the cache helper only after resolved-setting parity tests are added.

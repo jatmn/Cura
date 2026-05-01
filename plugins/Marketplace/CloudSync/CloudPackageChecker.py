@@ -14,6 +14,7 @@ from UM.Message import Message
 from UM.Signal import Signal
 from UM.TaskManagement.HttpRequestManager import HttpRequestManager
 from UM.TaskManagement.HttpRequestScope import JsonDecoratorScope
+from cura import PerformanceProfiler
 from cura.API.Account import SyncState
 from cura.CuraApplication import CuraApplication, ApplicationMetadata
 from cura.UltimakerCloud.UltimakerCloudScope import UltimakerCloudScope
@@ -46,10 +47,14 @@ class CloudPackageChecker(QObject):
     def _onAppInitialized(self) -> None:
         self._package_manager = self._application.getPackageManager()
         # initial check
-        self._getPackagesIfLoggedIn()
+        self._application.callLater(self._getPackagesIfLoggedInAfterStartup)
 
         self._application.getCuraAPI().account.loginStateChanged.connect(self._onLoginStateChanged)
         self._application.getCuraAPI().account.syncRequested.connect(self._getPackagesIfLoggedIn)
+
+    def _getPackagesIfLoggedInAfterStartup(self) -> None:
+        with PerformanceProfiler.measure("marketplace_cloud.deferred_package_check"):
+            self._getPackagesIfLoggedIn()
 
     def _onLoginStateChanged(self) -> None:
         # reset session
