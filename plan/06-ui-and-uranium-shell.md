@@ -48,7 +48,7 @@ C++ owns native-backed operations for:
 - Settings resolver.
 - Mesh data and metadata.
 - Preview data.
-- Slicing job preparation.
+- Slicing job preparation for backend-plugin payloads. CuraEngine object vertex payload construction remains on the Python/NumPy path until engine-integration coverage re-enables the native helper.
 - Definition/profile cache.
 
 Current plugin UI evidence:

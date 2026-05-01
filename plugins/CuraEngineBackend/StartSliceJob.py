@@ -6,6 +6,7 @@ from enum import IntEnum
 import time
 from typing import Any, cast, Dict, List, Optional, Set, Tuple
 import re
+import numpy
 import pyArcus as Arcus  # For typing.
 from PyQt6.QtCore import QCoreApplication
 
@@ -24,7 +25,7 @@ from UM.Settings.Validator import ValidatorState
 from UM.Settings.SettingRelation import RelationType
 
 from cura.CuraApplication import CuraApplication
-from cura.Native.native_core import build_backend_plugin_payload, build_slicing_vertices
+from cura.Native.native_core import build_backend_plugin_payload
 from cura.Scene.CuraSceneNode import CuraSceneNode
 from cura.OneAtATimeIterator import OneAtATimeIterator
 from cura.Settings.ExtruderManager import ExtruderManager
@@ -316,7 +317,21 @@ class StartSliceJob(Job):
                 obj = group_message.addRepeatedMessage("objects")
                 obj.id = id(object)
                 obj.name = object.getName()
-                obj.vertices = build_slicing_vertices(mesh_data.getVertices(), rot_scale, translate, mesh_data.getIndices())
+
+                # Keep the engine-facing vertex payload on the original Python/NumPy path.
+                # CuraEngine owns this crash boundary, so native replacement needs a
+                # dedicated engine-integration reproducer before being re-enabled.
+                verts = mesh_data.getVertices()
+                verts = verts.dot(rot_scale)
+                verts += translate
+                verts[:, [1, 2]] = verts[:, [2, 1]]
+                verts[:, 1] *= -1
+                indices = mesh_data.getIndices()
+                if indices is not None:
+                    flat_verts = numpy.take(verts, indices.flatten(), axis = 0)
+                else:
+                    flat_verts = numpy.array(verts)
+                obj.vertices = flat_verts
 
                 uv_coordinates = mesh_data.getUVCoordinates()
                 if uv_coordinates is not None:

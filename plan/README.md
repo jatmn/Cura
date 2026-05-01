@@ -31,7 +31,7 @@ The guiding rule is simple: measure before rewriting. Phase 1 must establish rep
 - Phase 1 measurement infrastructure and local baseline evidence are complete for the current corpus. Local startup reports exist in `build/performance-phase1/`; the completed three-run corpus evidence is in `build/performance-phase2-lazy-tree/`.
 - Phase 2 implemented behavior-preserving deferrals for Marketplace update checks, Marketplace cloud package sync, and UM3 network discovery startup, plus a parsed-data cache helper, lazy unused printer tree startup behavior, focused compatibility tests, and three-run timing evidence.
 - Phase 3 implemented the first native core for the measured `scene.convex_hull.compute_2d` bucket. The Python wrapper preserves the call surface, the C++ extension owns production compute, and the Python implementation remains only as a parity oracle/debug path.
-- Phase 4 implements `_cura_native_core`, a C++ native data-core extension built by the existing native CMake/Conan path. It provides scene graph/build-plate indexes, mesh metadata, preview summaries, fixed-order settings lookup, CuraEngine backend-plugin payload construction, and CuraEngine object vertex transform/flatten payload construction behind Python wrappers.
+- Phase 4 implements `_cura_native_core`, a C++ native data-core extension built by the existing native CMake/Conan path. It provides scene graph/build-plate indexes, mesh metadata, preview summaries, fixed-order settings lookup, and CuraEngine backend-plugin payload construction behind Python wrappers. The native CuraEngine object vertex transform/flatten helper exists and has parity tests, but it is not production-enabled after a CuraEngine crash at the engine boundary; `StartSliceJob` keeps the original NumPy vertex payload path until an engine-integration reproducer proves the native handoff safe.
 - Phase 5 exposes the same C++ extension as the native plugin API surface. It provides a loadable ABI descriptor, Python/Qt main-thread event bridge metadata, and native-backed compatibility wrapper handles while preserving existing Python `register(app)` plugin behavior for legacy plugins.
 - Phase 6 migrates the measured `startup.run.setting_visibility_presets_model` ordering path to the native-backed C++ core while preserving the Python `QObject`, QML properties, signals, slot, and child item objects. Post-migration cold/warm startup measurements with three runs are in `build/performance-phase6-ui-native/`.
 - Full active-printer-first settings resolver loading is covered by the Phase 2 ContainerTree behavior and Phase 4 fixed-order settings resolver core.
@@ -43,7 +43,7 @@ The guiding rule is simple: measure before rewriting. Phase 1 must establish rep
 The branch now delivers two C++ extension modules from `tools/native_core/`:
 
 - `_convex_hull_core` in `convex_hull_core.cpp` for convex-hull hot-path preparation.
-- `_cura_native_core` in `cura_native_core.cpp` for native scene/index, mesh metadata, preview summary, settings lookup, slicing payload, plugin API/event bridge, wrapper-handle, and UI model ordering surfaces.
+- `_cura_native_core` in `cura_native_core.cpp` for native scene/index, mesh metadata, preview summary, settings lookup, backend plugin payload, plugin API/event bridge, wrapper-handle, UI model ordering, and tested-but-quarantined slicing vertex helper surfaces.
 
 Both modules are built through `tools/native_core/CMakeLists.txt` and the existing Conan build hook in `conanfile.py`.
 
