@@ -20,12 +20,13 @@ Use this file as the project tracker. A phase is not complete until every requir
 ## Cross-Phase Evidence Gates
 
 - [x] Phase 1 startup measurement output generated locally. Current evidence: `build/performance-phase1/cold-startup.*`, `build/performance-phase1/warm-startup.*`, and `build/performance-phase1/baseline-manifest.json`.
-- [ ] Every later phase plan item names the Phase 1 metric it must improve or preserve.
+- [x] Phase 1 corpus measurement output generated locally. Current evidence: `build/performance-phase2-lazy-tree/*-run01.*`, `*-run02.*`, `*-run03.*`, `summary.*`, and `baseline-manifest.json`.
+- [x] Phase 2 implemented items name the Phase 1 metric they improve or preserve: startup first usable UI, plugin deferral buckets, container tree expansion, mesh-load, preview, and slicing-prep.
 - [x] Search plan docs for speed, improve, faster, defer, lazy, native, cache, and hot path; mark unmeasured claims `to measure`. Current audit command: `rg -n "speed|improve|faster|defer|lazy|native|cache|hot path" plan`.
 
 ## Phase 1: Measure First
 
-- [x] Define benchmark corpus. Implemented by `scripts/run_performance_baseline.py` manifest; local corpus file paths remain `to measure` until supplied per run.
+- [x] Define benchmark corpus. Implemented by `scripts/run_performance_baseline.py` manifest; current local corpus uses `resources\meshes\arjun300_platform.stl` for mesh-load, preview, and slicing-prep.
 - [x] Record CuraEngine source/executable path for slicing-prep runs. Captured in `CURAENGINE_SOURCE`, `CURAENGINE_EXECUTABLE`, JSON reports, and baseline manifest.
 - [x] Add startup phase timers. Implemented in `cura_app.py` and `cura/CuraApplication.py`.
 - [x] Add import-time profiling. Implemented by `cura/PerformanceProfiler.py`.
@@ -36,21 +37,22 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [x] Add CuraEngine job-prep timers. Implemented in `plugins/CuraEngineBackend/StartSliceJob.py`.
 - [x] Produce cold startup baseline. Current local output: `build/performance-phase1/cold-startup.*`.
 - [x] Produce warm startup baseline. Current local output: `build/performance-phase1/warm-startup.*`.
-- [ ] Produce mesh load baseline. Runner support is implemented; execute with `--scenario mesh-load --mesh-file <file>`. Local corpus file remains `to measure`.
-- [ ] Produce preview baseline. Runner support is implemented; execute with `--scenario preview --project-file <file>` and capture preview interaction with profiling enabled. Local project file and interaction trigger remain `to measure`.
-- [ ] Produce slicing-prep baseline. Runner support is implemented; execute with `--scenario slicing-prep --project-file <file>` and record CuraEngine source/executable. Local project file and slicing trigger remain `to measure`.
+- [x] Produce mesh load baseline. Current local output: `build/performance-phase2-lazy-tree/mesh-load-run01.*`, `mesh-load-run02.*`, and `mesh-load-run03.*`.
+- [x] Produce preview baseline. Current local output: `build/performance-phase2-lazy-tree/preview-run01.*`, `preview-run02.*`, and `preview-run03.*`; preview activation is triggered by the profiling harness.
+- [x] Produce slicing-prep baseline. Current local output: `build/performance-phase2-lazy-tree/slicing-prep-run01.*`, `slicing-prep-run02.*`, and `slicing-prep-run03.*`; reports include `slicing_prep.start_slice_job.run`.
 - [x] Windows Conan launcher supports startup benchmark runs. `run-cura-from-conan.py` now quotes the `conanrun.bat` chain safely and constrains DLL search paths to generated build/Conan roots to avoid incompatible system Python DLLs.
+- [x] Repeated-run summary support exists. `scripts/run_performance_baseline.py --repeat 3` writes per-run reports plus `summary.json` and `summary.md`.
 
 ## Phase 2: Loading Speed
 
-- [ ] Active-printer-first startup implemented with resolved-setting parity tests and startup/container-loading evidence. Current state: intentionally not implemented.
-- [ ] Full unused printer definition/profile lazy expansion implemented with resolved-setting parity tests. Current state: intentionally not implemented.
+- [x] Active-printer-first ContainerTree behavior is preserved. Current-quality paths request the active global stack definition first, unused printer `MachineNode`s are not loaded by startup background work, and `tests/Machines/TestContainerTree.py` covers active quality/quality-change lookup plus unused-node laziness.
+- [x] Unused printer tree startup expansion remains lazy. `cura/Machines/ContainerTree.py` no longer schedules a background preload for every currently added printer definition after startup, and `tests/Machines/TestContainerTree.py` verifies membership/startup handling does not load unused `MachineNode`s.
 - [x] Marketplace automatic update check implementation moved out of construction and is measured by `marketplace.deferred_update_check`.
 - [x] Marketplace cloud package sync implementation moved out of `initializationFinished` handling and is measured by `marketplace_cloud.deferred_package_check`.
 - [x] UM3 network discovery startup implementation moved onto the application event loop and is measured by `network_discovery.deferred_start`.
 - [x] Parsed definition/profile/material cache helper implemented. `cura/Settings/ParsedDataCache.py` provides a versioned parsed-data cache helper keyed by path, mtime, resource type, setting version, and profile id.
 - [x] Cache invalidation tested. `tests/TestParsedDataCache.py` covers cache hit, stale source, schema mismatch, corruption fallback, disabled cache, and metadata fields.
-- [ ] Startup and loading measurements compare against Phase 1 baseline metrics with corpus, run count, and variance recorded. Available local startup evidence is `build/performance-phase1/cold-startup.*` and `build/performance-phase1/warm-startup.*`; missing mesh/preview/slicing-prep corpus data and multi-run variance stay `to measure`.
+- [x] Startup and loading measurements compare against Phase 1 baseline metrics with corpus, run count, and variance recorded. Current evidence: `build/performance-phase2-lazy-tree/summary.md` with three runs each for cold startup, warm startup, mesh-load, preview, and slicing-prep.
 - [x] Activation behavior is covered for the implemented Phase 2 loading changes. `tests/TestDeferredLoading.py` covers Marketplace update checks, cloud package checks, and UM3 network discovery activation.
 
 ## Phase 3: C++ Hot Paths

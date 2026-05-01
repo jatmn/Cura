@@ -43,6 +43,19 @@ def test_containerTreeInit(container_registry):
 
         assert "machine_1" in container_tree.machines
         assert "machine_2" in container_tree.machines
+        assert not container_tree.machines.is_loaded("machine_1")
+        assert not container_tree.machines.is_loaded("machine_2")
+
+
+def test_onStartupFinished_keeps_machine_nodes_lazy(container_registry):
+    with patch("UM.Settings.ContainerRegistry.ContainerRegistry.getInstance", MagicMock(return_value = container_registry)):
+        with patch("UM.Application.Application.getInstance"):
+            container_tree = ContainerTree()
+
+    container_tree._onStartupFinished()
+
+    assert not container_tree.machines.is_loaded("machine_1")
+    assert not container_tree.machines.is_loaded("machine_2")
 
 
 def test_getCurrentQualityGroupsNoGlobalStack(container_registry):

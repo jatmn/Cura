@@ -80,15 +80,24 @@ Each run should record:
 
 ## Current Evidence
 
-- Measurement infrastructure and runner support are implemented.
+- Measurement infrastructure and runner support are implemented, including automated mesh-load, preview, and slicing-prep workflow harnesses.
 - Local cold and warm startup reports exist in `build/performance-phase1/`:
   - `cold-startup.json`, `cold-startup.csv`, and `cold-startup.md`.
   - `warm-startup.json`, `warm-startup.csv`, and `warm-startup.md`.
-- The local `baseline-manifest.json` records the startup scenarios and keeps mesh-load, preview, and slicing-prep corpus paths marked as `to measure`.
+- Completed local three-run evidence exists in `build/performance-phase2-lazy-tree/` for cold startup, warm startup, mesh-load, preview, and slicing-prep using `resources\meshes\arjun300_platform.stl` for the mesh/project corpus:
+  - `summary.json` and `summary.md`.
+  - `*-run01.json`, `*-run02.json`, and `*-run03.json` plus matching `.csv` and `.md` reports.
+- The completed manifest records `repeat: 3`, the Windows 11 host, Python 3.14.3 launcher, sibling CuraEngine checkout presence, and the local mesh/project corpus path.
 - On the current Windows setup, startup reports showed roughly 9.2 seconds from process launch to first usable UI for the default user config profile. The largest recorded buckets were Python imports, Qt application startup, Uranium plugin loading, metadata scan/indexing, GUI/QML startup, and machine error checking.
+- The latest three-run summary for the lazy unused-printer-tree branch recorded:
+  - cold startup: mean 8938.8 ms, std dev 157.8 ms.
+  - warm startup: mean 8922.1 ms, std dev 22.9 ms.
+  - mesh-load: mean 15863.1 ms, std dev 799.7 ms.
+  - preview: mean 18584.1 ms, std dev 123.1 ms.
+  - slicing-prep: mean 25524.4 ms, std dev 178.9 ms.
 - Peak RSS currently records `0 KB` on Windows because the optional `resource` module is not available there.
 - The startup benchmark path uses `CURA_PERF_EXIT_ON_STARTUP=1`; after the first usable UI marker is written, Cura exits immediately to avoid teardown crashes or background UI state changing the startup report.
-- Mesh-load, preview, and slicing-prep reports still require real benchmark files and, for preview/slicing interactions, either manual steps during profiling or a harness that triggers those workflows.
+- The mesh-load, preview, and slicing-prep paths use `CURA_PERF_SCENARIO` in `CuraApplication` to wait for the loaded file, trigger preview or slicing-prep behavior, write profiler reports, and exit automatically. Scenario watchdog timeouts exit non-zero.
 
 ## Phase 1 Implementation
 
@@ -101,7 +110,7 @@ The Phase 1 measurement system is implemented by:
 - `plugins/TrimeshReader/TrimeshReader.py`, `cura/Scene/CuraSceneNode.py`, `cura/Scene/ConvexHullDecorator.py`, `cura/UI/ObjectsModel.py`, `cura/Arranging/GridArrange.py`, and `cura/Arranging/Nest2DArrange.py`: mesh, scene update, AABB, convex hull, cache invalidation, and arrange buckets.
 - `cura/PreviewPass.py`, `cura/LayerDataBuilder.py`, and `plugins/CuraEngineBackend/ProcessSlicedLayersJob.py`: preview render, preview data packing, and sliced-layer processing buckets.
 - `plugins/CuraEngineBackend/StartSliceJob.py`: Cura-side slicing-prep job bucket kept separate from CuraEngine process execution.
-- `scripts/run_performance_baseline.py`: repeatable baseline runner and benchmark-corpus manifest writer.
+- `scripts/run_performance_baseline.py`: repeatable baseline runner, benchmark-corpus manifest writer, repeated-run output naming, and summary statistics.
 - `run-cura-from-conan.py`: Windows Conan launcher support for benchmark runs, including safer command quoting and constrained DLL search paths so generated Python/PyQt DLLs are used instead of incompatible system Python DLLs.
 
 Enable profiling with `CURA_PERF_ENABLE=1`. Set `CURA_PERF_OUTPUT` to choose the JSON path; sibling `.csv` and `.md` files are written beside it. Baseline runs should use `scripts/run_performance_baseline.py`, record the exact corpus files, and keep any missing local scenario data marked `to measure` in the generated manifest.

@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from cura.PerformanceProfiler import ImportTimingLoader, PerformanceProfiler
-from scripts.run_performance_baseline import build_environment, command_for, parse_args
+from scripts.run_performance_baseline import build_environment, command_for, output_path_for, parse_args
 
 
 def test_profiler_writes_json_csv_and_markdown(tmp_path, monkeypatch):
@@ -64,6 +64,12 @@ def test_import_timing_loader_delegates_loader_protocol(tmp_path):
     wrapped = ImportTimingLoader("module", loader, PerformanceProfiler())
 
     assert wrapped.get_filename("module") == str(source)
+
+
+def test_repeat_output_paths_keep_single_run_names(tmp_path):
+    assert output_path_for(tmp_path, "cold-startup", 0, 1) == tmp_path / "cold-startup.json"
+    assert output_path_for(tmp_path, "cold-startup", 0, 3) == tmp_path / "cold-startup-run01.json"
+    assert output_path_for(tmp_path, "cold-startup", 2, 3) == tmp_path / "cold-startup-run03.json"
 
 
 def parse_args_args(args):

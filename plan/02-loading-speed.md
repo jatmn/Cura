@@ -4,10 +4,10 @@ Phase 2 targets startup and loading wins that do not require replacing Uranium o
 
 ## Goals
 
-- Make Cura usable sooner if Phase 1 measurements confirm startup loading as a bottleneck; to measure.
-- Load only active and immediately visible data on startup when that preserves current behavior.
-- Defer measured-expensive printer/profile/plugin/network work until the user reaches the relevant workflow; to measure.
-- Cache parsed data where Phase 1 shows parse or deserialize cost and invalidation is clear; to measure.
+- Make Cura usable sooner where Phase 1 measurements confirm startup loading as a bottleneck.
+- Load active and immediately visible data on startup before optional expansion when that preserves current behavior.
+- Defer measured-expensive printer/profile/plugin/network work until the user reaches the relevant workflow.
+- Cache parsed data where invalidation is clear and resolved values are preserved.
 
 ## Active-Printer-First Loading
 
@@ -15,6 +15,7 @@ Phase 2 targets startup and loading wins that do not require replacing Uranium o
 - Load only metadata required for the printer selector, add-printer flow, and active profile display.
 - Defer full machine/material/quality/intent expansion until a user opens a selection UI or changes a printer/material/profile.
 - Preserve existing `ContainerTree` behavior by extending its current lazy `MachineNode` and `ContainerNode.container` patterns.
+- Keep unused printer `MachineNode` expansion lazy after startup; first-use access still builds the existing tree and preserves current quality/material lookup behavior.
 
 ## Lazy Definitions And Profiles
 
@@ -65,20 +66,24 @@ Cache acceptance requires:
 
 ## Phase 2 Implementation
 
-The first Phase 2 loading-speed changes are intentionally limited to behavior-preserving deferrals and cache support:
+The current Phase 2 loading-speed changes are limited to behavior-preserving deferrals and cache support:
 
 - `plugins/UM3NetworkPrinting/src/UM3OutputDevicePlugin.py`: network and cloud discovery registration remains eager, but ZeroConf/cloud sync startup is deferred through the application event loop and measured with `network_discovery.deferred_start`.
 - `plugins/Marketplace/Marketplace.py`: automatic Marketplace update checks are deferred out of Marketplace construction and measured with `marketplace.deferred_update_check`.
 - `plugins/Marketplace/CloudSync/CloudPackageChecker.py`: initial logged-in account package sync is deferred out of `initializationFinished` handling and measured with `marketplace_cloud.deferred_package_check`.
+- `cura/Machines/ContainerTree.py`: unused printer `MachineNode` expansion remains lazy after startup instead of scheduling a background preload for every currently added printer definition.
 - `cura/Settings/ParsedDataCache.py`: versioned parsed-data cache helper for definition/profile/material-style parsed data, keyed by source path, source modification time, resource type, setting version, and profile id, with safe fallback to source parsing on corruption or stale metadata.
 - `tests/TestParsedDataCache.py`: cache hit, stale source invalidation, schema-version invalidation, corrupted-cache fallback, disabled-cache behavior, and invalidation metadata coverage.
 - `tests/TestDeferredLoading.py`: compatibility coverage for deferred Marketplace update checks, deferred cloud package checks, and deferred/idempotent UM3 network discovery activation.
+- `tests/Machines/TestContainerTree.py`: coverage that metadata membership checks and startup-finished handling do not load unused printer machine nodes.
+- `scripts/run_performance_baseline.py`: repeated-run report output and summary statistics for run count and variance evidence.
 
 ## Current Evidence
 
 - Focused compatibility and cache tests passed locally with `python scripts\run_pytest_from_conan.py tests\TestPerformanceProfiler.py tests\TestDeferredLoading.py tests\TestParsedDataCache.py -q`.
 - Local startup reports in `build/performance-phase1/` include the deferred buckets `marketplace.deferred_update_check` and `network_discovery.deferred_start`.
-- The current local reports use one cold run and one warm run for the default user config profile; they are useful smoke evidence, not a statistically meaningful Phase 2 comparison with run count and variance.
-- Mesh-load, preview, and slicing-prep measurements are still `to measure` until benchmark corpus files and workflow triggers are supplied.
+- Focused Phase 2 regression coverage passed locally with `python scripts\run_pytest_from_conan.py tests\TestPerformanceProfiler.py tests\TestDeferredLoading.py tests\TestParsedDataCache.py tests\Machines\TestContainerTree.py -q`.
+- Three-run local evidence for the current branch is in `build/performance-phase2-lazy-tree/summary.md` and records run count and standard deviation for cold startup, warm startup, mesh-load, preview, and slicing-prep.
+- The current three-run corpus uses `resources\meshes\arjun300_platform.stl` as the mesh/project input and the packaged Conan CuraEngine executable discovered by the runtime.
 
-Broader active-printer-first and full-definition lazy expansion remain gated on complete local Phase 1 baseline reports and resolved-setting parity tests. Until those artifacts exist, Phase 2 keeps full settings behavior eager and limits loading-speed changes to measured deferrals that preserve existing activation behavior.
+Full active-printer-first settings resolver loading is not claimed complete in this branch. That work still needs a separate settings/container registry startup-order change plus resolved-setting parity tests before it can be checked off.

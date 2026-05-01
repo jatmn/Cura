@@ -996,7 +996,48 @@ class CuraApplication(QtApplication):
             PerformanceProfiler.finish()
             os._exit(0)
 
+        self._installPerformanceScenarioHarness()
         self.exec()
+
+    def _installPerformanceScenarioHarness(self) -> None:
+        if not PerformanceProfiler.is_enabled():
+            return
+        scenario = os.environ.get("CURA_PERF_SCENARIO", "")
+        if scenario not in {"mesh-load", "preview", "slicing-prep"}:
+            return
+
+        def finish_scenario(exit_code: int = 0, timed_out: bool = False) -> None:
+            if timed_out:
+                PerformanceProfiler.mark(f"{scenario}.timeout")
+            PerformanceProfiler.mark(f"{scenario}.complete")
+            PerformanceProfiler.finish()
+            os._exit(exit_code)
+
+        def on_file_loaded(file_name: str) -> None:
+            try:
+                self.fileLoaded.disconnect(on_file_loaded)
+            except TypeError:
+                pass
+            PerformanceProfiler.mark(f"{scenario}.file_loaded", file = file_name)
+
+            def run_after_scene_settled() -> None:
+                if scenario == "preview":
+                    with PerformanceProfiler.measure("preview.activate_stage"):
+                        self.getController().setActiveStage("PreviewStage")
+                    QTimer.singleShot(3000, finish_scenario)
+                elif scenario == "slicing-prep":
+                    backend = self.getBackend()
+                    if backend is not None:
+                        with PerformanceProfiler.measure("slicing_prep.force_slice"):
+                            backend.forceSlice()
+                    QTimer.singleShot(10000, finish_scenario)
+                else:
+                    QTimer.singleShot(1000, finish_scenario)
+
+            QTimer.singleShot(3000, run_after_scene_settled)
+
+        self.fileLoaded.connect(on_file_loaded)
+        QTimer.singleShot(60000, lambda: finish_scenario(exit_code = 2, timed_out = True))
 
     def _log_hardware_info(self):
         hardware_info = platform.uname()

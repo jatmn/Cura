@@ -3,10 +3,11 @@ import argparse
 import json
 import os
 import platform
+import statistics
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List
+from typing import Any, Dict, List
 
 
 SCENARIOS = {
@@ -65,6 +66,7 @@ def write_manifest(output_dir: Path, args: argparse.Namespace, scenarios: List[s
             "machine": platform.machine(),
             "processor": platform.processor()
         },
+        "repeat": args.repeat,
         "scenarios": scenarios
     }
     path = output_dir / "baseline-manifest.json"
@@ -90,8 +92,57 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--mesh-file", type = Path, help = "Small/medium/large mesh file for mesh-load runs.")
     parser.add_argument("--project-file", type = Path, help = "Project file for preview and slicing-prep runs.")
     parser.add_argument("--timeout", type = int, default = 300, help = "Per-scenario timeout in seconds.")
+    parser.add_argument("--repeat", type = int, default = 1, help = "Number of times to run each scenario.")
     parser.add_argument("--dry-run", action = "store_true", help = "Write manifest and print commands without launching Cura.")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.repeat < 1:
+        parser.error("--repeat must be at least 1")
+    return args
+
+
+def output_path_for(output_dir: Path, scenario: str, run_index: int, repeat: int) -> Path:
+    if repeat == 1:
+        return output_dir / f"{scenario}.json"
+    return output_dir / f"{scenario}-run{run_index + 1:02d}.json"
+
+
+def write_summary(output_dir: Path, scenarios: List[str], repeat: int) -> None:
+    summary: Dict[str, Any] = {"schema_version": 1, "repeat": repeat, "scenarios": {}}
+    markdown = [
+        "# Cura Performance Summary",
+        "",
+        f"- Repeat count: {repeat}",
+        "",
+        "| Scenario | Runs | Mean Wall ms | Std Dev Wall ms | Min Wall ms | Max Wall ms |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |"
+    ]
+    for scenario in scenarios:
+        reports = []
+        for run_index in range(repeat):
+            report_path = output_path_for(output_dir, scenario, run_index, repeat)
+            if not report_path.exists():
+                continue
+            reports.append(json.loads(report_path.read_text(encoding = "utf-8")))
+        wall_times = [report["process"]["wall_ms"] for report in reports]
+        if not wall_times:
+            continue
+        scenario_summary = {
+            "runs": len(wall_times),
+            "mean_wall_ms": statistics.fmean(wall_times),
+            "stdev_wall_ms": statistics.stdev(wall_times) if len(wall_times) > 1 else 0.0,
+            "min_wall_ms": min(wall_times),
+            "max_wall_ms": max(wall_times)
+        }
+        summary["scenarios"][scenario] = scenario_summary
+        markdown.append(
+            f"| `{scenario}` | {scenario_summary['runs']} | "
+            f"{scenario_summary['mean_wall_ms']:.1f} | "
+            f"{scenario_summary['stdev_wall_ms']:.1f} | "
+            f"{scenario_summary['min_wall_ms']:.1f} | "
+            f"{scenario_summary['max_wall_ms']:.1f} |"
+        )
+    (output_dir / "summary.json").write_text(json.dumps(summary, indent = 2, sort_keys = True), encoding = "utf-8")
+    (output_dir / "summary.md").write_text("\n".join(markdown) + "\n", encoding = "utf-8")
 
 
 def main() -> int:
@@ -103,20 +154,23 @@ def main() -> int:
 
     exit_code = 0
     for scenario in scenarios:
-        output_path = args.output_dir / f"{scenario}.json"
         command = command_for(args, scenario)
-        print(" ".join(command))
-        if args.dry_run:
-            continue
-        completed = subprocess.run(
-            command,
-            cwd = Path(__file__).resolve().parents[1],
-            env = build_environment(args, scenario, output_path),
-            timeout = args.timeout,
-            check = False
-        )
-        if completed.returncode != 0:
-            exit_code = completed.returncode
+        for run_index in range(args.repeat):
+            output_path = output_path_for(args.output_dir, scenario, run_index, args.repeat)
+            print(" ".join(command))
+            if args.dry_run:
+                continue
+            completed = subprocess.run(
+                command,
+                cwd = Path(__file__).resolve().parents[1],
+                env = build_environment(args, scenario, output_path),
+                timeout = args.timeout,
+                check = False
+            )
+            if completed.returncode != 0:
+                exit_code = completed.returncode
+    if not args.dry_run:
+        write_summary(args.output_dir, scenarios, args.repeat)
     return exit_code
 
 
