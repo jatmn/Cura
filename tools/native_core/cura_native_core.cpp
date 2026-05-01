@@ -5,6 +5,7 @@
 #include <numpy/arrayobject.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <ctime>
@@ -20,6 +21,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -217,6 +219,322 @@ std::string url_decode_plus(const std::string& value)
             result.push_back(value[index]);
         }
     }
+    return result;
+}
+
+template<typename T>
+T round_one_decimal(T value)
+{
+    return static_cast<T>(std::nearbyint(static_cast<double>(value) * 10.0) / 10.0);
+}
+
+struct ConvexHullKey
+{
+    std::uint64_t x = 0;
+    std::uint64_t z = 0;
+
+    bool operator==(const ConvexHullKey& other) const
+    {
+        return x == other.x && z == other.z;
+    }
+};
+
+struct ConvexHullKeyHash
+{
+    std::size_t operator()(const ConvexHullKey& key) const
+    {
+        return std::hash<std::uint64_t>{}(key.x) ^ (std::hash<std::uint64_t>{}(key.z) << 1);
+    }
+};
+
+template<typename T>
+ConvexHullKey make_hull_key(T x, T z)
+{
+    ConvexHullKey key;
+    std::memcpy(&key.x, &x, sizeof(T));
+    std::memcpy(&key.z, &z, sizeof(T));
+    return key;
+}
+
+template<typename T>
+PyObject* project_unique_rounded_xz_typed(PyArrayObject* input)
+{
+    const npy_intp rows = PyArray_DIM(input, 0);
+    const npy_intp columns = PyArray_DIM(input, 1);
+    const auto* data = static_cast<const T*>(PyArray_DATA(input));
+
+    std::vector<T> output;
+    output.reserve(static_cast<std::size_t>(rows) * 2);
+    std::unordered_set<ConvexHullKey, ConvexHullKeyHash> seen;
+    seen.reserve(static_cast<std::size_t>(rows));
+
+    for (npy_intp row = 0; row < rows; ++row)
+    {
+        const T x = round_one_decimal(data[row * columns]);
+        const T z = round_one_decimal(data[row * columns + 2]);
+        if (seen.insert(make_hull_key(x, z)).second)
+        {
+            output.push_back(x);
+            output.push_back(z);
+        }
+    }
+
+    npy_intp shape[2] = {static_cast<npy_intp>(output.size() / 2), 2};
+    PyObject* result = PyArray_SimpleNew(2, shape, PyArray_TYPE(input));
+    if (result == nullptr)
+    {
+        return nullptr;
+    }
+
+    if (!output.empty())
+    {
+        std::memcpy(PyArray_DATA(reinterpret_cast<PyArrayObject*>(result)), output.data(), output.size() * sizeof(T));
+    }
+    return result;
+}
+
+template<typename T>
+T cross(const T* origin, const T* left, const T* right)
+{
+    return (left[0] - origin[0]) * (right[1] - origin[1]) - (left[1] - origin[1]) * (right[0] - origin[0]);
+}
+
+template<typename T>
+PyObject* numpy_from_points(const std::vector<std::array<T, 2>>& points, int numpy_type);
+
+template<typename T>
+PyObject* convex_hull_2d_typed(PyArrayObject* input, bool round_points)
+{
+    const npy_intp rows = PyArray_DIM(input, 0);
+    const npy_intp columns = PyArray_DIM(input, 1);
+    const auto* data = static_cast<const T*>(PyArray_DATA(input));
+    std::vector<std::array<T, 2>> points;
+    points.reserve(static_cast<std::size_t>(rows));
+    std::unordered_set<ConvexHullKey, ConvexHullKeyHash> seen;
+    seen.reserve(static_cast<std::size_t>(rows));
+    for (npy_intp row = 0; row < rows; ++row)
+    {
+        T x = data[row * columns];
+        T z = data[row * columns + 1];
+        if (round_points)
+        {
+            x = round_one_decimal(x);
+            z = round_one_decimal(z);
+        }
+        if (seen.insert(make_hull_key(x, z)).second)
+        {
+            points.push_back({x, z});
+        }
+    }
+    if (points.size() < 3)
+    {
+        return numpy_from_points(points, PyArray_TYPE(input));
+    }
+
+    std::sort(points.begin(), points.end(), [](const auto& left, const auto& right) {
+        return left[0] == right[0] ? left[1] < right[1] : left[0] < right[0];
+    });
+
+    std::vector<std::array<T, 2>> hull;
+    hull.reserve(points.size() * 2);
+    for (const auto& point : points)
+    {
+        while (hull.size() >= 2 && cross(hull[hull.size() - 2].data(), hull[hull.size() - 1].data(), point.data()) <= 0)
+        {
+            hull.pop_back();
+        }
+        hull.push_back(point);
+    }
+    const std::size_t lower_size = hull.size();
+    for (auto iterator = points.rbegin() + 1; iterator != points.rend(); ++iterator)
+    {
+        while (hull.size() > lower_size && cross(hull[hull.size() - 2].data(), hull[hull.size() - 1].data(), iterator->data()) <= 0)
+        {
+            hull.pop_back();
+        }
+        hull.push_back(*iterator);
+    }
+    if (!hull.empty())
+    {
+        hull.pop_back();
+    }
+    std::reverse(hull.begin(), hull.end());
+    const auto start = std::max_element(hull.begin(), hull.end(), [](const auto& left, const auto& right) {
+        return left[0] == right[0] ? left[1] > right[1] : left[0] < right[0];
+    });
+    std::rotate(hull.begin(), start, hull.end());
+
+    npy_intp shape[2] = {static_cast<npy_intp>(hull.size()), 2};
+    PyObject* result = PyArray_SimpleNew(2, shape, PyArray_TYPE(input));
+    if (result == nullptr)
+    {
+        return nullptr;
+    }
+    auto* output_data = static_cast<T*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(result)));
+    for (std::size_t index = 0; index < hull.size(); ++index)
+    {
+        output_data[index * 2] = hull[index][0];
+        output_data[index * 2 + 1] = hull[index][1];
+    }
+    return result;
+}
+
+template<typename T>
+PyObject* project_convex_hull_rounded_xz_typed(PyArrayObject* input)
+{
+    PyObject* projected = project_unique_rounded_xz_typed<T>(input);
+    if (projected == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* result = convex_hull_2d_typed<T>(reinterpret_cast<PyArrayObject*>(projected), false);
+    Py_DECREF(projected);
+    return result;
+}
+
+PyObject* project_convex_hull_rounded_xz(PyArrayObject* input)
+{
+    if (PyArray_TYPE(input) == NPY_FLOAT32)
+    {
+        return project_convex_hull_rounded_xz_typed<float>(input);
+    }
+    if (PyArray_TYPE(input) == NPY_FLOAT64)
+    {
+        return project_convex_hull_rounded_xz_typed<double>(input);
+    }
+    PyErr_SetString(PyExc_TypeError, "vertices must use float32 or float64 dtype");
+    return nullptr;
+}
+
+PyObject* convex_hull_2d(PyArrayObject* input, bool round_points)
+{
+    if (PyArray_TYPE(input) == NPY_FLOAT32)
+    {
+        return convex_hull_2d_typed<float>(input, round_points);
+    }
+    if (PyArray_TYPE(input) == NPY_FLOAT64)
+    {
+        return convex_hull_2d_typed<double>(input, round_points);
+    }
+    PyErr_SetString(PyExc_TypeError, "points must use float32 or float64 dtype");
+    return nullptr;
+}
+
+template<typename T>
+std::vector<std::array<T, 2>> minkowski_hull_rectangle(const std::vector<std::array<T, 2>>& points, T half_size)
+{
+    if (points.empty())
+    {
+        return {};
+    }
+    std::vector<std::array<T, 2>> result;
+    result.reserve(points.size() * 4);
+    for (const auto& point : points)
+    {
+        result.push_back({point[0] - half_size, point[1] - half_size});
+        result.push_back({point[0] + half_size, point[1] - half_size});
+        result.push_back({point[0] + half_size, point[1] + half_size});
+        result.push_back({point[0] - half_size, point[1] + half_size});
+    }
+    return result;
+}
+
+template<typename T>
+std::vector<std::array<T, 2>> minkowski_hull_circle(const std::vector<std::array<T, 2>>& points, T radius)
+{
+    if (points.empty())
+    {
+        return {};
+    }
+    constexpr std::size_t segments = 32;
+    constexpr double pi = 3.14159265358979323846;
+    std::vector<std::array<T, 2>> result;
+    result.reserve(points.size() * segments);
+    for (const auto& point : points)
+    {
+        for (std::size_t segment = 0; segment < segments; ++segment)
+        {
+            const double angle = 2.0 * pi * static_cast<double>(segment) / static_cast<double>(segments);
+            result.push_back({
+                point[0] + static_cast<T>(std::cos(angle) * radius),
+                point[1] + static_cast<T>(std::sin(angle) * radius)
+            });
+        }
+    }
+    return result;
+}
+
+template<typename T>
+PyObject* numpy_from_points(const std::vector<std::array<T, 2>>& points, int numpy_type)
+{
+    if (points.empty())
+    {
+        npy_intp shape[2] = {0, 2};
+        return PyArray_SimpleNew(2, shape, numpy_type);
+    }
+    npy_intp shape[2] = {static_cast<npy_intp>(points.size()), 2};
+    PyObject* result = PyArray_SimpleNew(2, shape, numpy_type);
+    if (result == nullptr)
+    {
+        return nullptr;
+    }
+    auto* data = static_cast<T*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(result)));
+    for (std::size_t index = 0; index < points.size(); ++index)
+    {
+        data[index * 2] = points[index][0];
+        data[index * 2 + 1] = points[index][1];
+    }
+    return result;
+}
+
+double get_dict_double(PyObject* dict, const char* key, double fallback = 0.0)
+{
+    PyObject* value = get_item(dict, key);
+    if (value == nullptr)
+    {
+        return fallback;
+    }
+    if (PyFloat_Check(value))
+    {
+        return PyFloat_AsDouble(value);
+    }
+    if (PyLong_Check(value))
+    {
+        return static_cast<double>(PyLong_AsLong(value));
+    }
+    return fallback;
+}
+
+int get_dict_bool(PyObject* dict, const char* key, int fallback = 0)
+{
+    PyObject* value = get_item(dict, key);
+    if (value == nullptr)
+    {
+        return fallback;
+    }
+    const int result = PyObject_IsTrue(value);
+    if (result < 0)
+    {
+        return fallback;
+    }
+    return result;
+}
+
+std::string get_dict_string(PyObject* dict, const char* key, const std::string& fallback = "")
+{
+    PyObject* value = get_item(dict, key);
+    if (value == nullptr || value == Py_None)
+    {
+        return fallback;
+    }
+    PyObject* str = PyObject_Str(value);
+    if (str == nullptr)
+    {
+        return fallback;
+    }
+    const char* data = PyUnicode_AsUTF8(str);
+    std::string result = data != nullptr ? data : fallback;
+    Py_DECREF(str);
     return result;
 }
 
@@ -5200,6 +5518,619 @@ PyObject* wrap_native_handle(PyObject*, PyObject* args)
     return Py_BuildValue("{s:s,s:O,s:s}", "kind", kind, "id", identifier, "owner", "native_core");
 }
 
+PyObject* extract_polygon_points(PyObject* polygon)
+{
+    if (polygon == nullptr || polygon == Py_None)
+    {
+        return nullptr;
+    }
+    PyObject* points = PyObject_CallMethod(polygon, "getPoints", nullptr);
+    if (points == nullptr || points == Py_None)
+    {
+        Py_XDECREF(points);
+        return nullptr;
+    }
+    PyObject* array = PyArray_FROM_OTF(points, NPY_DOUBLE, NPY_ARRAY_IN_ARRAY);
+    Py_DECREF(points);
+    return array;
+}
+
+int collect_mesh_points(PyObject* node, std::vector<double>& output)
+{
+    PyObject* mesh_data = call_node_method(node, "getMeshData");
+    if (mesh_data == nullptr || mesh_data == Py_None)
+    {
+        Py_XDECREF(mesh_data);
+        return 0;
+    }
+    PyObject* transform = call_node_method(node, "getWorldTransformation");
+    if (transform == nullptr)
+    {
+        Py_DECREF(mesh_data);
+        return 0;
+    }
+    PyObject* vertices = PyObject_CallMethod(mesh_data, "getConvexHullTransformedVertices", "O", transform);
+    Py_DECREF(transform);
+    Py_DECREF(mesh_data);
+    if (vertices == nullptr || vertices == Py_None)
+    {
+        Py_XDECREF(vertices);
+        return 0;
+    }
+    PyObject* array = PyArray_FROM_OTF(vertices, NPY_DOUBLE, NPY_ARRAY_IN_ARRAY);
+    Py_DECREF(vertices);
+    if (array == nullptr)
+    {
+        return 0;
+    }
+    PyArrayObject* arr = reinterpret_cast<PyArrayObject*>(array);
+    const npy_intp rows = PyArray_DIM(arr, 0);
+    const npy_intp columns = PyArray_DIM(arr, 1);
+    const double* data = static_cast<const double*>(PyArray_DATA(arr));
+    for (npy_intp row = 0; row < rows; ++row)
+    {
+        output.push_back(data[row * columns]);
+        output.push_back(data[row * columns + 2]);
+    }
+    Py_DECREF(array);
+    return 0;
+}
+
+int collect_node_points_recursive(PyObject* node, std::vector<double>& output, PyObject* convex_hull_node_type)
+{
+    // Check ConvexHullNode decorator on this node
+    if (convex_hull_node_type != nullptr && convex_hull_node_type != Py_None)
+    {
+        PyObject* decorator = PyObject_CallMethod(node, "getDecorator", "O", convex_hull_node_type);
+        if (decorator != nullptr && decorator != Py_None)
+        {
+            PyObject* hull = PyObject_CallMethod(decorator, "getHull", nullptr);
+            Py_DECREF(decorator);
+            if (hull != nullptr && hull != Py_None)
+            {
+                PyObject* points_array = extract_polygon_points(hull);
+                Py_DECREF(hull);
+                if (points_array != nullptr)
+                {
+                    PyArrayObject* arr = reinterpret_cast<PyArrayObject*>(points_array);
+                    const npy_intp rows = PyArray_DIM(arr, 0);
+                    const npy_intp columns = PyArray_DIM(arr, 1);
+                    const double* data = static_cast<const double*>(PyArray_DATA(arr));
+                    for (npy_intp row = 0; row < rows; ++row)
+                    {
+                        output.push_back(data[row * columns]);
+                        output.push_back(data[row * columns + 1]);
+                    }
+                    Py_DECREF(points_array);
+                    return 0;
+                }
+                return -1;
+            }
+            Py_XDECREF(hull);
+        }
+        Py_XDECREF(decorator);
+    }
+
+    // Check if this node is a group
+    PyObject* is_group = call_node_decoration(node, "isGroup");
+    int group_flag = 0;
+    if (is_group != nullptr)
+    {
+        group_flag = PyObject_IsTrue(is_group);
+        Py_DECREF(is_group);
+    }
+
+    if (group_flag)
+    {
+        PyObject* children = call_node_method(node, "getChildren");
+        if (children == nullptr || children == Py_None)
+        {
+            Py_XDECREF(children);
+            return 0;
+        }
+        PyObject* sequence = PySequence_Fast(children, "children must be a sequence");
+        Py_DECREF(children);
+        if (sequence == nullptr)
+        {
+            return -1;
+        }
+        const Py_ssize_t size = PySequence_Fast_GET_SIZE(sequence);
+        for (Py_ssize_t index = 0; index < size; ++index)
+        {
+            PyObject* child = PySequence_Fast_GET_ITEM(sequence, index);
+            PyObject* child_hull = PyObject_CallMethod(child, "callDecoration", "s", "_compute2DConvexHull");
+            if (child_hull == nullptr)
+            {
+                Py_DECREF(sequence);
+                return -1;
+            }
+            if (child_hull != Py_None)
+            {
+                PyObject* points_array = extract_polygon_points(child_hull);
+                Py_DECREF(child_hull);
+                if (points_array != nullptr)
+                {
+                    PyArrayObject* arr = reinterpret_cast<PyArrayObject*>(points_array);
+                    const npy_intp rows = PyArray_DIM(arr, 0);
+                    const npy_intp columns = PyArray_DIM(arr, 1);
+                    const double* data = static_cast<const double*>(PyArray_DATA(arr));
+                    for (npy_intp row = 0; row < rows; ++row)
+                    {
+                        output.push_back(data[row * columns]);
+                        output.push_back(data[row * columns + 1]);
+                    }
+                    Py_DECREF(points_array);
+                }
+            }
+            else
+            {
+                Py_DECREF(child_hull);
+            }
+        }
+        Py_DECREF(sequence);
+        return 0;
+    }
+
+    // Leaf node: extract mesh points
+    return collect_mesh_points(node, output);
+}
+
+PyArrayObject* apply_offset_to_hull_array(PyArrayObject* hull_array, PyObject* settings)
+{
+    bool hull_array_is_new_reference = false;
+    double shrinkage_xy = get_dict_double(settings, "shrinkage_xy", 100.0);
+    double total_scale = 1.0;
+    if (shrinkage_xy > 0)
+    {
+        total_scale = shrinkage_xy / 100.0;
+    }
+    if (total_scale != 1.0)
+    {
+        PyObject* double_array = PyArray_FROM_OTF(reinterpret_cast<PyObject*>(hull_array), NPY_DOUBLE, NPY_ARRAY_IN_ARRAY);
+        if (double_array == nullptr)
+        {
+            return nullptr;
+        }
+        PyObject* copied_array = PyArray_NewCopy(reinterpret_cast<PyArrayObject*>(double_array), NPY_CORDER);
+        Py_DECREF(double_array);
+        if (copied_array == nullptr)
+        {
+            return nullptr;
+        }
+        hull_array = reinterpret_cast<PyArrayObject*>(copied_array);
+        hull_array_is_new_reference = true;
+        double center_x = get_dict_double(settings, "shrinkage_center_x", 0.0);
+        double center_z = get_dict_double(settings, "shrinkage_center_z", 0.0);
+        const npy_intp rows = PyArray_DIM(hull_array, 0);
+        auto* data = static_cast<double*>(PyArray_DATA(hull_array));
+        for (npy_intp row = 0; row < rows; ++row)
+        {
+            data[row * 2] = center_x + (data[row * 2] - center_x) * total_scale;
+            data[row * 2 + 1] = center_z + (data[row * 2 + 1] - center_z) * total_scale;
+        }
+    }
+
+    double xy_offset = get_dict_double(settings, "xy_offset", 0.0);
+    double mold_enabled = get_dict_bool(settings, "mold_enabled", 0);
+    double mold_width = get_dict_double(settings, "mold_width", 0.0);
+    if ((xy_offset != 0.0 || mold_enabled) && PyArray_DIM(hull_array, 0) > 0)
+    {
+        if (PyArray_TYPE(hull_array) != NPY_FLOAT64 || !PyArray_IS_C_CONTIGUOUS(hull_array))
+        {
+            PyObject* double_array = PyArray_FROM_OTF(reinterpret_cast<PyObject*>(hull_array), NPY_DOUBLE, NPY_ARRAY_IN_ARRAY);
+            if (double_array == nullptr)
+            {
+                return nullptr;
+            }
+            PyObject* copied_array = PyArray_NewCopy(reinterpret_cast<PyArrayObject*>(double_array), NPY_CORDER);
+            Py_DECREF(double_array);
+            if (copied_array == nullptr)
+            {
+                return nullptr;
+            }
+            if (hull_array_is_new_reference)
+            {
+                Py_DECREF(hull_array);
+            }
+            hull_array = reinterpret_cast<PyArrayObject*>(copied_array);
+            hull_array_is_new_reference = true;
+        }
+        const npy_intp rows = PyArray_DIM(hull_array, 0);
+        std::vector<std::array<double, 2>> hull_points;
+        hull_points.reserve(static_cast<std::size_t>(rows));
+        const auto* data = static_cast<const double*>(PyArray_DATA(hull_array));
+        for (npy_intp row = 0; row < rows; ++row)
+        {
+            hull_points.push_back({data[row * 2], data[row * 2 + 1]});
+        }
+
+        const double hull_offset = xy_offset + (mold_enabled ? mold_width : 0.0);
+        if (hull_offset > 0.0)
+        {
+            auto expanded = minkowski_hull_rectangle(hull_points, hull_offset);
+            hull_points = std::move(expanded);
+        }
+
+        if (hull_points.size() >= 3)
+        {
+            npy_intp shape[2] = {static_cast<npy_intp>(hull_points.size()), 2};
+            PyObject* expanded_array = PyArray_SimpleNew(2, shape, NPY_FLOAT64);
+            if (expanded_array != nullptr)
+            {
+                auto* out = static_cast<double*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(expanded_array)));
+                for (std::size_t i = 0; i < hull_points.size(); ++i)
+                {
+                    out[i * 2] = hull_points[i][0];
+                    out[i * 2 + 1] = hull_points[i][1];
+                }
+                PyArrayObject* result = reinterpret_cast<PyArrayObject*>(convex_hull_2d(reinterpret_cast<PyArrayObject*>(expanded_array), false));
+                Py_DECREF(expanded_array);
+                if (result != nullptr)
+                {
+                    if (hull_array_is_new_reference)
+                    {
+                        Py_DECREF(hull_array);
+                    }
+                    hull_array = result;
+                    hull_array_is_new_reference = true;
+                }
+            }
+        }
+    }
+    if (!hull_array_is_new_reference)
+    {
+        Py_INCREF(hull_array);
+    }
+    return hull_array;
+}
+
+PyArrayObject* apply_adhesion_margin_to_hull_array(PyArrayObject* hull_array, PyObject* settings)
+{
+    bool hull_array_is_new_reference = false;
+    std::string adhesion_type = get_dict_string(settings, "adhesion_type", "none");
+    double max_length_available = 0.0;
+    double machine_width = get_dict_double(settings, "machine_width", 0.0);
+    double machine_depth = get_dict_double(settings, "machine_depth", 0.0);
+    if (machine_width > 0 && machine_depth > 0)
+    {
+        max_length_available = 0.5 * std::min(machine_width, machine_depth);
+    }
+
+    double margin = 0.0;
+    if (adhesion_type == "raft")
+    {
+        margin = std::min(max_length_available, std::max(0.0, get_dict_double(settings, "raft_margin", 0.0)));
+    }
+    else if (adhesion_type == "brim")
+    {
+        margin = std::min(max_length_available, std::max(0.0, get_dict_double(settings, "brim_line_count", 0.0) * get_dict_double(settings, "skirt_brim_line_width", 0.0)));
+    }
+    else if (adhesion_type == "none")
+    {
+        margin = 0.0;
+    }
+    else if (adhesion_type == "skirt")
+    {
+        margin = std::min(max_length_available, std::max(0.0, get_dict_double(settings, "skirt_gap", 0.0) + get_dict_double(settings, "skirt_line_count", 0.0) * get_dict_double(settings, "skirt_brim_line_width", 0.0)));
+    }
+    else
+    {
+        PyErr_SetString(PyExc_RuntimeError, "Unknown bed adhesion type. Did you forget to update the convex hull calculations for your new bed adhesion type?");
+        return nullptr;
+    }
+
+    if (margin > 0.0 && PyArray_DIM(hull_array, 0) > 0)
+    {
+        if (PyArray_TYPE(hull_array) != NPY_FLOAT64 || !PyArray_IS_C_CONTIGUOUS(hull_array))
+        {
+            PyObject* double_array = PyArray_FROM_OTF(reinterpret_cast<PyObject*>(hull_array), NPY_DOUBLE, NPY_ARRAY_IN_ARRAY);
+            if (double_array == nullptr)
+            {
+                return nullptr;
+            }
+            PyObject* copied_array = PyArray_NewCopy(reinterpret_cast<PyArrayObject*>(double_array), NPY_CORDER);
+            Py_DECREF(double_array);
+            if (copied_array == nullptr)
+            {
+                return nullptr;
+            }
+            if (hull_array_is_new_reference)
+            {
+                Py_DECREF(hull_array);
+            }
+            hull_array = reinterpret_cast<PyArrayObject*>(copied_array);
+            hull_array_is_new_reference = true;
+        }
+        const npy_intp rows = PyArray_DIM(hull_array, 0);
+        std::vector<std::array<double, 2>> hull_points;
+        hull_points.reserve(static_cast<std::size_t>(rows));
+        const auto* data = static_cast<const double*>(PyArray_DATA(hull_array));
+        for (npy_intp row = 0; row < rows; ++row)
+        {
+            hull_points.push_back({data[row * 2], data[row * 2 + 1]});
+        }
+        auto expanded = minkowski_hull_circle(hull_points, margin);
+        npy_intp shape[2] = {static_cast<npy_intp>(expanded.size()), 2};
+        PyObject* expanded_array = PyArray_SimpleNew(2, shape, NPY_FLOAT64);
+        if (expanded_array != nullptr)
+        {
+            auto* out = static_cast<double*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(expanded_array)));
+            for (std::size_t i = 0; i < expanded.size(); ++i)
+            {
+                out[i * 2] = expanded[i][0];
+                out[i * 2 + 1] = expanded[i][1];
+            }
+            PyArrayObject* result = reinterpret_cast<PyArrayObject*>(convex_hull_2d(reinterpret_cast<PyArrayObject*>(expanded_array), false));
+            Py_DECREF(expanded_array);
+            if (result != nullptr)
+            {
+                if (hull_array_is_new_reference)
+                {
+                    Py_DECREF(hull_array);
+                }
+                hull_array = result;
+                hull_array_is_new_reference = true;
+            }
+        }
+    }
+    if (!hull_array_is_new_reference)
+    {
+        Py_INCREF(hull_array);
+    }
+    return hull_array;
+}
+
+PyArrayObject* apply_head_fans_to_hull_array(PyArrayObject* hull_array, PyObject* settings)
+{
+    bool hull_array_is_new_reference = false;
+    if (PyArray_DIM(hull_array, 0) == 0)
+    {
+        Py_INCREF(hull_array);
+        return hull_array;
+    }
+
+    PyObject* head_polygon = get_item(settings, "head_with_fans_polygon");
+    if (head_polygon == nullptr || head_polygon == Py_None)
+    {
+        Py_INCREF(hull_array);
+        return hull_array;
+    }
+
+    PyObject* head_array = PyArray_FROM_OTF(head_polygon, NPY_DOUBLE, NPY_ARRAY_IN_ARRAY);
+    if (head_array == nullptr)
+    {
+        Py_INCREF(hull_array);
+        return hull_array;
+    }
+
+    PyArrayObject* head_arr = reinterpret_cast<PyArrayObject*>(head_array);
+    const npy_intp head_rows = PyArray_DIM(head_arr, 0);
+    const npy_intp head_cols = PyArray_DIM(head_arr, 1);
+    if (head_rows > 0 && head_cols >= 2)
+    {
+        const auto* head_data = static_cast<const double*>(PyArray_DATA(head_arr));
+        std::vector<std::array<double, 2>> head_points;
+        head_points.reserve(static_cast<std::size_t>(head_rows));
+        for (npy_intp row = 0; row < head_rows; ++row)
+        {
+            head_points.push_back({head_data[row * head_cols], head_data[row * head_cols + 1]});
+        }
+        const npy_intp rows = PyArray_DIM(hull_array, 0);
+        std::vector<std::array<double, 2>> hull_points;
+        hull_points.reserve(static_cast<std::size_t>(rows));
+        const auto* data = static_cast<const double*>(PyArray_DATA(hull_array));
+        for (npy_intp row = 0; row < rows; ++row)
+        {
+            hull_points.push_back({data[row * 2], data[row * 2 + 1]});
+        }
+
+        std::vector<std::array<double, 2>> minkowski;
+        for (const auto& hp : hull_points)
+        {
+            for (const auto& mp : head_points)
+            {
+                minkowski.push_back({hp[0] + mp[0], hp[1] + mp[1]});
+            }
+        }
+        if (minkowski.size() >= 3)
+        {
+            npy_intp shape[2] = {static_cast<npy_intp>(minkowski.size()), 2};
+            PyObject* minkowski_array = PyArray_SimpleNew(2, shape, NPY_FLOAT64);
+            if (minkowski_array != nullptr)
+            {
+                auto* out = static_cast<double*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(minkowski_array)));
+                for (std::size_t i = 0; i < minkowski.size(); ++i)
+                {
+                    out[i * 2] = minkowski[i][0];
+                    out[i * 2 + 1] = minkowski[i][1];
+                }
+                PyArrayObject* result = reinterpret_cast<PyArrayObject*>(convex_hull_2d(reinterpret_cast<PyArrayObject*>(minkowski_array), false));
+                Py_DECREF(minkowski_array);
+                if (result != nullptr)
+                {
+                    hull_array = result;
+                    hull_array_is_new_reference = true;
+                }
+            }
+        }
+    }
+    Py_DECREF(head_array);
+    if (!hull_array_is_new_reference)
+    {
+        Py_INCREF(hull_array);
+    }
+    return hull_array;
+}
+
+PyObject* hull_array_to_float32(PyArrayObject* hull_array)
+{
+    if (PyArray_TYPE(hull_array) == NPY_FLOAT32)
+    {
+        return PyArray_NewCopy(hull_array, NPY_CORDER);
+    }
+    if (PyArray_DIM(hull_array, 0) == 0)
+    {
+        npy_intp shape[2] = {0, 2};
+        return PyArray_SimpleNew(2, shape, NPY_FLOAT32);
+    }
+    const npy_intp rows = PyArray_DIM(hull_array, 0);
+    npy_intp shape[2] = {rows, 2};
+    PyObject* float32_array = PyArray_SimpleNew(2, shape, NPY_FLOAT32);
+    if (float32_array == nullptr)
+    {
+        return nullptr;
+    }
+    const auto* in = static_cast<const double*>(PyArray_DATA(hull_array));
+    auto* out = static_cast<float*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(float32_array)));
+    for (npy_intp row = 0; row < rows; ++row)
+    {
+        out[row * 2] = static_cast<float>(in[row * 2]);
+        out[row * 2 + 1] = static_cast<float>(in[row * 2 + 1]);
+    }
+    return float32_array;
+}
+
+PyObject* compute_convex_hull_2d_for_node(PyObject*, PyObject* args)
+{
+    PyObject* node = nullptr;
+    PyObject* settings = nullptr;
+    PyObject* convex_hull_node_type = nullptr;
+    const char* mode = "offset";
+    if (!PyArg_ParseTuple(args, "OO|Os:compute_convex_hull_2d_for_node", &node, &settings, &convex_hull_node_type, &mode))
+    {
+        return nullptr;
+    }
+
+    std::string mode_str = mode ? mode : "offset";
+
+    // Check ConvexHullNode decorator (only for raw/offset modes; boundary/head modes always recompute)
+    if (mode_str != "boundary" && mode_str != "head_full" && convex_hull_node_type != nullptr && convex_hull_node_type != Py_None)
+    {
+        PyObject* decorator = PyObject_CallMethod(node, "getDecorator", "O", convex_hull_node_type);
+        if (decorator != nullptr && decorator != Py_None)
+        {
+            PyObject* hull = PyObject_CallMethod(decorator, "getHull", nullptr);
+            Py_DECREF(decorator);
+            if (hull != nullptr && hull != Py_None)
+            {
+                PyObject* points_array = extract_polygon_points(hull);
+                Py_DECREF(hull);
+                if (points_array != nullptr)
+                {
+                    return points_array;
+                }
+                return nullptr;
+            }
+            Py_XDECREF(hull);
+        }
+        Py_XDECREF(decorator);
+    }
+
+    std::vector<double> points;
+    if (collect_node_points_recursive(node, points, convex_hull_node_type) < 0)
+    {
+        return nullptr;
+    }
+
+    if (points.size() < 6)
+    {
+        npy_intp shape[2] = {0, 2};
+        return PyArray_SimpleNew(2, shape, NPY_FLOAT32);
+    }
+
+    npy_intp point_shape[2] = {static_cast<npy_intp>(points.size() / 2), 2};
+    PyObject* point_array = PyArray_SimpleNew(2, point_shape, NPY_FLOAT64);
+    if (point_array == nullptr)
+    {
+        return nullptr;
+    }
+    std::memcpy(PyArray_DATA(reinterpret_cast<PyArrayObject*>(point_array)), points.data(), points.size() * sizeof(double));
+
+    PyArrayObject* hull_array = reinterpret_cast<PyArrayObject*>(convex_hull_2d(reinterpret_cast<PyArrayObject*>(point_array), true));
+    Py_DECREF(point_array);
+    if (hull_array == nullptr)
+    {
+        return nullptr;
+    }
+
+    if (mode_str == "raw")
+    {
+        PyObject* result = hull_array_to_float32(hull_array);
+        Py_DECREF(hull_array);
+        return result;
+    }
+
+    PyArrayObject* offset_array = apply_offset_to_hull_array(hull_array, settings);
+    Py_DECREF(hull_array);
+    if (offset_array == nullptr)
+    {
+        return nullptr;
+    }
+
+    if (mode_str == "offset")
+    {
+        PyObject* result = hull_array_to_float32(offset_array);
+        Py_DECREF(offset_array);
+        return result;
+    }
+
+    PyArrayObject* adhesion_array = apply_adhesion_margin_to_hull_array(offset_array, settings);
+    Py_DECREF(offset_array);
+    if (adhesion_array == nullptr)
+    {
+        return nullptr;
+    }
+
+    if (mode_str == "boundary")
+    {
+        PyObject* result = hull_array_to_float32(adhesion_array);
+        Py_DECREF(adhesion_array);
+        return result;
+    }
+
+    PyArrayObject* head_array = apply_head_fans_to_hull_array(adhesion_array, settings);
+    Py_DECREF(adhesion_array);
+    PyObject* result = hull_array_to_float32(head_array);
+    Py_DECREF(head_array);
+    return result;
+}
+
+PyObject* apply_offset_to_hull(PyObject*, PyObject* args)
+{
+    PyArrayObject* hull_array = nullptr;
+    PyObject* settings = nullptr;
+    if (!PyArg_ParseTuple(args, "O!O:apply_offset_to_hull", &PyArray_Type, &hull_array, &settings))
+    {
+        return nullptr;
+    }
+    PyArrayObject* result = apply_offset_to_hull_array(hull_array, settings);
+    if (result == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* float32_result = hull_array_to_float32(result);
+    Py_DECREF(result);
+    return float32_result;
+}
+
+PyObject* apply_adhesion_margin_to_hull(PyObject*, PyObject* args)
+{
+    PyArrayObject* hull_array = nullptr;
+    PyObject* settings = nullptr;
+    if (!PyArg_ParseTuple(args, "O!O:apply_adhesion_margin_to_hull", &PyArray_Type, &hull_array, &settings))
+    {
+        return nullptr;
+    }
+    PyArrayObject* result = apply_adhesion_margin_to_hull_array(hull_array, settings);
+    if (result == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* float32_result = hull_array_to_float32(result);
+    Py_DECREF(result);
+    return float32_result;
+}
+
 PyMethodDef methods[] = {
     {"mesh_metadata", mesh_metadata, METH_VARARGS, "Return native mesh metadata for a vertex array."},
     {"build_scene_graph", build_scene_graph, METH_VARARGS, "Build native scene hierarchy and build-plate indexes."},
@@ -5239,6 +6170,9 @@ PyMethodDef methods[] = {
     {"plugin_api_descriptor", plugin_api_descriptor, METH_NOARGS, "Return the native plugin API descriptor."},
     {"bridge_event", bridge_event, METH_VARARGS, "Bridge a native event to the Python/Qt thread boundary."},
     {"wrap_native_handle", wrap_native_handle, METH_VARARGS, "Return a native-backed compatibility wrapper handle."},
+    {"compute_convex_hull_2d_for_node", compute_convex_hull_2d_for_node, METH_VARARGS, "Compute 2D convex hull with offsets and adhesion margins for a scene node."},
+    {"apply_offset_to_hull", apply_offset_to_hull, METH_VARARGS, "Apply shrinkage and horizontal expansion offsets to a hull array."},
+    {"apply_adhesion_margin_to_hull", apply_adhesion_margin_to_hull, METH_VARARGS, "Apply adhesion margin to a hull array."},
     {nullptr, nullptr, 0, nullptr}
 };
 

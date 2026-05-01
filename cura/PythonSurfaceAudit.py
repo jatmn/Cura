@@ -34,11 +34,11 @@ PRODUCTION_PYTHON_SURFACES: Dict[str, PythonSurface] = {
     ),
     "convex_hull_scene_entry": PythonSurface(
         path = "cura/Scene/ConvexHullDecorator.py",
-        classification = "migration_candidate",
+        classification = "native_owned",
         owner = "scene",
-        python_work = ("scene decorator production entry", "mesh vertex extraction", "polygon wrapping", "offset/margin logic"),
+        python_work = ("QObject decorator shell", "setting dict assembly", "cache invalidation"),
         native_task = "native.scene_convex_hull",
-        completion_gate = "C++ owns production convex-hull scene entry and native scene/mesh handles"
+        completion_gate = "C++ owns production convex-hull scene entry, group traversal, mesh extraction, hull computation, offset, adhesion margin, and head/fans Minkowski"
     ),
     "start_slice_job": PythonSurface(
         path = "plugins/CuraEngineBackend/StartSliceJob.py",
@@ -88,6 +88,11 @@ COMPLETED_NATIVE_SURFACES: Dict[str, Tuple[str, ...]] = {
         "tools/native_core/convex_hull_core.cpp",
         "tests/TestConvexHullNativeCore.py",
         "cura/Scene/ConvexHullDecorator.py",
+    ),
+    "convex_hull_scene_entry": (
+        "tools/native_core/cura_native_core.cpp",
+        "cura/Scene/ConvexHullDecorator.py",
+        "tests/TestConvexHullDecorator.py",
     ),
     "parsed_cache_metadata": (
         "tools/native_core/cura_native_core.cpp",

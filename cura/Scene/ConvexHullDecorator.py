@@ -12,6 +12,7 @@ from cura.Settings.ExtruderManager import ExtruderManager
 from cura.Scene import ConvexHullNode
 from cura import PerformanceProfiler
 from cura.Native import _convex_hull_core
+from cura.Native import _cura_native_core
 
 import numpy
 
@@ -88,18 +89,20 @@ class ConvexHullDecorator(SceneNodeDecorator):
         return ConvexHullDecorator()
 
     def getAdhesionArea(self) -> Optional[Polygon]:
-        """The polygon representing the 2D adhesion area.
-
-        If no adhesion is used, the regular convex hull is returned
-        """
+        """The polygon representing the 2D adhesion area."""
         if self._node is None:
             return None
-
-        hull = self._compute2DConvexHull()
-        if hull is None:
+        if self._cached_boundary_hull is not None:
+            return self._cached_boundary_hull
+        settings = self._build_settings_dict()
+        result = _cura_native_core.compute_convex_hull_2d_for_node(self._node, settings, ConvexHullNode.ConvexHullNode, "boundary")
+        if result is None:
             return None
-
-        return self._add2DAdhesionMargin(hull)
+        if len(result) == 0:
+            self._cached_boundary_hull = Polygon([])
+            return self._cached_boundary_hull
+        self._cached_boundary_hull = Polygon(numpy.array(result, numpy.float32))
+        return self._cached_boundary_hull
 
     def getConvexHull(self) -> Optional[Polygon]:
         """Get the unmodified 2D projected convex hull of the node (if any)
@@ -118,17 +121,19 @@ class ConvexHullDecorator(SceneNodeDecorator):
         return self._compute2DConvexHull()
 
     def getConvexHullHeadFull(self) -> Optional[Polygon]:
-        """For one at the time this is the convex hull of the node with the full head size
-
-        In case of printing all at once this is None.
-        """
+        """For one at the time this is the convex hull of the node with the full head size"""
         if self._node is None:
             return None
-
-        if self._isSingularOneAtATimeNode():
-            return self._compute2DConvexHeadFull()
-
-        return None
+        if not self._isSingularOneAtATimeNode():
+            return None
+        if self._cached_head_full_hull is not None:
+            return self._cached_head_full_hull
+        settings = self._build_settings_dict()
+        result = _cura_native_core.compute_convex_hull_2d_for_node(self._node, settings, ConvexHullNode.ConvexHullNode, "head_full")
+        if result is None or len(result) == 0:
+            return None
+        self._cached_head_full_hull = Polygon(numpy.array(result, numpy.float32))
+        return self._cached_head_full_hull
 
     @staticmethod
     def hasGroupAsParent(node: "SceneNode") -> bool:
@@ -222,79 +227,99 @@ class ConvexHullDecorator(SceneNodeDecorator):
 
     def _init2DConvexHullCache(self) -> None:
         PerformanceProfiler.mark("scene.convex_hull.cache_invalidated")
-        # Cache for the group code path in _compute2DConvexHull()
-        self._2d_convex_hull_group_child_polygon = None  # type: Optional[Polygon]
-        self._2d_convex_hull_group_result = None  # type: Optional[Polygon]
+        self._cached_offset_hull = None  # type: Optional[Polygon]
+        self._cached_boundary_hull = None  # type: Optional[Polygon]
+        self._cached_head_full_hull = None  # type: Optional[Polygon]
 
-        # Cache for the mesh code path in _compute2DConvexHull()
-        self._2d_convex_hull_mesh = None  # type: Optional[MeshData]
-        self._2d_convex_hull_mesh_world_transform = None  # type: Optional[Matrix]
-        self._2d_convex_hull_mesh_result = None  # type: Optional[Polygon]
+    def _build_settings_dict(self) -> dict:
+        settings = {
+            "scale_x": self._node.callDecoration("getScaleX") if self._node else 1.0,
+            "shrinkage_xy": 100.0,
+            "shrinkage_center_x": 0.0,
+            "shrinkage_center_z": 0.0,
+            "xy_offset": 0.0,
+            "mold_enabled": False,
+            "mold_width": 0.0,
+            "print_sequence": "all_at_once",
+            "skirt_brim_line_count": 0,
+            "initial_layer_line_width_factor": 100.0,
+            "skirt_gap": 0.0,
+            "line_width": 0.35,
+            "adhesion_type": "none",
+            "raft_thickness": self._raft_thickness,
+            "head_with_fans_polygon": None,
+        }
+        if self._global_stack is None:
+            return settings
+
+        settings["shrinkage_xy"] = self._global_stack.getProperty("material_shrinkage_percentage_xy", "value") or 100.0
+        settings["xy_offset"] = max(
+            self._getSettingProperty("xy_offset", "value") or 0.0,
+            self._getSettingProperty("xy_offset_layer_0", "value") or 0.0
+        )
+        settings["mold_enabled"] = bool(self._getSettingProperty("mold_enabled", "value"))
+        settings["mold_width"] = self._getSettingProperty("mold_width", "value") or 0.0
+        settings["print_sequence"] = self._global_stack.getProperty("print_sequence", "value") or "all_at_once"
+        settings["skirt_brim_line_count"] = self._getSettingProperty("skirt_brim_line_count", "value") or 0
+        settings["initial_layer_line_width_factor"] = self._getSettingProperty("initial_layer_line_width_factor", "value") or 100.0
+        settings["skirt_gap"] = self._getSettingProperty("skirt_gap", "value") or 0.0
+        settings["line_width"] = self._getSettingProperty("line_width", "value") or 0.35
+        settings["adhesion_type"] = self._global_stack.getProperty("adhesion_type", "value") or "none"
+        settings["head_with_fans_polygon"] = self._getHeadAndFans().getPoints()
+        settings["machine_width"] = self._getSettingProperty("machine_width", "value") or 0.0
+        settings["machine_depth"] = self._getSettingProperty("machine_depth", "value") or 0.0
+        settings["raft_margin"] = self._getSettingProperty("raft_margin", "value") or 0.0
+        settings["brim_line_count"] = self._getSettingProperty("brim_line_count", "value") or 0.0
+        settings["skirt_brim_line_width"] = self._getSettingProperty("skirt_brim_line_width", "value") or 0.0
+        settings["skirt_line_count"] = self._getSettingProperty("skirt_line_count", "value") or 0.0
+
+        if self._node and self._node.callDecoration("isGroup"):
+            settings["shrinkage_xy"] = 100.0
+            return settings
+
+        # Compute shrinkage center if needed
+        shrinkage = settings["shrinkage_xy"]
+        if shrinkage and shrinkage > 0 and self._node:
+            center = None
+            if settings["print_sequence"] == "one_at_a_time":
+                ancestor = self._node
+                while ancestor.getParent() != self._root and ancestor.getParent() is not None:
+                    ancestor = ancestor.getParent()
+                center = ancestor.getBoundingBox().center
+            else:
+                aabb = None
+                for printed_node in self._root.getChildren():
+                    if not printed_node.callDecoration("isSliceable") and not printed_node.callDecoration("isGroup"):
+                        continue
+                    if aabb is None:
+                        aabb = printed_node.getBoundingBox()
+                    else:
+                        aabb = aabb + printed_node.getBoundingBox()
+                if aabb:
+                    center = aabb.center
+            if center:
+                settings["shrinkage_center_x"] = center.x
+                settings["shrinkage_center_z"] = center.z
+            else:
+                settings["shrinkage_xy"] = 100.0
+
+        return settings
 
     def _compute2DConvexHull(self) -> Optional[Polygon]:
         with PerformanceProfiler.measure("scene.convex_hull.compute_2d"):
             if self._node is None:
                 return None
-            if self._node.callDecoration("isGroup"):
-                points = numpy.zeros((0, 2), dtype = numpy.int32)
-                for child in self._node.getChildren():
-                    child_hull = child.callDecoration("_compute2DConvexHull")
-                    if child_hull:
-                        try:
-                            points = numpy.append(points, child_hull.getPoints(), axis = 0)
-                        except ValueError:
-                            pass
-
-                    if points.size < 3:
-                        return None
-                child_polygon = Polygon(points)
-
-                # Check the cache
-                if child_polygon == self._2d_convex_hull_group_child_polygon:
-                    return self._2d_convex_hull_group_result
-
-                convex_hull = child_polygon.getConvexHull() #First calculate the normal convex hull around the points.
-                offset_hull = self._offsetHull(convex_hull) #Then apply the offset from the settings.
-
-                # Store the result in the cache
-                self._2d_convex_hull_group_child_polygon = child_polygon
-                self._2d_convex_hull_group_result = offset_hull
-
-                return offset_hull
-
-            else:
-                convex_hull = Polygon([])
-                offset_hull = Polygon([])
-                mesh = self._node.getMeshData()
-                if mesh is None:
-                    return Polygon([])  # Node has no mesh data, so just return an empty Polygon.
-
-                world_transform = self._node.getWorldTransformation(copy = True)
-
-                # Check the cache
-                if mesh is self._2d_convex_hull_mesh and world_transform == self._2d_convex_hull_mesh_world_transform:
-                    return self._offsetHull(self._2d_convex_hull_mesh_result)
-
-                vertex_data = mesh.getConvexHullTransformedVertices(world_transform)
-                # Don't use data below 0.
-                # TODO; We need a better check for this as this gives poor results for meshes with long edges.
-                # Do not throw away vertices: the convex hull may be too small and objects can collide.
-                # vertex_data = vertex_data[vertex_data[:,1] >= -0.01]
-
-                if vertex_data is not None and len(vertex_data) >= 4:  # type: ignore # mypy and numpy don't play along well just yet.
-                    # Round, project, deduplicate, and compute the hull in C++.
-                    vertex_data = _convex_hull_core.project_convex_hull_rounded_xz(vertex_data)
-
-                    if len(vertex_data) >= 3:
-                        convex_hull = Polygon(vertex_data)
-                        offset_hull = self._offsetHull(convex_hull)
-
-                # Store the result in the cache
-                self._2d_convex_hull_mesh = mesh
-                self._2d_convex_hull_mesh_world_transform = world_transform
-                self._2d_convex_hull_mesh_result = convex_hull
-
-                return offset_hull
+            if self._cached_offset_hull is not None:
+                return self._cached_offset_hull
+            settings = self._build_settings_dict()
+            result = _cura_native_core.compute_convex_hull_2d_for_node(self._node, settings, ConvexHullNode.ConvexHullNode, "offset")
+            if result is None:
+                return None
+            if len(result) == 0:
+                self._cached_offset_hull = Polygon([])
+                return self._cached_offset_hull
+            self._cached_offset_hull = Polygon(numpy.array(result, numpy.float32))
+            return self._cached_offset_hull
 
     def _getHeadAndFans(self) -> Polygon:
         if not self._global_stack:
@@ -324,99 +349,25 @@ class ConvexHullDecorator(SceneNodeDecorator):
         return None
 
     def _add2DAdhesionMargin(self, poly: Polygon) -> Polygon:
-        """Compensate given 2D polygon with adhesion margin
-
-        :return: 2D polygon with added margin
-        """
+        """Compensate given 2D polygon with adhesion margin via native core."""
         if not self._global_stack:
             return Polygon()
-        # Compensate for raft/skirt/brim
-        # Add extra margin depending on adhesion type
-        adhesion_type = self._global_stack.getProperty("adhesion_type", "value")
-
-        max_length_available = 0.5 * min(
-            self._getSettingProperty("machine_width", "value"),
-            self._getSettingProperty("machine_depth", "value")
-        )
-
-        if adhesion_type == "raft":
-            extra_margin = min(max_length_available, max(0, self._getSettingProperty("raft_margin", "value")))
-        elif adhesion_type == "brim":
-            extra_margin = min(max_length_available, max(0, self._getSettingProperty("brim_line_count", "value") * self._getSettingProperty("skirt_brim_line_width", "value")))
-        elif adhesion_type == "none":
-            extra_margin = 0
-        elif adhesion_type == "skirt":
-            extra_margin = min(max_length_available, max(
-                0, self._getSettingProperty("skirt_gap", "value") +
-                   self._getSettingProperty("skirt_line_count", "value") * self._getSettingProperty("skirt_brim_line_width", "value")))
-        else:
-            raise Exception("Unknown bed adhesion type. Did you forget to update the convex hull calculations for your new bed adhesion type?")
-
-        # Adjust head_and_fans with extra margin
-        if extra_margin > 0:
-            extra_margin_polygon = Polygon.approximatedCircle(extra_margin)
-            poly = poly.getMinkowskiHull(extra_margin_polygon)
-        return poly
+        settings = self._build_settings_dict()
+        points = poly.getPoints()
+        if points is None or len(points) == 0:
+            return poly
+        result = _cura_native_core.apply_adhesion_margin_to_hull(numpy.array(points, numpy.float64), settings)
+        if result is None or len(result) == 0:
+            return poly
+        return Polygon(numpy.array(result, numpy.float32))
 
     def _offsetHull(self, convex_hull: Polygon) -> Polygon:
-        """Offset the convex hull with settings that influence the collision area.
-
-        :param convex_hull: Polygon of the original convex hull.
-        :return: New Polygon instance that is offset with everything that
-        influences the collision area.
-        """
-        # Shrinkage compensation.
-        if not self._global_stack:  # Should never happen.
-            return convex_hull
-        scale_factor = self._global_stack.getProperty("material_shrinkage_percentage_xy", "value") / 100.0
-        result = convex_hull
-        if scale_factor != 1.0 and scale_factor > 0 and not self.getNode().callDecoration("isGroup"):
-            center = None
-            if self._global_stack.getProperty("print_sequence", "value") == "one_at_a_time":
-                # Find the root node that's placed in the scene; the root of the mesh group.
-                ancestor = self.getNode()
-                while ancestor.getParent() != self._root and ancestor.getParent() is not None:
-                    ancestor = ancestor.getParent()
-                center = ancestor.getBoundingBox().center
-            else:
-                # Find the bounding box of the entire scene, which is all one mesh group then.
-                aabb = None
-                for printed_node in self._root.getChildren():
-                    if not printed_node.callDecoration("isSliceable") and not printed_node.callDecoration("isGroup"):
-                        continue  # Not a printed node.
-                    if aabb is None:
-                        aabb = printed_node.getBoundingBox()
-                    else:
-                        aabb = aabb + printed_node.getBoundingBox()
-                if aabb:
-                    center = aabb.center
-            if center:
-                result = convex_hull.scale(scale_factor, [center.x, center.z])  # Yes, use Z instead of Y. Mixed conventions there with how the OpenGL coordinates are transmitted.
-
-        # Horizontal expansion.
-        horizontal_expansion = max(
-            self._getSettingProperty("xy_offset", "value"),
-            self._getSettingProperty("xy_offset_layer_0", "value")
-        )
-
-        # Mold.
-        mold_width = 0
-        if self._getSettingProperty("mold_enabled", "value"):
-            mold_width = self._getSettingProperty("mold_width", "value")
-        hull_offset = horizontal_expansion + mold_width
-        if hull_offset > 0: #TODO: Implement Minkowski subtraction for if the offset < 0.
-            expansion_polygon = Polygon(numpy.array([
-                [-hull_offset, -hull_offset],
-                [-hull_offset, hull_offset],
-                [hull_offset, hull_offset],
-                [hull_offset, -hull_offset]
-            ], numpy.float32))
-            return result.getMinkowskiHull(expansion_polygon)
-        else:
-            return result
+        """Offset is now computed in native core; this method is preserved for compatibility only."""
+        return convex_hull
 
     def _onChanged(self, *args) -> None:
         self._raft_thickness = self._build_volume.getRaftThickness()
+        self._init2DConvexHullCache()
         self.recomputeConvexHullDelayed()
 
     def _onGlobalStackChanged(self) -> None:
