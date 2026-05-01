@@ -79,10 +79,41 @@ def test_native_settings_resolver_uses_cura_stack_order():
 
 
 def test_native_slicing_backend_payload_builder_sorts_and_filters_plugins():
+    class BackendPlugin:
+        def __init__(self, plugin_id, use, slots, address, port, plugin_name, plugin_version):
+            self._id = plugin_id
+            self._use = use
+            self._slots = slots
+            self._address = address
+            self._port = port
+            self._plugin_name = plugin_name
+            self._plugin_version = plugin_version
+
+        def getId(self):
+            return self._id
+
+        def usePlugin(self):
+            return self._use
+
+        def getSupportedSlots(self):
+            return self._slots
+
+        def getAddress(self):
+            return self._address
+
+        def getPort(self):
+            return self._port
+
+        def getPluginId(self):
+            return self._plugin_name
+
+        def getVersion(self):
+            return self._plugin_version
+
     payload = _cura_native_core.build_backend_plugin_payload([
-        {"id": "z", "use": True, "slots": ["b"], "address": "10.0.0.2", "port": 2, "plugin_name": "Zed", "plugin_version": "2"},
-        {"id": "a", "use": True, "slots": ["a", "c"], "address": "10.0.0.1", "port": 1, "plugin_name": "Alpha", "plugin_version": "1"},
-        {"id": "m", "use": False, "slots": ["skip"], "address": "10.0.0.3", "port": 3, "plugin_name": "Muted", "plugin_version": "3"},
+        BackendPlugin("z", True, ["b"], "10.0.0.2", 2, "Zed", "2"),
+        BackendPlugin("a", True, ["a", "c"], "10.0.0.1", 1, "Alpha", "1"),
+        BackendPlugin("m", False, ["skip"], "10.0.0.3", 3, "Muted", "3"),
     ])
 
     assert payload == [
@@ -93,16 +124,108 @@ def test_native_slicing_backend_payload_builder_sorts_and_filters_plugins():
 
 
 def test_native_slicing_backend_payload_builder_treats_missing_use_as_disabled():
-    assert _cura_native_core.build_backend_plugin_payload([
-        {"id": "missing-use", "slots": ["skip"], "address": "10.0.0.1", "port": 1, "plugin_name": "Plugin", "plugin_version": "1"}
-    ]) == []
+    class DisabledPlugin:
+        def getId(self):
+            return "disabled"
+
+        def usePlugin(self):
+            return False
+
+        def getSupportedSlots(self):
+            return ["skip"]
+
+        def getAddress(self):
+            return "10.0.0.1"
+
+        def getPort(self):
+            return 1
+
+        def getPluginId(self):
+            return "Plugin"
+
+        def getVersion(self):
+            return "1"
+
+    assert _cura_native_core.build_backend_plugin_payload([DisabledPlugin()]) == []
 
 
 def test_native_slicing_backend_payload_builder_rejects_invalid_enabled_slots():
     with pytest.raises(TypeError, match = "slots must be a sequence"):
+        class BadSlotsPlugin:
+            def getId(self):
+                return "bad-slots"
+
+            def usePlugin(self):
+                return True
+
+            def getSupportedSlots(self):
+                return 1
+
+            def getAddress(self):
+                return "10.0.0.1"
+
+            def getPort(self):
+                return 1
+
+            def getPluginId(self):
+                return "Plugin"
+
+            def getVersion(self):
+                return "1"
+
         _cura_native_core.build_backend_plugin_payload([
-            {"id": "bad-slots", "use": True, "slots": 1, "address": "10.0.0.1", "port": 1, "plugin_name": "Plugin", "plugin_version": "1"}
+            BadSlotsPlugin()
         ])
+
+
+def test_native_slicing_backend_message_appender_owns_arcus_assignment():
+    class BackendPlugin:
+        def __init__(self, plugin_id, slots):
+            self._id = plugin_id
+            self._slots = slots
+
+        def getId(self):
+            return self._id
+
+        def usePlugin(self):
+            return True
+
+        def getSupportedSlots(self):
+            return self._slots
+
+        def getAddress(self):
+            return "10.0.0.1"
+
+        def getPort(self):
+            return 100
+
+        def getPluginId(self):
+            return "Plugin"
+
+        def getVersion(self):
+            return "1"
+
+    class SliceMessage:
+        def __init__(self):
+            self.engine_plugins = []
+
+        def addRepeatedMessage(self, name):
+            assert name == "engine_plugins"
+            message = type("PluginMessage", (), {})()
+            self.engine_plugins.append(message)
+            return message
+
+    message = SliceMessage()
+
+    _cura_native_core.append_backend_plugin_messages(message, [
+        BackendPlugin("z", ["b"]),
+        BackendPlugin("a", ["a"]),
+    ])
+
+    assert [(plugin.id, plugin.address, plugin.port, plugin.plugin_name, plugin.plugin_version) for plugin in message.engine_plugins] == [
+        ("a", "10.0.0.1", 100, "Plugin", "1"),
+        ("b", "10.0.0.1", 100, "Plugin", "1"),
+    ]
 
 
 def test_native_slicing_vertex_payload_builder_matches_python_transform():
@@ -149,11 +272,9 @@ def test_native_ui_visibility_preset_order_matches_qml_contract():
     light_a = SettingVisibilityPreset(preset_id = "a", name = "A", weight = 10)
 
     items = [heavy, light_b, light_a]
-    order = _cura_native_core.sort_visibility_presets([
-        {"index": index, "weight": int(item.weight), "preset_id": item.presetId}
-        for index, item in enumerate(items)
-    ])
-    assert [items[index].presetId for index in order] == ["a", "b", "heavy"]
+    sorted_items = _cura_native_core.sort_visibility_presets(items)
+    assert [item.presetId for item in sorted_items] == ["a", "b", "heavy"]
+    assert sorted_items == [light_a, light_b, heavy]
 
 
 def test_native_plugin_api_event_bridge_and_wrapper_handles_are_real_surfaces():

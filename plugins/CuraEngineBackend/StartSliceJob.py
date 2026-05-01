@@ -279,26 +279,7 @@ class StartSliceJob(Job):
         for extruder_stack in global_stack.extruderList:
             self._buildExtruderMessage(extruder_stack)
 
-        backend_plugin_payload = _cura_native_core.build_backend_plugin_payload([
-            {
-                "id": plugin.getId(),
-                "use": plugin.usePlugin(),
-                "slots": plugin.getSupportedSlots(),
-                "address": plugin.getAddress(),
-                "port": plugin.getPort(),
-                "plugin_name": plugin.getPluginId(),
-                "plugin_version": plugin.getVersion(),
-            }
-            for plugin in CuraApplication.getInstance().getBackendPlugins()
-        ])
-
-        for payload in backend_plugin_payload:
-            plugin_message = self._slice_message.addRepeatedMessage("engine_plugins")
-            plugin_message.id = payload["id"]
-            plugin_message.address = payload["address"]
-            plugin_message.port = payload["port"]
-            plugin_message.plugin_name = payload["plugin_name"]
-            plugin_message.plugin_version = payload["plugin_version"]
+        _cura_native_core.append_backend_plugin_messages(self._slice_message, CuraApplication.getInstance().getBackendPlugins())
 
         for group in filtered_object_groups:
             group_message = self._slice_message.addRepeatedMessage("object_lists")

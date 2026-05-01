@@ -26,6 +26,7 @@ struct PresetEntry
     Py_ssize_t index = 0;
     long weight = 0;
     std::string preset_id;
+    PyObject* object = nullptr;
 };
 
 struct PluginEntry
@@ -1360,41 +1361,82 @@ PyObject* resolve_setting(PyObject*, PyObject* args)
 
 PyObject* build_backend_plugin_payload(PyObject*, PyObject* args)
 {
-    PyObject* entries = nullptr;
-    if (!PyArg_ParseTuple(args, "O:build_backend_plugin_payload", &entries))
+    PyObject* plugin_objects = nullptr;
+    if (!PyArg_ParseTuple(args, "O:build_backend_plugin_payload", &plugin_objects))
     {
         return nullptr;
     }
-    PyObject* sequence = PySequence_Fast(entries, "entries must be a sequence");
+    PyObject* sequence = PySequence_Fast(plugin_objects, "backend plugins must be a sequence");
     if (sequence == nullptr)
     {
         return nullptr;
     }
 
     std::vector<PluginEntry> plugins;
+    auto cleanup_plugins = [&plugins]() {
+        for (PluginEntry& plugin : plugins)
+        {
+            Py_XDECREF(plugin.slots);
+            Py_XDECREF(plugin.address);
+            Py_XDECREF(plugin.plugin_name);
+            Py_XDECREF(plugin.plugin_version);
+        }
+    };
     const Py_ssize_t size = PySequence_Fast_GET_SIZE(sequence);
     plugins.reserve(static_cast<std::size_t>(size));
     for (Py_ssize_t index = 0; index < size; ++index)
     {
-        PyObject* entry = PySequence_Fast_GET_ITEM(sequence, index);
+        PyObject* plugin_object = PySequence_Fast_GET_ITEM(sequence, index);
         PluginEntry plugin;
-        plugin.id = as_string(get_item(entry, "id"));
-        plugin.use = as_bool(get_item(entry, "use"));
-        if (plugin.use < 0)
+        PyObject* id = PyObject_CallMethod(plugin_object, "getId", nullptr);
+        PyObject* use = id != nullptr ? PyObject_CallMethod(plugin_object, "usePlugin", nullptr) : nullptr;
+        if (id == nullptr || use == nullptr)
         {
+            Py_XDECREF(id);
+            Py_XDECREF(use);
+            cleanup_plugins();
             Py_DECREF(sequence);
             return nullptr;
         }
-        plugin.slots = get_item(entry, "slots");
-        plugin.address = get_item(entry, "address");
-        plugin.port = as_long(get_item(entry, "port"));
-        plugin.plugin_name = get_item(entry, "plugin_name");
-        plugin.plugin_version = get_item(entry, "plugin_version");
+        plugin.id = as_string(id);
+        plugin.use = as_bool(use);
+        Py_DECREF(id);
+        Py_DECREF(use);
+        if (plugin.use < 0)
+        {
+            cleanup_plugins();
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        plugin.slots = PyObject_CallMethod(plugin_object, "getSupportedSlots", nullptr);
+        plugin.address = PyObject_CallMethod(plugin_object, "getAddress", nullptr);
+        PyObject* port = PyObject_CallMethod(plugin_object, "getPort", nullptr);
+        plugin.plugin_name = PyObject_CallMethod(plugin_object, "getPluginId", nullptr);
+        plugin.plugin_version = PyObject_CallMethod(plugin_object, "getVersion", nullptr);
+        if (plugin.slots == nullptr || plugin.address == nullptr || port == nullptr || plugin.plugin_name == nullptr || plugin.plugin_version == nullptr)
+        {
+            Py_XDECREF(port);
+            Py_XDECREF(plugin.slots);
+            Py_XDECREF(plugin.address);
+            Py_XDECREF(plugin.plugin_name);
+            Py_XDECREF(plugin.plugin_version);
+            cleanup_plugins();
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        plugin.port = as_long(port);
+        Py_DECREF(port);
         plugins.push_back(plugin);
     }
     std::sort(plugins.begin(), plugins.end(), [](const PluginEntry& left, const PluginEntry& right) { return left.id < right.id; });
 
     PyObject* result = PyList_New(0);
+    if (result == nullptr)
+    {
+        cleanup_plugins();
+        Py_DECREF(sequence);
+        return nullptr;
+    }
     for (const PluginEntry& plugin : plugins)
     {
         if (!plugin.use || plugin.slots == nullptr)
@@ -1405,6 +1447,7 @@ PyObject* build_backend_plugin_payload(PyObject*, PyObject* args)
         if (slots == nullptr)
         {
             Py_DECREF(result);
+            cleanup_plugins();
             Py_DECREF(sequence);
             return nullptr;
         }
@@ -1424,8 +1467,58 @@ PyObject* build_backend_plugin_payload(PyObject*, PyObject* args)
         }
         Py_DECREF(slots);
     }
+    cleanup_plugins();
     Py_DECREF(sequence);
     return result;
+}
+
+PyObject* append_backend_plugin_messages(PyObject*, PyObject* args)
+{
+    PyObject* slice_message = nullptr;
+    PyObject* plugin_objects = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:append_backend_plugin_messages", &slice_message, &plugin_objects))
+    {
+        return nullptr;
+    }
+
+    PyObject* payload_args = Py_BuildValue("(O)", plugin_objects);
+    PyObject* payloads = payload_args != nullptr ? build_backend_plugin_payload(nullptr, payload_args) : nullptr;
+    Py_XDECREF(payload_args);
+    if (payloads == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* sequence = PySequence_Fast(payloads, "backend plugin payloads must be a sequence");
+    Py_DECREF(payloads);
+    if (sequence == nullptr)
+    {
+        return nullptr;
+    }
+
+    const Py_ssize_t size = PySequence_Fast_GET_SIZE(sequence);
+    for (Py_ssize_t index = 0; index < size; ++index)
+    {
+        PyObject* payload = PySequence_Fast_GET_ITEM(sequence, index);
+        PyObject* plugin_message = PyObject_CallMethod(slice_message, "addRepeatedMessage", "s", "engine_plugins");
+        if (plugin_message == nullptr)
+        {
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        if (PyObject_SetAttrString(plugin_message, "id", get_item(payload, "id")) < 0 ||
+            PyObject_SetAttrString(plugin_message, "address", get_item(payload, "address")) < 0 ||
+            PyObject_SetAttrString(plugin_message, "port", get_item(payload, "port")) < 0 ||
+            PyObject_SetAttrString(plugin_message, "plugin_name", get_item(payload, "plugin_name")) < 0 ||
+            PyObject_SetAttrString(plugin_message, "plugin_version", get_item(payload, "plugin_version")) < 0)
+        {
+            Py_DECREF(plugin_message);
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        Py_DECREF(plugin_message);
+    }
+    Py_DECREF(sequence);
+    Py_RETURN_NONE;
 }
 
 PyObject* build_slicing_vertices(PyObject*, PyObject* args)
@@ -2199,12 +2292,12 @@ PyObject* build_objects_model_entries_from_nodes(PyObject*, PyObject* args)
 
 PyObject* sort_visibility_presets(PyObject*, PyObject* args)
 {
-    PyObject* entries = nullptr;
-    if (!PyArg_ParseTuple(args, "O:sort_visibility_presets", &entries))
+    PyObject* presets_object = nullptr;
+    if (!PyArg_ParseTuple(args, "O:sort_visibility_presets", &presets_object))
     {
         return nullptr;
     }
-    PyObject* sequence = PySequence_Fast(entries, "entries must be a sequence");
+    PyObject* sequence = PySequence_Fast(presets_object, "presets must be a sequence");
     if (sequence == nullptr)
     {
         return nullptr;
@@ -2214,18 +2307,53 @@ PyObject* sort_visibility_presets(PyObject*, PyObject* args)
     presets.reserve(static_cast<std::size_t>(size));
     for (Py_ssize_t index = 0; index < size; ++index)
     {
-        PyObject* entry = PySequence_Fast_GET_ITEM(sequence, index);
-        presets.push_back({as_long(get_item(entry, "index"), index), as_long(get_item(entry, "weight")), as_string(get_item(entry, "preset_id"))});
+        PyObject* preset = PySequence_Fast_GET_ITEM(sequence, index);
+        PyObject* weight = PyObject_GetAttrString(preset, "weight");
+        if (weight == nullptr)
+        {
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        const long weight_value = PyLong_AsLong(weight);
+        Py_DECREF(weight);
+        if (PyErr_Occurred())
+        {
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        PyObject* preset_id = PyObject_GetAttrString(preset, "presetId");
+        if (preset_id == nullptr)
+        {
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        const char* preset_id_text = PyUnicode_AsUTF8(preset_id);
+        if (preset_id_text == nullptr)
+        {
+            Py_DECREF(preset_id);
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        presets.push_back({index, weight_value, preset_id_text, preset});
+        Py_DECREF(preset_id);
     }
     std::sort(presets.begin(), presets.end(), [](const PresetEntry& left, const PresetEntry& right) {
         return left.weight == right.weight ? left.preset_id < right.preset_id : left.weight < right.weight;
     });
     PyObject* result = PyList_New(0);
+    if (result == nullptr)
+    {
+        Py_DECREF(sequence);
+        return nullptr;
+    }
     for (const PresetEntry& preset : presets)
     {
-        PyObject* index = PyLong_FromSsize_t(preset.index);
-        PyList_Append(result, index);
-        Py_DECREF(index);
+        if (PyList_Append(result, preset.object) < 0)
+        {
+            Py_DECREF(result);
+            Py_DECREF(sequence);
+            return nullptr;
+        }
     }
     Py_DECREF(sequence);
     return result;
@@ -2279,6 +2407,7 @@ PyMethodDef methods[] = {
     {"summarize_preview_layers", summarize_preview_layers, METH_VARARGS, "Summarize preview layer data."},
     {"resolve_setting", resolve_setting, METH_VARARGS, "Resolve a setting from fixed Cura stack precedence."},
     {"build_backend_plugin_payload", build_backend_plugin_payload, METH_VARARGS, "Build sorted CuraEngine backend plugin payloads."},
+    {"append_backend_plugin_messages", append_backend_plugin_messages, METH_VARARGS, "Append sorted CuraEngine backend plugin messages."},
     {"build_slicing_vertices", build_slicing_vertices, METH_VARARGS, "Build transformed and flattened CuraEngine object vertices."},
     {"build_objects_model_entries_from_nodes", build_objects_model_entries_from_nodes, METH_VARARGS, "Build ObjectsModel entries from scene nodes with native filtering and summarizing."},
     {"parsed_cache_key", parsed_cache_key, METH_VARARGS, "Build the native parsed-data cache key."},

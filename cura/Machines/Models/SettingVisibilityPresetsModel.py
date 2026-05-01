@@ -84,11 +84,7 @@ class SettingVisibilityPresetsModel(QObject):
         all_setting_visibility_preset = SettingVisibilityPreset(preset_id = "all", name = "All", weight = 9001)
         all_setting_visibility_preset.setSettings(list(CuraApplication.getInstance().getMachineManager().getAllSettingKeys()))
         items.append(all_setting_visibility_preset)
-        order = _cura_native_core.sort_visibility_presets([
-            {"index": index, "weight": int(item.weight), "preset_id": item.presetId}
-            for index, item in enumerate(items)
-        ])
-        items = [items[index] for index in order]
+        items = _cura_native_core.sort_visibility_presets(items)
 
         self.setItems(items)
 
