@@ -1,7 +1,7 @@
 import numpy
 import pytest
 
-from cura.Native.phase4_core import (
+from cura.Native.native_core import (
     bridge_event,
     build_backend_plugin_payload,
     build_slicing_vertices,
@@ -15,10 +15,10 @@ from cura.Native.phase4_core import (
     wrap_native_handle,
 )
 from cura.Settings.SettingVisibilityPreset import SettingVisibilityPreset
-from cura.Native.phase4_core import sort_visibility_presets
+from cura.Native.native_core import sort_visibility_presets
 
 
-def test_phase4_native_core_module_is_built_and_loaded():
+def test_cura_native_core_module_is_built_and_loaded():
     assert native_core_available() is True
 
 
@@ -53,6 +53,15 @@ def test_native_scene_graph_and_build_plate_index_core():
     assert filter_build_plate(entries, 0) == [1, 2]
 
 
+def test_native_build_plate_filter_propagates_visibility_errors():
+    class BrokenBool:
+        def __bool__(self):
+            raise RuntimeError("visibility failed")
+
+    with pytest.raises(RuntimeError, match = "visibility failed"):
+        filter_build_plate([{"id": 1, "build_plate": 0, "visible": BrokenBool()}], 0)
+
+
 def test_native_preview_data_model_summary():
     summary = summarize_preview_layers([
         {"layer_nr": 0, "segments": [(0, 0), (1, 1)]},
@@ -60,6 +69,15 @@ def test_native_preview_data_model_summary():
     ])
 
     assert summary == {"layer_count": 2, "segment_count": 3}
+
+
+def test_native_preview_summary_propagates_segment_length_errors():
+    class BrokenSegments:
+        def __len__(self):
+            raise RuntimeError("segments failed")
+
+    with pytest.raises(RuntimeError, match = "segments failed"):
+        summarize_preview_layers([{"segments": BrokenSegments()}])
 
 
 def test_native_settings_resolver_uses_cura_stack_order():
@@ -85,6 +103,19 @@ def test_native_slicing_backend_payload_builder_sorts_and_filters_plugins():
         {"id": "c", "address": "10.0.0.1", "port": 1, "plugin_name": "Alpha", "plugin_version": "1"},
         {"id": "b", "address": "10.0.0.2", "port": 2, "plugin_name": "Zed", "plugin_version": "2"},
     ]
+
+
+def test_native_slicing_backend_payload_builder_treats_missing_use_as_disabled():
+    assert build_backend_plugin_payload([
+        {"id": "missing-use", "slots": ["skip"], "address": "10.0.0.1", "port": 1, "plugin_name": "Plugin", "plugin_version": "1"}
+    ]) == []
+
+
+def test_native_slicing_backend_payload_builder_rejects_invalid_enabled_slots():
+    with pytest.raises(TypeError, match = "slots must be a sequence"):
+        build_backend_plugin_payload([
+            {"id": "bad-slots", "use": True, "slots": 1, "address": "10.0.0.1", "port": 1, "plugin_name": "Plugin", "plugin_version": "1"}
+        ])
 
 
 def test_native_slicing_vertex_payload_builder_matches_python_transform():

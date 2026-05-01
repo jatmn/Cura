@@ -24,7 +24,7 @@ from UM.Settings.Validator import ValidatorState
 from UM.Settings.SettingRelation import RelationType
 
 from cura.CuraApplication import CuraApplication
-from cura.Native.phase4_core import build_backend_plugin_payload, build_slicing_vertices
+from cura.Native.native_core import build_backend_plugin_payload, build_slicing_vertices
 from cura.Scene.CuraSceneNode import CuraSceneNode
 from cura.OneAtATimeIterator import OneAtATimeIterator
 from cura.Settings.ExtruderManager import ExtruderManager

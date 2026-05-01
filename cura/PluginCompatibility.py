@@ -32,11 +32,11 @@ DEPRECATED_API_SHIMS: Dict[str, str] = {
 }
 
 
-OPTIONAL_CPP_PLUGIN_API = {
-    "status": "additive",
+NATIVE_PLUGIN_API = {
+    "status": "native_primary",
     "required_for_python_plugins": False,
     "legacy_python_plugins_supported": True,
-    "registration_surface": "existing Python register(app) remains authoritative"
+    "registration_surface": "native API is primary for new plugin surfaces; existing Python register(app) remains supported for legacy plugins"
 }
 
 _deprecated_api_calls: Dict[str, int] = {}

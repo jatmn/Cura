@@ -695,17 +695,17 @@ class CuraConan(ConanFile):
             pot.generate()
 
     def build(self):
-        self._build_phase3_native_helper()
+        self._build_cura_native_core()
         for po_file in Path(self.source_folder, "resources", "i18n").glob("**/*.po"):
             mo_file = Path(self.build_folder, po_file.with_suffix('.mo').relative_to(self.source_folder))
             mo_file = mo_file.parent.joinpath("LC_MESSAGES", mo_file.name)
             mkdir(self, str(unix_path(self, Path(mo_file).parent)))
             self.run(f"msgfmt {po_file} -o {mo_file} -f", env="conanbuild")
 
-    def _build_phase3_native_helper(self):
+    def _build_cura_native_core(self):
         python_executable = self._script_dir.joinpath("python.exe" if self.settings.os == "Windows" else "python")
-        source_dir = Path(self.source_folder, "tools", "phase3_native")
-        build_dir = Path(self.build_folder, "phase3-native")
+        source_dir = Path(self.source_folder, "tools", "native_core")
+        build_dir = Path(self.build_folder, "native-core")
         self.run(
             f'cmake -S "{source_dir}" -B "{build_dir}" -DPython3_EXECUTABLE="{python_executable}"',
             env = "conanbuild"

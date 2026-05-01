@@ -1,4 +1,4 @@
-from cura.Native.phase4_core import native_core_available, sort_visibility_presets
+from cura.Native.native_core import native_core_available, sort_visibility_presets
 from cura.Settings.SettingVisibilityPreset import SettingVisibilityPreset
 
 

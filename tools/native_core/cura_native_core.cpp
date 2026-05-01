@@ -67,6 +67,20 @@ long as_long(PyObject* object, long fallback = 0)
     return result;
 }
 
+int as_bool(PyObject* object, int fallback = 0)
+{
+    if (object == nullptr)
+    {
+        return fallback;
+    }
+    const int result = PyObject_IsTrue(object);
+    if (result < 0)
+    {
+        return -1;
+    }
+    return result;
+}
+
 PyObject* mesh_metadata(PyObject*, PyObject* args)
 {
     PyObject* vertices = nullptr;
@@ -209,7 +223,14 @@ PyObject* filter_build_plate(PyObject*, PyObject* args)
     {
         PyObject* entry = PySequence_Fast_GET_ITEM(sequence, index);
         PyObject* visible = get_item(entry, "visible");
-        if (as_long(get_item(entry, "build_plate"), -1) == plate && (visible == nullptr || PyObject_IsTrue(visible)))
+        const int is_visible = as_bool(visible, 1);
+        if (is_visible < 0)
+        {
+            Py_DECREF(result);
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        if (as_long(get_item(entry, "build_plate"), -1) == plate && is_visible)
         {
             PyObject* id = get_item(entry, "id");
             if (id != nullptr)
@@ -243,6 +264,11 @@ PyObject* summarize_preview_layers(PyObject*, PyObject* args)
         if (segments != nullptr)
         {
             const Py_ssize_t length = PyObject_Length(segments);
+            if (length < 0)
+            {
+                Py_DECREF(sequence);
+                return nullptr;
+            }
             if (length > 0)
             {
                 segment_count += length;
@@ -314,7 +340,12 @@ PyObject* build_backend_plugin_payload(PyObject*, PyObject* args)
         PyObject* entry = PySequence_Fast_GET_ITEM(sequence, index);
         PluginEntry plugin;
         plugin.id = as_string(get_item(entry, "id"));
-        plugin.use = PyObject_IsTrue(get_item(entry, "use"));
+        plugin.use = as_bool(get_item(entry, "use"));
+        if (plugin.use < 0)
+        {
+            Py_DECREF(sequence);
+            return nullptr;
+        }
         plugin.slots = get_item(entry, "slots");
         plugin.address = get_item(entry, "address");
         plugin.port = as_long(get_item(entry, "port"));
@@ -334,8 +365,9 @@ PyObject* build_backend_plugin_payload(PyObject*, PyObject* args)
         PyObject* slots = PySequence_Fast(plugin.slots, "slots must be a sequence");
         if (slots == nullptr)
         {
-            PyErr_Clear();
-            continue;
+            Py_DECREF(result);
+            Py_DECREF(sequence);
+            return nullptr;
         }
         const Py_ssize_t slot_count = PySequence_Fast_GET_SIZE(slots);
         for (Py_ssize_t slot_index = 0; slot_index < slot_count; ++slot_index)
@@ -523,14 +555,14 @@ PyMethodDef methods[] = {
 
 PyModuleDef module = {
     PyModuleDef_HEAD_INIT,
-    "_phase4_core",
-    "Cura Phase 4-6 native data core helpers",
+    "_cura_native_core",
+    "Cura native data core",
     -1,
     methods
 };
 }
 
-PyMODINIT_FUNC PyInit__phase4_core()
+PyMODINIT_FUNC PyInit__cura_native_core()
 {
     import_array();
     return PyModule_Create(&module);

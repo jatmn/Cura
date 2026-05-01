@@ -1,6 +1,6 @@
 # Phase 4: Native Cores
 
-Phase 4 moves heavier internal data storage to C++ after smaller helper work proves the boundaries. Python remains the plugin and scripting surface.
+Phase 4 moves heavier internal data storage to C++ after smaller helper work proves the boundaries. Python remains the plugin and scripting surface, but completed native-core operations are owned by C++.
 
 ## Native Data Core Targets
 
@@ -24,11 +24,11 @@ Python wrappers must preserve:
 Current implementation evidence:
 
 - `cura/Native/NativeContracts.py` records the delivered native wrapper contract for `cura.Native.convex_hull.project_unique_rounded_xz`.
-- `tests/TestPhase4NativeContracts.py` verifies wrapper and fallback names, the `CURA_PHASE3_DISABLE_NATIVE` fallback switch, accepted dtypes, output ownership, and the fact that the helper is not a plugin-visible API.
+- `tests/TestNativeBoundaryContracts.py` verifies wrapper and oracle names, the `CURA_CONVEX_HULL_DISABLE_NATIVE` debug switch, accepted dtypes, output ownership, and the fact that the helper is not a plugin-visible API.
 - Scene and mesh identity are covered with a `SceneNode`, `MeshData`, and `ConvexHullDecorator` lifetime test. The test asserts that the helper does not replace mesh data, decorator ownership, or input vertex arrays.
 - Qt affinity is enforced as a contract boundary: native helpers are pure compute, while Qt objects, signals, and scene mutation remain on the Python/Qt main thread.
-- `tools/phase3_native/phase4_core.cpp` implements the native scene/index, mesh metadata, build-plate filter, preview summary, settings resolver, and slicing payload core.
-- `cura/Native/phase4_core.py` is the Python wrapper and fallback surface for `_phase4_core`.
+- `tools/native_core/cura_native_core.cpp` implements the native scene/index, mesh metadata, build-plate filter, preview summary, settings resolver, and slicing payload core.
+- `cura/Native/native_core.py` is the thin Python wrapper for `_cura_native_core`; production calls require the native extension.
 
 ## Native Settings Resolver
 
@@ -53,7 +53,7 @@ Required tests:
 Current corpus evidence:
 
 - `cura/Native/NativeContracts.py` defines `SETTINGS_RESOLVER_CORPUS` with the Python surfaces that any native settings resolver must compare against: `GlobalStack`, `ExtruderStack`, `PerObjectContainerStack`, and `CuraFormulaFunctions`.
-- `tests/TestPhase4NativeContracts.py` locks the corpus id, Python surfaces, parity inputs, and existing settings test files for default-enabled native resolver coverage.
+- `tests/TestNativeBoundaryContracts.py` locks the corpus id, Python surfaces, parity inputs, and existing settings test files for default-enabled native resolver coverage.
 
 ## Native Slicing Job Builder
 
@@ -69,8 +69,8 @@ Required behavior:
 Current golden-scope evidence:
 
 - `cura/Native/NativeContracts.py` defines `SLICE_PAYLOAD_CORPUS` for the `plugins.CuraEngineBackend.StartSliceJob` payload surface.
-- `tests/TestPhase4NativeContracts.py` locks the required golden payload inputs: engine plugins, object ids, extruder settings, global settings, and per-object settings.
-- `tests/TestPhase4NativeContracts.py::test_start_slice_job_backend_plugin_payload_matches_golden` runs `StartSliceJob._runMeasured()` against a fake Arcus message and verifies backend plugin id, address, port, name, version, and object id payload fields.
+- `tests/TestNativeBoundaryContracts.py` locks the required golden payload inputs: engine plugins, object ids, extruder settings, global settings, and per-object settings.
+- `tests/TestNativeBoundaryContracts.py::test_start_slice_job_backend_plugin_payload_matches_golden` runs `StartSliceJob._runMeasured()` against a fake Arcus message and verifies backend plugin id, address, port, name, version, and object id payload fields.
 - Phase 1 instrumentation remains active in `plugins/CuraEngineBackend/StartSliceJob.py` through the `slicing_prep.start_slice_job.run` metric, and Phase 2 reports include slicing-prep runs for the current corpus.
 
 ## Acceptance Criteria
@@ -82,9 +82,9 @@ Current golden-scope evidence:
 
 Phase 4 completion evidence:
 
-- Focused command: `python scripts\run_pytest_from_conan.py tests\TestPhase4NativeCoreImplementation.py tests\TestPhase5NativePluginAPI.py tests\TestPhase6NativeUIModel.py tests\TestPhase4NativeContracts.py tests\TestPhase6UICompatibility.py tests\Settings\TestSettingVisibilityPresets.py -q`
+- Focused command: `python scripts\run_pytest_from_conan.py tests\TestCuraNativeCoreImplementation.py tests\TestNativePluginAPI.py tests\TestNativeUIModel.py tests\TestNativeBoundaryContracts.py tests\TestPhase6UICompatibility.py tests\Settings\TestSettingVisibilityPresets.py -q`
 - Result: `29 passed`.
 
 ## Implementation Status
 
-Phase 4 is implementation-complete for the current native sidecar architecture. Python objects remain the compatibility wrappers, while `_phase4_core` owns the native data-core operations and is default-enabled through `cura/Native/phase4_core.py`.
+Phase 4 is implementation-complete for the currently measured native-core surfaces. Python objects remain compatibility wrappers, while `_cura_native_core` owns the native data-core operations and is required through `cura/Native/native_core.py`.

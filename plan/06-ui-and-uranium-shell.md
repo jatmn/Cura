@@ -55,8 +55,8 @@ Current plugin UI evidence:
 
 - `tests/TestPhase6UICompatibility.py` verifies that `PostProcessingPlugin._createView()` still loads `PostProcessingPlugin.qml`, passes the plugin as the QML manager, finds `postProcessingSaveAreaButton`, and registers that button through `CuraApplication.addAdditionalComponent("saveButton", ...)`.
 - The failure path is also covered: when the QML component cannot be created, no additional component is registered.
-- `SettingVisibilityPresetsModel._populate` delegates preset ordering to `cura.Native.phase4_core.sort_visibility_presets`, which uses `_phase4_core.sort_visibility_presets` when the native module is loaded.
-- `tests/TestPhase6NativeUIModel.py` verifies the native-backed model ordering path.
+- `SettingVisibilityPresetsModel._populate` delegates preset ordering to `cura.Native.native_core.sort_visibility_presets`, which uses `_cura_native_core.sort_visibility_presets` when the native module is loaded.
+- `tests/TestNativeUIModel.py` verifies the native-backed model ordering path.
 
 ## Acceptance Criteria
 
@@ -69,9 +69,9 @@ Phase 6 completion evidence:
 
 - Measurement evidence: `build/performance-phase2-lazy-tree/*-run*.md` includes `startup.run.setting_visibility_presets_model` and `scene.objects_model.update` across the repeated corpus.
 - Post-migration measurement evidence: `build/performance-phase6-ui-native/summary.md` and `*-run*.md` include three cold-startup and warm-startup runs. `startup.run.setting_visibility_presets_model` records 168.3 ms, 175.1 ms, and 188.8 ms for cold startup and 172.5 ms, 185.8 ms, and 168.3 ms for warm startup.
-- Focused command: `python scripts\run_pytest_from_conan.py tests\TestPhase4NativeCoreImplementation.py tests\TestPhase5NativePluginAPI.py tests\TestPhase6NativeUIModel.py tests\TestPhase4NativeContracts.py tests\TestPhase6UICompatibility.py tests\Settings\TestSettingVisibilityPresets.py -q`
+- Focused command: `python scripts\run_pytest_from_conan.py tests\TestCuraNativeCoreImplementation.py tests\TestNativePluginAPI.py tests\TestNativeUIModel.py tests\TestNativeBoundaryContracts.py tests\TestPhase6UICompatibility.py tests\Settings\TestSettingVisibilityPresets.py -q`
 - Result: `29 passed`.
 
 ## Implementation Status
 
-Phase 6 is implementation-complete for the measured `SettingVisibilityPresetsModel` native-backed migration. The QML-facing Python `QObject` remains the compatibility wrapper, while the measured ordering operation is handled by `_phase4_core`.
+Phase 6 is implementation-complete for the measured `SettingVisibilityPresetsModel` native-backed migration. The QML-facing Python `QObject` remains the compatibility wrapper, while the measured ordering operation is handled by `_cura_native_core`.

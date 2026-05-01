@@ -7,21 +7,23 @@ from typing import Any
 import numpy
 
 try:
-    from cura.Native import _phase3_helper
+    from cura.Native import _convex_hull_core
 except ImportError:
-    _phase3_helper = None
+    _convex_hull_core = None
 
 
-_ENV_DISABLE_NATIVE = "CURA_PHASE3_DISABLE_NATIVE"
+_ENV_DISABLE_NATIVE = "CURA_CONVEX_HULL_DISABLE_NATIVE"
 
 
 def native_helper_available() -> bool:
-    return _phase3_helper is not None and os.environ.get(_ENV_DISABLE_NATIVE, "").lower() not in {"1", "true", "yes", "on"}
+    return _convex_hull_core is not None and os.environ.get(_ENV_DISABLE_NATIVE, "").lower() not in {"1", "true", "yes", "on"}
 
 
 def project_unique_rounded_xz(vertices: numpy.ndarray) -> numpy.ndarray:
     if native_helper_available() and vertices.dtype in {numpy.dtype("float32"), numpy.dtype("float64")}:
-        return _phase3_helper.project_unique_rounded_xz(numpy.round(vertices, 1))
+        return _convex_hull_core.project_unique_rounded_xz(numpy.round(vertices, 1))
+    if _convex_hull_core is None:
+        raise RuntimeError("Cura convex-hull native core extension is required for this operation")
     return project_unique_rounded_xz_python(vertices)
 
 
@@ -36,4 +38,4 @@ def project_unique_rounded_xz_python(vertices: numpy.ndarray) -> numpy.ndarray:
 
 
 def native_module() -> Any:
-    return _phase3_helper
+    return _convex_hull_core

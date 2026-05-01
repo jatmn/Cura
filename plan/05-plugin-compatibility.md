@@ -8,7 +8,7 @@ Plugin compatibility protects the Cura ecosystem while internals become faster.
 - Current plugin registration through metadata, `getMetaData()`, and `register(app)` remains supported.
 - `Cura.API` is the preferred stable layer for new plugin-facing behavior.
 - Internal Python APIs used by existing plugins keep working through wrappers or shims unless explicitly deprecated.
-- Optional C++ plugin APIs are additive and must not force old plugins to rewrite.
+- Native plugin APIs are primary for new native surfaces and must not force old Python plugins to rewrite.
 
 ## Wrapper Objects
 
@@ -51,9 +51,9 @@ Current shim evidence:
 - `cura/PluginCompatibility.py` defines `DEPRECATED_API_SHIMS` and warning-once call tracking helpers.
 - `tests/TestPluginCompatibilityMatrix.py` verifies call counts and confirms repeated calls warn once per deprecated API.
 
-## Optional C++ Plugin API
+## Native Plugin API
 
-The native plugin API is additive and Python compatibility remains stable.
+The native plugin API is primary for new native surfaces, while Python compatibility remains stable for existing plugins.
 
 It provides:
 
@@ -65,10 +65,10 @@ It provides:
 
 Current additive API evidence:
 
-- `cura/PluginCompatibility.py` records that optional C++ plugin support is additive, not required for Python plugins, and that existing Python `register(app)` remains authoritative.
+- `cura/PluginCompatibility.py` records that native plugin support is additive for legacy compatibility: existing Python `register(app)` plugins keep working, while new native API surfaces are exposed by the C++ core.
 - `tests/TestPluginCompatibilityMatrix.py` verifies those compatibility flags.
-- `_phase4_core.plugin_api_descriptor`, `_phase4_core.bridge_event`, and `_phase4_core.wrap_native_handle` provide the loadable C++ API descriptor, event bridge, and wrapper handle surfaces.
-- `tests/TestPhase5NativePluginAPI.py` verifies those native plugin surfaces load and preserve Python plugin compatibility.
+- `_cura_native_core.plugin_api_descriptor`, `_cura_native_core.bridge_event`, and `_cura_native_core.wrap_native_handle` provide the loadable C++ API descriptor, event bridge, and wrapper handle surfaces.
+- `tests/TestNativePluginAPI.py` verifies those native plugin surfaces load and preserve Python plugin compatibility.
 
 ## Compatibility Matrix
 
@@ -84,7 +84,7 @@ The current executable matrix is defined in `cura/PluginCompatibility.py` and co
 | Profile reader/writer | `plugins.CuraProfileReader` and `plugins.CuraProfileWriter`. |
 | Marketplace/cloud | `plugins.Marketplace` extension list with sync and marketplace objects. |
 | Deprecated APIs | Warning-once tracking for known compatibility shims. |
-| Optional C++ API | Additive-only policy verified in tests. |
+| Native API | Native-primary policy with legacy Python support verified in tests. |
 
 ## Acceptance Criteria
 
@@ -95,9 +95,9 @@ The current executable matrix is defined in `cura/PluginCompatibility.py` and co
 
 Phase 5 completion evidence:
 
-- Focused command: `python scripts\run_pytest_from_conan.py tests\TestPhase4NativeCoreImplementation.py tests\TestPhase5NativePluginAPI.py tests\TestPhase6NativeUIModel.py tests\TestPhase4NativeContracts.py tests\TestPhase6UICompatibility.py tests\Settings\TestSettingVisibilityPresets.py -q`
+- Focused command: `python scripts\run_pytest_from_conan.py tests\TestCuraNativeCoreImplementation.py tests\TestNativePluginAPI.py tests\TestNativeUIModel.py tests\TestNativeBoundaryContracts.py tests\TestPhase6UICompatibility.py tests\Settings\TestSettingVisibilityPresets.py -q`
 - Result: `29 passed`.
 
 ## Implementation Status
 
-Phase 5 is implementation-complete for the current additive native API architecture. Python `register(app)` plugins remain authoritative, and `_phase4_core` provides the native API descriptor, event bridge metadata, and wrapper handles side by side.
+Phase 5 is implementation-complete for the current native API compatibility architecture. Python `register(app)` plugins remain supported for legacy compatibility, and `_cura_native_core` provides the native API descriptor, event bridge metadata, and wrapper handles side by side.

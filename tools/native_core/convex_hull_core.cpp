@@ -123,14 +123,14 @@ PyMethodDef methods[] = {
 
 PyModuleDef module = {
     PyModuleDef_HEAD_INIT,
-    "_phase3_helper",
-    "Cura Phase 3 measured hot-path helpers",
+    "_convex_hull_core",
+    "Cura convex-hull native core",
     -1,
     methods
 };
 }
 
-PyMODINIT_FUNC PyInit__phase3_helper()
+PyMODINIT_FUNC PyInit__convex_hull_core()
 {
     import_array();
     return PyModule_Create(&module);

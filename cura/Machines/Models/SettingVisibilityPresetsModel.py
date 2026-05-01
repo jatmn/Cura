@@ -10,7 +10,7 @@ from UM.Preferences import Preferences
 from UM.Resources import Resources
 
 from UM.i18n import i18nCatalog
-from cura.Native.phase4_core import sort_visibility_presets
+from cura.Native.native_core import sort_visibility_presets
 from cura.Settings.SettingVisibilityPreset import SettingVisibilityPreset
 
 catalog = i18nCatalog("cura")

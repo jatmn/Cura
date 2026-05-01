@@ -1,7 +1,7 @@
-from cura.Native.phase4_core import bridge_event, native_core_available, plugin_api_descriptor, wrap_native_handle
+from cura.Native.native_core import bridge_event, native_core_available, plugin_api_descriptor, wrap_native_handle
 
 
-def test_optional_cpp_plugin_api_is_loadable_and_additive():
+def test_native_plugin_api_is_loadable_with_legacy_python_support():
     assert native_core_available() is True
 
     descriptor = plugin_api_descriptor()

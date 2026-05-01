@@ -3,7 +3,7 @@ import warnings
 
 from cura.PluginCompatibility import (
     DEPRECATED_API_SHIMS,
-    OPTIONAL_CPP_PLUGIN_API,
+    NATIVE_PLUGIN_API,
     PLUGIN_COMPATIBILITY_CASES,
     deprecated_api_call_count,
     record_deprecated_api_call,
@@ -105,8 +105,9 @@ def test_deprecated_api_shim_tracking_warns_once_per_api():
     assert issubclass(caught[0].category, DeprecationWarning)
 
 
-def test_optional_cpp_plugin_api_is_additive_to_python_plugins():
-    assert OPTIONAL_CPP_PLUGIN_API["status"] == "additive"
-    assert OPTIONAL_CPP_PLUGIN_API["required_for_python_plugins"] is False
-    assert OPTIONAL_CPP_PLUGIN_API["legacy_python_plugins_supported"] is True
-    assert "Python register(app)" in OPTIONAL_CPP_PLUGIN_API["registration_surface"]
+def test_native_plugin_api_is_primary_with_legacy_python_plugin_support():
+    assert NATIVE_PLUGIN_API["status"] == "native_primary"
+    assert NATIVE_PLUGIN_API["required_for_python_plugins"] is False
+    assert NATIVE_PLUGIN_API["legacy_python_plugins_supported"] is True
+    assert "native API is primary" in NATIVE_PLUGIN_API["registration_surface"]
+    assert "Python register(app) remains supported" in NATIVE_PLUGIN_API["registration_surface"]

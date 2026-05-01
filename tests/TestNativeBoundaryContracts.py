@@ -32,7 +32,7 @@ def test_convex_hull_native_wrapper_contract_is_explicit():
     assert contract == CONVEX_HULL_CONTRACT
     assert contract.python_wrapper == "cura.Native.convex_hull.project_unique_rounded_xz"
     assert contract.python_fallback == "cura.Native.convex_hull.project_unique_rounded_xz_python"
-    assert contract.fallback_environment == "CURA_PHASE3_DISABLE_NATIVE"
+    assert contract.fallback_environment == "CURA_CONVEX_HULL_DISABLE_NATIVE"
     assert contract.supported_dtypes == ("float32", "float64")
     assert contract.mutates_input is False
     assert contract.returns_new_array is True

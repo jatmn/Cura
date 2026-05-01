@@ -40,11 +40,11 @@ def _time_call(function: Callable[[numpy.ndarray], numpy.ndarray], vertices: num
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description = "Benchmark the Phase 3 convex-hull native helper boundary.")
+    parser = argparse.ArgumentParser(description = "Benchmark the convex-hull native core boundary.")
     parser.add_argument("--rows", type = int, action = "append",
                         help = "Dataset size to benchmark. May be passed multiple times.")
     parser.add_argument("--repeat", type = int, default = 25)
-    parser.add_argument("--output", type = Path, default = Path("build") / "performance-phase3" / "convex-hull-helper.json")
+    parser.add_argument("--output", type = Path, default = Path("build") / "performance-native" / "convex-hull-helper.json")
     args = parser.parse_args()
 
     row_counts = args.rows or [5000, 50000, 200000]
@@ -74,8 +74,8 @@ def main() -> int:
         "native_available": native_helper_available(),
         "repeat": args.repeat,
         "datasets": datasets,
-        "disable_env": "CURA_PHASE3_DISABLE_NATIVE",
-        "disable_env_value": os.environ.get("CURA_PHASE3_DISABLE_NATIVE", "")
+        "disable_env": "CURA_CONVEX_HULL_DISABLE_NATIVE",
+        "disable_env_value": os.environ.get("CURA_CONVEX_HULL_DISABLE_NATIVE", "")
     }
 
     args.output.parent.mkdir(parents = True, exist_ok = True)
