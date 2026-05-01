@@ -1,0 +1,79 @@
+# Phase 1: Measure First
+
+Phase 1 creates the measurement system and baseline dataset. No rewrite, lazy-load, or C++ work should be accepted until this phase can show where time is actually going.
+
+## Goals
+
+- Measure cold and warm startup from process launch to first usable UI.
+- Separate Python import time from application initialization and GUI startup.
+- Break plugin loading into discovery, metadata read, import, register, trust checks, and activation.
+- Measure definition/profile/material metadata loading and full container deserialization.
+- Measure scene updates, mesh loading, convex hull calculation, preview rendering, preview data packing, and CuraEngine job preparation.
+- Produce repeatable reports that later phases can compare against.
+
+## Startup And Loading Probes
+
+Add timing markers around these areas:
+
+- `cura_app.py`: process start, environment setup, crash/Sentry setup, `CuraApplication` import, app construction, `app.run()`.
+- `CuraApplication.__init__`: constructor wall time and major dependency metadata setup.
+- `CuraApplication.initialize()`: resource paths, setting definitions/functions, resource/storage type registration, empty containers, version-upgrade setup.
+- `CuraApplication._loadPlugins()`: Cura plugin type registration, plugin location setup, preloaded plugins, and Uranium `loadPlugins()`.
+- Uranium `PluginRegistry`: plugin scan, metadata parse, Python import, `register(app)`, enable/disable decision, trust checks.
+- `CuraContainerRegistry.loadAllMetadata()`: resource scan, metadata parse, metadata index build, invalid quality cleanup.
+- `ContainerTree`, `MachineNode`, `VariantNode`, `MaterialNode`, and `QualityNode`: lazy expansion time and query fanout.
+- `CuraApplication.run()`: machine error checker, machine manager, container manager, build volume, models, API, output devices, file providers, QML engine, and first window.
+
+## Runtime Performance Probes
+
+Add targeted timings for:
+
+- Mesh reader plugin execution, including `TrimeshReader`, 3MF/Savitar paths, mesh normalization, and conversion to `MeshData`.
+- Scene insertion and decoration after mesh load.
+- `CuraSceneNode` bounding box calculation.
+- `ConvexHullDecorator` projected hull generation and cache invalidation.
+- `ObjectsModel._update()` and other scene-driven model updates.
+- `PreviewPass.render()` and simulation view layer rendering.
+- `ProcessSlicedLayersJob` and `LayerDataBuilder.build()`.
+- `Nest2DArrange`, `GridArrange`, and collision checks.
+- `CuraEngineBackend.slice()` and `StartSliceJob.run()`, including settings expansion, object grouping, vertex transforms, UV/texture payloads, and Arcus message send.
+
+## Baseline Dataset
+
+Use a fixed benchmark corpus:
+
+- Empty startup with no user-added printer.
+- Startup with one common active printer and default material/profile.
+- Startup with existing user config containing multiple printers and Marketplace plugins.
+- Add-printer flow with a common UltiMaker printer and one generic printer.
+- Load small, medium, and large STL/3MF models.
+- Load a project with multiple models, grouped models, support/cutting/infill meshes, and painted extruders.
+- Slice a simple model, a large model, and a multi-extruder project.
+- Open preview/simulation for a small and large sliced result.
+
+## Local Test Setup
+
+- A sibling CuraEngine checkout is available at `../CuraEngine`.
+- Record whether each slicing-prep run uses the packaged/conan CuraEngine, a local sibling build, or a custom executable path.
+- Keep Cura-side job-prep timings separate from CuraEngine process execution timings so local engine changes do not blur GUI/backend-prep measurements.
+
+## Report Format
+
+Each run should record:
+
+- Git branch and commit.
+- OS, CPU, RAM, Python version, Qt/PyQt version, and build/package mode.
+- Cold or warm run.
+- User config profile used.
+- CuraEngine source and executable path used, if slicing is part of the run.
+- Command and environment variables.
+- Wall time, CPU time where available, memory peak where available, and event-loop blocking spans.
+- JSON or CSV timing output plus a human-readable Markdown summary.
+
+## Acceptance Criteria
+
+- Baseline report exists for cold startup, warm startup, mesh load, preview, and slicing-prep scenarios.
+- Every later optimization can point to a specific Phase 1 timing bucket.
+- Unknown claims remain marked `to measure`.
+- Profiling overhead is measured or disabled for final comparison runs.
+- Measurement output can be compared across runs without manual log scraping.
