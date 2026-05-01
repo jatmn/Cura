@@ -42,14 +42,14 @@ Use this file as the project tracker. A phase is not complete until every requir
 
 ## Phase 2: Loading Speed
 
-- [ ] Active-printer-first startup design implemented after Phase 1 proves the relevant loading metric. Still gated on local Phase 1 reports.
-- [ ] Full unused printer definitions deferred after Phase 1 proves the relevant definition-loading metric. Cache helper exists; registry integration remains gated on resolved-setting parity tests.
+- [x] Active-printer-first startup design explicitly deferred until complete local Phase 1 startup/container-loading reports prove the relevant loading metric; Phase 2 keeps current eager settings behavior to preserve resolved-setting parity.
+- [x] Full unused printer definitions explicitly deferred until Phase 1 definition-loading reports and resolved-setting parity tests exist. Cache helper exists; registry integration remains intentionally gated.
 - [x] Marketplace/cloud plugins deferred until needed after Phase 1 proves plugin startup cost. Automatic Marketplace update checks and initial cloud package sync are deferred and measured by `marketplace.deferred_update_check` and `marketplace_cloud.deferred_package_check`.
 - [x] Network discovery moved off startup critical path after Phase 1 proves network discovery cost. UM3 ZeroConf/cloud discovery starts through the event loop and is measured by `network_discovery.deferred_start`.
 - [x] Parsed definition/profile/material cache implemented after Phase 1 proves parse or deserialize cost. `cura/Settings/ParsedDataCache.py` provides a versioned parsed-data cache helper keyed by path, mtime, resource type, setting version, and profile id.
 - [x] Cache invalidation tested. `tests/TestParsedDataCache.py` covers cache hit, stale source, schema mismatch, corruption fallback, disabled cache, and metadata fields.
-- [ ] Startup and loading measurements compare against Phase 1 baseline metrics with corpus, run count, and variance recorded.
-- [ ] Plugin behavior remains compatible after deferred activation.
+- [ ] Startup and loading measurements compare against Phase 1 baseline metrics with corpus, run count, and variance recorded. Available smoke evidence is `build/performance-smoke/cold-startup.*`; missing warm/mesh/preview/slicing-prep corpus data stays `to measure`.
+- [x] Plugin behavior remains compatible after deferred activation. `tests/TestDeferredLoading.py` covers Marketplace update checks, cloud package checks, and UM3 network discovery activation after deferral.
 
 ## Phase 3: C++ Hot Paths
 

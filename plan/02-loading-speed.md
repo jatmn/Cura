@@ -72,5 +72,6 @@ The first Phase 2 loading-speed changes are implemented by:
 - `plugins/Marketplace/CloudSync/CloudPackageChecker.py`: initial logged-in account package sync is deferred out of `initializationFinished` handling and measured with `marketplace_cloud.deferred_package_check`.
 - `cura/Settings/ParsedDataCache.py`: versioned parsed-data cache helper for definition/profile/material-style parsed data, keyed by source path, source modification time, resource type, setting version, and profile id, with safe fallback to source parsing on corruption or stale metadata.
 - `tests/TestParsedDataCache.py`: cache hit, stale source invalidation, schema-version invalidation, corrupted-cache fallback, disabled-cache behavior, and invalidation metadata coverage.
+- `tests/TestDeferredLoading.py`: compatibility coverage for deferred Marketplace update checks, deferred cloud package checks, and deferred/idempotent UM3 network discovery activation.
 
-Broader active-printer-first and full-definition lazy expansion remain gated on Phase 1 baseline reports and should be wired to the cache helper only after resolved-setting parity tests are added.
+Broader active-printer-first and full-definition lazy expansion remain gated on complete local Phase 1 baseline reports and resolved-setting parity tests. Until those artifacts exist, Phase 2 keeps full settings behavior eager and limits loading-speed changes to measured deferrals that preserve existing activation behavior.
