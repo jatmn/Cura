@@ -12,7 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from cura.Native.convex_hull import native_helper_available, project_unique_rounded_xz
+from cura.Native import _convex_hull_core
 
 
 def _project_unique_rounded_xz_reference(vertices: numpy.ndarray) -> numpy.ndarray:
@@ -64,12 +64,12 @@ def main() -> int:
         vertices[rows // 2:] = vertices[:rows // 2]
 
         python_result = _project_unique_rounded_xz_reference(vertices)
-        native_result = project_unique_rounded_xz(vertices)
+        native_result = _convex_hull_core.project_unique_rounded_xz(vertices)
         if not _same_rows(python_result, native_result):
             raise AssertionError(f"native helper output does not match benchmark reference for {rows} rows")
 
         python_stats = _time_call(_project_unique_rounded_xz_reference, vertices, args.repeat)
-        native_stats = _time_call(project_unique_rounded_xz, vertices, args.repeat)
+        native_stats = _time_call(_convex_hull_core.project_unique_rounded_xz, vertices, args.repeat)
         datasets.append({
             "rows": rows,
             "python": python_stats,
@@ -80,7 +80,7 @@ def main() -> int:
     report = {
         "schema_version": 1,
         "helper": "project_unique_rounded_xz",
-        "native_available": native_helper_available(),
+        "native_available": _convex_hull_core is not None,
         "repeat": args.repeat,
         "datasets": datasets
     }

@@ -9,7 +9,7 @@ from typing import Dict, Tuple
 class NativeWrapperContract:
     helper_id: str
     phase1_metric: str
-    python_wrapper: str
+    native_entry: str
     input_contract: str
     output_contract: str
     identity_contract: str
@@ -32,7 +32,7 @@ class NativeComparisonCorpus:
 CONVEX_HULL_CONTRACT = NativeWrapperContract(
     helper_id = "convex_hull.project_unique_rounded_xz",
     phase1_metric = "scene.convex_hull.compute_2d",
-    python_wrapper = "cura.Native.convex_hull.project_unique_rounded_xz",
+    native_entry = "cura.Native._convex_hull_core.project_unique_rounded_xz",
     input_contract = "(n, 3) transformed mesh vertices as a numpy array",
     output_contract = "(m, 2) rounded, X/Z-projected unique points as a new contiguous numpy array",
     identity_contract = "SceneNode, MeshData, ConvexHullDecorator, and Polygon identities remain Python-owned",

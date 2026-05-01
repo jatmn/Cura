@@ -47,7 +47,7 @@ def test_phase5_contract_matrix_covers_all_required_plugin_families():
         assert case.plugin_id
         assert case.expected_registration
         assert case.compatibility_surface
-        assert case.python_surface_scope in {"legacy_plugin_translation", "marketplace_translation", "migration_candidate"}
+        assert case.python_surface_scope in {"third_party_plugin_translation", "marketplace_translation", "migration_candidate"}
         assert case.production_owner in {"plugin", "mixed"}
         assert case.allowed_python_reason
 
@@ -56,7 +56,7 @@ def test_phase5_classification_distinguishes_legacy_marketplace_and_migration_wo
     assert PLUGIN_COMPATIBILITY_CASES["marketplace_cloud"].python_surface_scope == "marketplace_translation"
     assert PLUGIN_COMPATIBILITY_CASES["backend"].native_replacement_required is True
     for key in ("file_reader", "file_writer", "tool_view_stage", "output_device", "profile_reader", "profile_writer"):
-        assert PLUGIN_COMPATIBILITY_CASES[key].python_surface_scope == "legacy_plugin_translation"
+        assert PLUGIN_COMPATIBILITY_CASES[key].python_surface_scope == "third_party_plugin_translation"
         assert PLUGIN_COMPATIBILITY_CASES[key].native_replacement_required is False
 
 
@@ -103,17 +103,30 @@ def test_marketplace_cloud_registration_keeps_extension_list(monkeypatch):
 
 def test_deprecated_api_shim_tracking_warns_once_per_api():
     reset_deprecated_api_tracking()
-    api_name = "cura.API.legacyMarketplaceShim"
+    api_name = "cura.API.marketplaceCompatibilityShim"
+    DEPRECATED_API_SHIMS[api_name] = "Marketplace compatibility shim"
 
-    with warnings.catch_warnings(record = True) as caught:
-        warnings.simplefilter("always")
-        record_deprecated_api_call(api_name)
-        record_deprecated_api_call(api_name)
+    try:
+        with warnings.catch_warnings(record = True) as caught:
+            warnings.simplefilter("always")
+            record_deprecated_api_call(api_name)
+            record_deprecated_api_call(api_name)
+    finally:
+        DEPRECATED_API_SHIMS.pop(api_name)
 
-    assert api_name not in DEPRECATED_API_SHIMS
     assert deprecated_api_call_count(api_name) == 2
     assert len(caught) == 1
     assert issubclass(caught[0].category, DeprecationWarning)
+
+
+def test_deprecated_api_shim_tracking_rejects_unclassified_shims():
+    reset_deprecated_api_tracking()
+
+    try:
+        record_deprecated_api_call("cura.API.unclassifiedInternalShim")
+        assert False, "unclassified shim should fail"
+    except KeyError:
+        pass
 
 
 def test_native_plugin_api_is_primary_with_legacy_python_plugin_support():

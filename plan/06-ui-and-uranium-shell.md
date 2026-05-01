@@ -56,7 +56,7 @@ Current plugin UI evidence and gap:
 
 - `tests/TestPhase6UICompatibility.py` verifies that `PostProcessingPlugin._createView()` still loads `PostProcessingPlugin.qml`, passes the plugin as the QML manager, finds `postProcessingSaveAreaButton`, and registers that button through `CuraApplication.addAdditionalComponent("saveButton", ...)`.
 - The failure path is also covered: when the QML component cannot be created, no additional component is registered.
-- `SettingVisibilityPresetsModel._populate` delegates preset ordering to `cura.Native.native_core.sort_visibility_presets`, which uses `_cura_native_core.sort_visibility_presets` when the native module is loaded.
+- `SettingVisibilityPresetsModel._populate` calls `_cura_native_core.sort_visibility_presets` directly. This removes the native wrapper module, but the Python QObject model and Python-built preset ordering payload are still not compliant completion.
 - `tests/TestNativeUIModel.py` verifies the native-backed model ordering path.
 - This is not complete under the de-Python requirement. `SettingVisibilityPresetsModel` remains a Python `QObject`; Python builds the entries sent to native sorting; plugin UI contribution behavior is still Python/QML oriented beyond a clearly isolated Marketplace translation layer.
 

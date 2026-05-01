@@ -11,7 +11,7 @@ from cura.Native.NativeContracts import (
     SETTINGS_RESOLVER_CORPUS,
     SLICE_PAYLOAD_CORPUS,
 )
-from cura.Native.convex_hull import project_unique_rounded_xz
+from cura.Native import _convex_hull_core
 from cura.Scene.ConvexHullDecorator import ConvexHullDecorator
 from plugins.CuraEngineBackend.StartSliceJob import StartJobResult, StartSliceJob
 
@@ -30,7 +30,7 @@ def test_convex_hull_native_wrapper_contract_is_explicit():
     contract = NATIVE_WRAPPER_CONTRACTS["convex_hull.project_unique_rounded_xz"]
 
     assert contract == CONVEX_HULL_CONTRACT
-    assert contract.python_wrapper == "cura.Native.convex_hull.project_unique_rounded_xz"
+    assert contract.native_entry == "cura.Native._convex_hull_core.project_unique_rounded_xz"
     assert contract.supported_dtypes == ("float32", "float64")
     assert contract.mutates_input is False
     assert contract.returns_new_array is True
@@ -62,7 +62,7 @@ def test_scene_mesh_identity_lifetime_and_input_ownership_are_preserved():
     vertices = mesh_data.getConvexHullTransformedVertices(node.getWorldTransformation()).copy()
     original_vertices = vertices.copy()
 
-    result = project_unique_rounded_xz(vertices)
+    result = _convex_hull_core.project_unique_rounded_xz(vertices)
 
     assert node.getMeshData() is mesh_data
     assert decorator.getNode() is node

@@ -5,10 +5,17 @@
 #include <numpy/arrayobject.h>
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <limits>
+#include <map>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -30,6 +37,37 @@ struct PluginEntry
     long port = 0;
     PyObject* plugin_name = nullptr;
     PyObject* plugin_version = nullptr;
+};
+
+struct ObjectModelEntry
+{
+    PyObject* node = nullptr;
+    std::string name;
+    bool is_group = false;
+    bool is_sliceable = false;
+    bool parent_is_group = false;
+    bool filter_current_plate = false;
+    PyObject* build_plate_object = Py_None;
+    long build_plate = 0;
+    long active_build_plate = 0;
+    bool selected = false;
+    bool outside_build_area = false;
+    PyObject* stack = nullptr;
+    bool anti_overhang = false;
+    bool support_mesh = false;
+    bool cutting_mesh = false;
+    bool infill_mesh = false;
+    PyObject* extruder_position = Py_None;
+    long print_order = 0;
+    long discovery_index = 0;
+    long model_order = 0;
+};
+
+struct ObjectNameInfo
+{
+    std::map<long, ObjectModelEntry*> indexed;
+    std::vector<ObjectModelEntry*> rename;
+    bool is_group = false;
 };
 
 PyObject* get_item(PyObject* object, const char* key)
@@ -70,6 +108,18 @@ long as_long(PyObject* object, long fallback = 0)
     return result;
 }
 
+int object_equals_long(PyObject* object, long value)
+{
+    PyObject* expected = PyLong_FromLong(value);
+    if (expected == nullptr)
+    {
+        return -1;
+    }
+    const int result = PyObject_RichCompareBool(object, expected, Py_EQ);
+    Py_DECREF(expected);
+    return result;
+}
+
 int as_bool(PyObject* object, int fallback = 0)
 {
     if (object == nullptr)
@@ -82,6 +132,63 @@ int as_bool(PyObject* object, int fallback = 0)
         return -1;
     }
     return result;
+}
+
+bool starts_with(const std::string& value, const std::string& prefix)
+{
+    return value.rfind(prefix, 0) == 0;
+}
+
+bool is_plugin_translation_name(const std::string& value)
+{
+    return starts_with(value, "marketplace.") || starts_with(value, "third_party.");
+}
+
+bool is_plugin_translation_kind(const std::string& value)
+{
+    return starts_with(value, "marketplace_") || starts_with(value, "third_party_");
+}
+
+std::string object_to_string(PyObject* object)
+{
+    PyObject* text = PyObject_Str(object);
+    if (text == nullptr)
+    {
+        throw std::runtime_error("could not convert object to string");
+    }
+    const char* data = PyUnicode_AsUTF8(text);
+    if (data == nullptr)
+    {
+        Py_DECREF(text);
+        throw std::runtime_error("could not encode object string");
+    }
+    std::string result(data);
+    Py_DECREF(text);
+    return result;
+}
+
+void fnv_update(std::uint64_t& hash, const std::string& value)
+{
+    for (const unsigned char character : value)
+    {
+        hash ^= character;
+        hash *= 1099511628211ULL;
+    }
+    hash ^= 0;
+    hash *= 1099511628211ULL;
+}
+
+std::string parsed_cache_key_string(const std::string& source_path, const std::string& resource_type,
+                                    PyObject* setting_version, PyObject* profile_id)
+{
+    std::uint64_t hash = 14695981039346656037ULL;
+    fnv_update(hash, source_path);
+    fnv_update(hash, resource_type);
+    fnv_update(hash, object_to_string(setting_version));
+    fnv_update(hash, object_to_string(profile_id));
+    std::ostringstream stream;
+    stream << std::hex << std::setw(16) << std::setfill('0') << hash;
+    return stream.str();
 }
 
 PyObject* none_for_optional(PyObject* object)
@@ -100,37 +207,15 @@ PyObject* parsed_cache_key(PyObject*, PyObject* args)
         return nullptr;
     }
 
-    PyObject* fields = Py_BuildValue("[s,s,O,O]", source_path, resource_type, setting_version, profile_id);
-    if (fields == nullptr)
+    try
     {
+        return PyUnicode_FromString(parsed_cache_key_string(source_path, resource_type, setting_version, profile_id).c_str());
+    }
+    catch (const std::exception& error)
+    {
+        PyErr_SetString(PyExc_RuntimeError, error.what());
         return nullptr;
     }
-    std::uint64_t hash = 14695981039346656037ULL;
-    const Py_ssize_t size = PyList_GET_SIZE(fields);
-    for (Py_ssize_t index = 0; index < size; ++index)
-    {
-        PyObject* field = PyList_GET_ITEM(fields, index);
-        PyObject* text = PyObject_Str(field);
-        const char* data = text != nullptr ? PyUnicode_AsUTF8(text) : nullptr;
-        if (data == nullptr)
-        {
-            Py_XDECREF(text);
-            Py_DECREF(fields);
-            return nullptr;
-        }
-        for (const unsigned char* cursor = reinterpret_cast<const unsigned char*>(data); *cursor != '\0'; ++cursor)
-        {
-            hash ^= *cursor;
-            hash *= 1099511628211ULL;
-        }
-        hash ^= 0;
-        hash *= 1099511628211ULL;
-        Py_XDECREF(text);
-    }
-    Py_DECREF(fields);
-    std::ostringstream stream;
-    stream << std::hex << std::setw(16) << std::setfill('0') << hash;
-    return PyUnicode_FromString(stream.str().c_str());
 }
 
 PyObject* parsed_cache_validate_payload(PyObject*, PyObject* args)
@@ -218,6 +303,821 @@ PyObject* parsed_cache_build_payload(PyObject*, PyObject* args)
     PyObject* payload = Py_BuildValue("{s:O,s:O}", "metadata", metadata, "data", data);
     Py_DECREF(metadata);
     return payload;
+}
+
+void append_utf8(std::string& output, unsigned int codepoint)
+{
+    if (codepoint <= 0x7F)
+    {
+        output.push_back(static_cast<char>(codepoint));
+    }
+    else if (codepoint <= 0x7FF)
+    {
+        output.push_back(static_cast<char>(0xC0 | (codepoint >> 6)));
+        output.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
+    }
+    else if (codepoint <= 0xFFFF)
+    {
+        output.push_back(static_cast<char>(0xE0 | (codepoint >> 12)));
+        output.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F)));
+        output.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
+    }
+    else
+    {
+        output.push_back(static_cast<char>(0xF0 | (codepoint >> 18)));
+        output.push_back(static_cast<char>(0x80 | ((codepoint >> 12) & 0x3F)));
+        output.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F)));
+        output.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
+    }
+}
+
+bool append_json_string(std::string& output, const char* value, Py_ssize_t length)
+{
+    output.push_back('"');
+    for (Py_ssize_t index = 0; index < length; ++index)
+    {
+        const unsigned char character = static_cast<unsigned char>(value[index]);
+        switch (character)
+        {
+        case '"':
+            output += "\\\"";
+            break;
+        case '\\':
+            output += "\\\\";
+            break;
+        case '\b':
+            output += "\\b";
+            break;
+        case '\f':
+            output += "\\f";
+            break;
+        case '\n':
+            output += "\\n";
+            break;
+        case '\r':
+            output += "\\r";
+            break;
+        case '\t':
+            output += "\\t";
+            break;
+        default:
+            if (character < 0x20)
+            {
+                static const char* digits = "0123456789abcdef";
+                output += "\\u00";
+                output.push_back(digits[character >> 4]);
+                output.push_back(digits[character & 0x0F]);
+            }
+            else
+            {
+                output.push_back(static_cast<char>(character));
+            }
+        }
+    }
+    output.push_back('"');
+    return true;
+}
+
+bool append_json_value(std::string& output, PyObject* value);
+
+bool append_json_sequence(std::string& output, PyObject* value)
+{
+    PyObject* sequence = PySequence_Fast(value, "cache JSON arrays must be sequences");
+    if (sequence == nullptr)
+    {
+        return false;
+    }
+    output.push_back('[');
+    const Py_ssize_t size = PySequence_Fast_GET_SIZE(sequence);
+    for (Py_ssize_t index = 0; index < size; ++index)
+    {
+        if (index > 0)
+        {
+            output.push_back(',');
+        }
+        if (!append_json_value(output, PySequence_Fast_GET_ITEM(sequence, index)))
+        {
+            Py_DECREF(sequence);
+            return false;
+        }
+    }
+    Py_DECREF(sequence);
+    output.push_back(']');
+    return true;
+}
+
+bool append_json_dict(std::string& output, PyObject* value)
+{
+    output.push_back('{');
+    PyObject* key = nullptr;
+    PyObject* item = nullptr;
+    Py_ssize_t position = 0;
+    bool first = true;
+    while (PyDict_Next(value, &position, &key, &item))
+    {
+        if (!PyUnicode_Check(key))
+        {
+            PyErr_SetString(PyExc_TypeError, "cache JSON object keys must be strings");
+            return false;
+        }
+        Py_ssize_t key_length = 0;
+        const char* key_text = PyUnicode_AsUTF8AndSize(key, &key_length);
+        if (key_text == nullptr)
+        {
+            return false;
+        }
+        if (!first)
+        {
+            output.push_back(',');
+        }
+        first = false;
+        append_json_string(output, key_text, key_length);
+        output.push_back(':');
+        if (!append_json_value(output, item))
+        {
+            return false;
+        }
+    }
+    output.push_back('}');
+    return true;
+}
+
+bool append_json_value(std::string& output, PyObject* value)
+{
+    if (value == Py_None)
+    {
+        output += "null";
+        return true;
+    }
+    if (PyBool_Check(value))
+    {
+        output += value == Py_True ? "true" : "false";
+        return true;
+    }
+    if (PyLong_Check(value))
+    {
+        PyObject* text = PyObject_Str(value);
+        if (text == nullptr)
+        {
+            return false;
+        }
+        const char* data = PyUnicode_AsUTF8(text);
+        if (data == nullptr)
+        {
+            Py_DECREF(text);
+            return false;
+        }
+        output += data;
+        Py_DECREF(text);
+        return true;
+    }
+    if (PyFloat_Check(value))
+    {
+        const double number = PyFloat_AS_DOUBLE(value);
+        if (!std::isfinite(number))
+        {
+            PyErr_SetString(PyExc_ValueError, "cache JSON floats must be finite");
+            return false;
+        }
+        std::ostringstream stream;
+        stream << std::setprecision(17) << number;
+        std::string text = stream.str();
+        if (text.find_first_of(".eE") == std::string::npos)
+        {
+            text += ".0";
+        }
+        output += text;
+        return true;
+    }
+    if (PyUnicode_Check(value))
+    {
+        Py_ssize_t length = 0;
+        const char* data = PyUnicode_AsUTF8AndSize(value, &length);
+        return data != nullptr && append_json_string(output, data, length);
+    }
+    if (PyDict_Check(value))
+    {
+        return append_json_dict(output, value);
+    }
+    if (PyList_Check(value) || PyTuple_Check(value))
+    {
+        return append_json_sequence(output, value);
+    }
+    PyErr_SetString(PyExc_TypeError, "cache payload contains a value that cannot be serialized as native JSON");
+    return false;
+}
+
+class JsonParser
+{
+public:
+    explicit JsonParser(const std::string& input) : text(input) {}
+
+    PyObject* parse()
+    {
+        skip_whitespace();
+        PyObject* result = parse_value();
+        if (result == nullptr)
+        {
+            return nullptr;
+        }
+        skip_whitespace();
+        if (position != text.size())
+        {
+            Py_DECREF(result);
+            PyErr_SetString(PyExc_ValueError, "trailing data in cache JSON");
+            return nullptr;
+        }
+        return result;
+    }
+
+private:
+    const std::string& text;
+    std::size_t position = 0;
+
+    void skip_whitespace()
+    {
+        while (position < text.size() && std::isspace(static_cast<unsigned char>(text[position])))
+        {
+            ++position;
+        }
+    }
+
+    bool consume(char expected)
+    {
+        skip_whitespace();
+        if (position < text.size() && text[position] == expected)
+        {
+            ++position;
+            return true;
+        }
+        return false;
+    }
+
+    bool consume_literal(const char* literal)
+    {
+        const std::size_t length = std::strlen(literal);
+        if (text.compare(position, length, literal) == 0)
+        {
+            position += length;
+            return true;
+        }
+        return false;
+    }
+
+    PyObject* parse_value()
+    {
+        skip_whitespace();
+        if (position >= text.size())
+        {
+            PyErr_SetString(PyExc_ValueError, "unexpected end of cache JSON");
+            return nullptr;
+        }
+        switch (text[position])
+        {
+        case '{':
+            return parse_object();
+        case '[':
+            return parse_array();
+        case '"':
+            return parse_string_object();
+        case 't':
+            if (consume_literal("true"))
+            {
+                Py_RETURN_TRUE;
+            }
+            break;
+        case 'f':
+            if (consume_literal("false"))
+            {
+                Py_RETURN_FALSE;
+            }
+            break;
+        case 'n':
+            if (consume_literal("null"))
+            {
+                Py_RETURN_NONE;
+            }
+            break;
+        default:
+            if (text[position] == '-' || std::isdigit(static_cast<unsigned char>(text[position])))
+            {
+                return parse_number();
+            }
+        }
+        PyErr_SetString(PyExc_ValueError, "invalid cache JSON value");
+        return nullptr;
+    }
+
+    PyObject* parse_object()
+    {
+        if (!consume('{'))
+        {
+            PyErr_SetString(PyExc_ValueError, "expected cache JSON object");
+            return nullptr;
+        }
+        PyObject* result = PyDict_New();
+        if (result == nullptr)
+        {
+            return nullptr;
+        }
+        if (consume('}'))
+        {
+            return result;
+        }
+        while (true)
+        {
+            std::string key;
+            if (!parse_string(key))
+            {
+                Py_DECREF(result);
+                return nullptr;
+            }
+            if (!consume(':'))
+            {
+                Py_DECREF(result);
+                PyErr_SetString(PyExc_ValueError, "expected ':' in cache JSON object");
+                return nullptr;
+            }
+            PyObject* value = parse_value();
+            if (value == nullptr)
+            {
+                Py_DECREF(result);
+                return nullptr;
+            }
+            PyObject* key_object = PyUnicode_FromStringAndSize(key.data(), static_cast<Py_ssize_t>(key.size()));
+            if (key_object == nullptr)
+            {
+                Py_DECREF(value);
+                Py_DECREF(result);
+                return nullptr;
+            }
+            const int set_result = PyDict_SetItem(result, key_object, value);
+            Py_DECREF(key_object);
+            Py_DECREF(value);
+            if (set_result < 0)
+            {
+                Py_DECREF(result);
+                return nullptr;
+            }
+            if (consume('}'))
+            {
+                return result;
+            }
+            if (!consume(','))
+            {
+                Py_DECREF(result);
+                PyErr_SetString(PyExc_ValueError, "expected ',' in cache JSON object");
+                return nullptr;
+            }
+        }
+    }
+
+    PyObject* parse_array()
+    {
+        if (!consume('['))
+        {
+            PyErr_SetString(PyExc_ValueError, "expected cache JSON array");
+            return nullptr;
+        }
+        PyObject* result = PyList_New(0);
+        if (result == nullptr)
+        {
+            return nullptr;
+        }
+        if (consume(']'))
+        {
+            return result;
+        }
+        while (true)
+        {
+            PyObject* value = parse_value();
+            if (value == nullptr)
+            {
+                Py_DECREF(result);
+                return nullptr;
+            }
+            const int append_result = PyList_Append(result, value);
+            Py_DECREF(value);
+            if (append_result < 0)
+            {
+                Py_DECREF(result);
+                return nullptr;
+            }
+            if (consume(']'))
+            {
+                return result;
+            }
+            if (!consume(','))
+            {
+                Py_DECREF(result);
+                PyErr_SetString(PyExc_ValueError, "expected ',' in cache JSON array");
+                return nullptr;
+            }
+        }
+    }
+
+    PyObject* parse_string_object()
+    {
+        std::string value;
+        if (!parse_string(value))
+        {
+            return nullptr;
+        }
+        return PyUnicode_FromStringAndSize(value.data(), static_cast<Py_ssize_t>(value.size()));
+    }
+
+    bool parse_string(std::string& result)
+    {
+        skip_whitespace();
+        if (position >= text.size() || text[position] != '"')
+        {
+            PyErr_SetString(PyExc_ValueError, "expected cache JSON string");
+            return false;
+        }
+        ++position;
+        while (position < text.size())
+        {
+            const unsigned char character = static_cast<unsigned char>(text[position++]);
+            if (character == '"')
+            {
+                return true;
+            }
+            if (character == '\\')
+            {
+                if (position >= text.size())
+                {
+                    PyErr_SetString(PyExc_ValueError, "unterminated cache JSON escape");
+                    return false;
+                }
+                const char escape = text[position++];
+                switch (escape)
+                {
+                case '"':
+                case '\\':
+                case '/':
+                    result.push_back(escape);
+                    break;
+                case 'b':
+                    result.push_back('\b');
+                    break;
+                case 'f':
+                    result.push_back('\f');
+                    break;
+                case 'n':
+                    result.push_back('\n');
+                    break;
+                case 'r':
+                    result.push_back('\r');
+                    break;
+                case 't':
+                    result.push_back('\t');
+                    break;
+                case 'u':
+                    if (!parse_unicode_escape(result))
+                    {
+                        return false;
+                    }
+                    break;
+                default:
+                    PyErr_SetString(PyExc_ValueError, "invalid cache JSON escape");
+                    return false;
+                }
+            }
+            else
+            {
+                if (character < 0x20)
+                {
+                    PyErr_SetString(PyExc_ValueError, "invalid cache JSON control character");
+                    return false;
+                }
+                result.push_back(static_cast<char>(character));
+            }
+        }
+        PyErr_SetString(PyExc_ValueError, "unterminated cache JSON string");
+        return false;
+    }
+
+    bool parse_unicode_escape(std::string& result)
+    {
+        unsigned int codepoint = 0;
+        if (!parse_four_hex_digits(codepoint))
+        {
+            return false;
+        }
+
+        if (codepoint >= 0xD800 && codepoint <= 0xDBFF)
+        {
+            if (position + 6 > text.size() || text[position] != '\\' || text[position + 1] != 'u')
+            {
+                PyErr_SetString(PyExc_ValueError, "missing low surrogate in cache JSON unicode escape");
+                return false;
+            }
+            position += 2;
+            unsigned int low_surrogate = 0;
+            if (!parse_four_hex_digits(low_surrogate))
+            {
+                return false;
+            }
+            if (low_surrogate < 0xDC00 || low_surrogate > 0xDFFF)
+            {
+                PyErr_SetString(PyExc_ValueError, "invalid low surrogate in cache JSON unicode escape");
+                return false;
+            }
+            codepoint = 0x10000 + ((codepoint - 0xD800) << 10) + (low_surrogate - 0xDC00);
+        }
+        else if (codepoint >= 0xDC00 && codepoint <= 0xDFFF)
+        {
+            PyErr_SetString(PyExc_ValueError, "unexpected low surrogate in cache JSON unicode escape");
+            return false;
+        }
+
+        append_utf8(result, codepoint);
+        return true;
+    }
+
+    bool parse_four_hex_digits(unsigned int& codepoint)
+    {
+        if (position + 4 > text.size())
+        {
+            PyErr_SetString(PyExc_ValueError, "invalid cache JSON unicode escape");
+            return false;
+        }
+        codepoint = 0;
+        for (int index = 0; index < 4; ++index)
+        {
+            const char digit = text[position++];
+            codepoint <<= 4;
+            if (digit >= '0' && digit <= '9')
+            {
+                codepoint += digit - '0';
+            }
+            else if (digit >= 'a' && digit <= 'f')
+            {
+                codepoint += digit - 'a' + 10;
+            }
+            else if (digit >= 'A' && digit <= 'F')
+            {
+                codepoint += digit - 'A' + 10;
+            }
+            else
+            {
+                PyErr_SetString(PyExc_ValueError, "invalid cache JSON unicode escape");
+                return false;
+            }
+        }
+        return true;
+    }
+
+    PyObject* parse_number()
+    {
+        const std::size_t start = position;
+        if (text[position] == '-')
+        {
+            ++position;
+        }
+        if (position >= text.size() || !std::isdigit(static_cast<unsigned char>(text[position])))
+        {
+            PyErr_SetString(PyExc_ValueError, "invalid cache JSON number");
+            return nullptr;
+        }
+        if (text[position] == '0')
+        {
+            ++position;
+            if (position < text.size() && std::isdigit(static_cast<unsigned char>(text[position])))
+            {
+                PyErr_SetString(PyExc_ValueError, "invalid cache JSON number");
+                return nullptr;
+            }
+        }
+        else
+        {
+            while (position < text.size() && std::isdigit(static_cast<unsigned char>(text[position])))
+            {
+                ++position;
+            }
+        }
+        bool is_float = false;
+        if (position < text.size() && text[position] == '.')
+        {
+            is_float = true;
+            ++position;
+            if (position >= text.size() || !std::isdigit(static_cast<unsigned char>(text[position])))
+            {
+                PyErr_SetString(PyExc_ValueError, "invalid cache JSON number");
+                return nullptr;
+            }
+            while (position < text.size() && std::isdigit(static_cast<unsigned char>(text[position])))
+            {
+                ++position;
+            }
+        }
+        if (position < text.size() && (text[position] == 'e' || text[position] == 'E'))
+        {
+            is_float = true;
+            ++position;
+            if (position < text.size() && (text[position] == '+' || text[position] == '-'))
+            {
+                ++position;
+            }
+            if (position >= text.size() || !std::isdigit(static_cast<unsigned char>(text[position])))
+            {
+                PyErr_SetString(PyExc_ValueError, "invalid cache JSON number");
+                return nullptr;
+            }
+            while (position < text.size() && std::isdigit(static_cast<unsigned char>(text[position])))
+            {
+                ++position;
+            }
+        }
+        const std::string number = text.substr(start, position - start);
+        try
+        {
+            return is_float ? PyFloat_FromDouble(std::stod(number)) : PyLong_FromString(const_cast<char*>(number.c_str()), nullptr, 10);
+        }
+        catch (const std::exception&)
+        {
+            PyErr_SetString(PyExc_ValueError, "invalid cache JSON number");
+            return nullptr;
+        }
+    }
+};
+
+PyObject* json_load_file(const std::filesystem::path& path)
+{
+    std::ifstream input(path, std::ios::binary);
+    if (!input)
+    {
+        Py_RETURN_NONE;
+    }
+    std::ostringstream buffer;
+    buffer << input.rdbuf();
+    const std::string payload = buffer.str();
+    JsonParser parser(payload);
+    PyObject* result = parser.parse();
+    if (result == nullptr)
+    {
+        PyErr_Clear();
+        Py_RETURN_NONE;
+    }
+    return result;
+}
+
+bool json_write_file(const std::filesystem::path& path, PyObject* payload)
+{
+    std::string data;
+    if (!append_json_value(data, payload))
+    {
+        return false;
+    }
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream output(path, std::ios::binary);
+    if (!output)
+    {
+        PyErr_SetFromErrno(PyExc_OSError);
+        return false;
+    }
+    output << data;
+    return true;
+}
+
+long long source_mtime_ns(PyObject* source_path)
+{
+    PyObject* stat = PyObject_CallMethod(source_path, "stat", nullptr);
+    if (stat == nullptr)
+    {
+        throw std::runtime_error("could not stat cache source path");
+    }
+    PyObject* mtime = PyObject_GetAttrString(stat, "st_mtime_ns");
+    Py_DECREF(stat);
+    if (mtime == nullptr)
+    {
+        throw std::runtime_error("could not read source mtime");
+    }
+    const long long result = PyLong_AsLongLong(mtime);
+    Py_DECREF(mtime);
+    if (PyErr_Occurred())
+    {
+        throw std::runtime_error("invalid source mtime");
+    }
+    return result;
+}
+
+PyObject* parsed_cache_get_or_parse(PyObject*, PyObject* args)
+{
+    const char* cache_dir = nullptr;
+    const char* cache_name = nullptr;
+    PyObject* source_path = nullptr;
+    long schema_version = 0;
+    const char* resource_type = nullptr;
+    PyObject* setting_version = Py_None;
+    PyObject* profile_id = Py_None;
+    PyObject* parser = nullptr;
+    int enabled = 1;
+    if (!PyArg_ParseTuple(args, "ssOlsOOOp:parsed_cache_get_or_parse", &cache_dir, &cache_name, &source_path,
+                          &schema_version, &resource_type, &setting_version, &profile_id, &parser, &enabled))
+    {
+        return nullptr;
+    }
+    if (!PyCallable_Check(parser))
+    {
+        PyErr_SetString(PyExc_TypeError, "parser must be callable");
+        return nullptr;
+    }
+    if (!enabled)
+    {
+        return PyObject_CallFunctionObjArgs(parser, source_path, nullptr);
+    }
+
+    try
+    {
+        const std::string source = object_to_string(source_path);
+        const long long mtime_ns = source_mtime_ns(source_path);
+        const std::string key = parsed_cache_key_string(source, resource_type, setting_version, profile_id);
+        const std::filesystem::path cache_path = std::filesystem::path(cache_dir) / cache_name / (key + ".json");
+
+        PyObject* cached_payload = json_load_file(cache_path);
+        if (cached_payload == nullptr)
+        {
+            return nullptr;
+        }
+        if (cached_payload != Py_None)
+        {
+            PyObject* validate_args = Py_BuildValue("OsLlsOO", cached_payload, source.c_str(), mtime_ns,
+                                                    schema_version, resource_type, setting_version, profile_id);
+            PyObject* cached_data = validate_args != nullptr ? parsed_cache_validate_payload(nullptr, validate_args) : nullptr;
+            Py_XDECREF(validate_args);
+            Py_DECREF(cached_payload);
+            if (cached_data == nullptr)
+            {
+                return nullptr;
+            }
+            if (cached_data != Py_None)
+            {
+                return cached_data;
+            }
+            Py_DECREF(cached_data);
+        }
+        else
+        {
+            Py_DECREF(cached_payload);
+        }
+
+        PyObject* parsed = PyObject_CallFunctionObjArgs(parser, source_path, nullptr);
+        if (parsed == nullptr)
+        {
+            return nullptr;
+        }
+        PyObject* payload_args = Py_BuildValue("OsLlsOO", parsed, source.c_str(), mtime_ns,
+                                               schema_version, resource_type, setting_version, profile_id);
+        PyObject* payload = payload_args != nullptr ? parsed_cache_build_payload(nullptr, payload_args) : nullptr;
+        Py_XDECREF(payload_args);
+        if (payload == nullptr)
+        {
+            Py_DECREF(parsed);
+            return nullptr;
+        }
+        const bool wrote = json_write_file(cache_path, payload);
+        Py_DECREF(payload);
+        if (!wrote)
+        {
+            Py_DECREF(parsed);
+            return nullptr;
+        }
+        return parsed;
+    }
+    catch (const std::exception& error)
+    {
+        PyErr_SetString(PyExc_RuntimeError, error.what());
+        return nullptr;
+    }
+}
+
+PyObject* parsed_cache_invalidate(PyObject*, PyObject* args)
+{
+    const char* cache_dir = nullptr;
+    const char* cache_name = nullptr;
+    PyObject* source_path = nullptr;
+    const char* resource_type = nullptr;
+    PyObject* setting_version = Py_None;
+    PyObject* profile_id = Py_None;
+    if (!PyArg_ParseTuple(args, "ssOs|OO:parsed_cache_invalidate", &cache_dir, &cache_name, &source_path,
+                          &resource_type, &setting_version, &profile_id))
+    {
+        return nullptr;
+    }
+    try
+    {
+        const std::string key = parsed_cache_key_string(object_to_string(source_path), resource_type, setting_version, profile_id);
+        const std::filesystem::path cache_path = std::filesystem::path(cache_dir) / cache_name / (key + ".json");
+        std::error_code error;
+        std::filesystem::remove(cache_path, error);
+        Py_RETURN_NONE;
+    }
+    catch (const std::exception& error)
+    {
+        PyErr_SetString(PyExc_RuntimeError, error.what());
+        return nullptr;
+    }
 }
 
 PyObject* mesh_metadata(PyObject*, PyObject* args)
@@ -614,6 +1514,689 @@ PyObject* build_slicing_vertices(PyObject*, PyObject* args)
     return result;
 }
 
+bool parse_numbered_name(const std::string& name, std::string& original_name, long& index)
+{
+    if (name.size() < 4 || name.back() != ')')
+    {
+        original_name = name;
+        index = 0;
+        return false;
+    }
+    const std::size_t open = name.rfind('(');
+    if (open == std::string::npos || open == 0 || open + 1 >= name.size() - 1)
+    {
+        original_name = name;
+        index = 0;
+        return false;
+    }
+    const std::string digits = name.substr(open + 1, name.size() - open - 2);
+    if (!std::all_of(digits.begin(), digits.end(), [](char value) { return value >= '0' && value <= '9'; }))
+    {
+        original_name = name;
+        index = 0;
+        return false;
+    }
+    try
+    {
+        original_name = name.substr(0, open);
+        index = std::stol(digits);
+        return true;
+    }
+    catch (const std::exception&)
+    {
+        original_name = name;
+        index = 0;
+        return false;
+    }
+}
+
+bool parse_long_digits(const std::string& digits, long& value)
+{
+    if (digits.empty() || !std::all_of(digits.begin(), digits.end(), [](char character) { return character >= '0' && character <= '9'; }))
+    {
+        return false;
+    }
+    try
+    {
+        value = std::stol(digits);
+        return true;
+    }
+    catch (const std::exception&)
+    {
+        return false;
+    }
+}
+
+long support_settings_count(PyObject* stack)
+{
+    PyObject* top = PyObject_CallMethod(stack, "getTop", nullptr);
+    if (top == nullptr)
+    {
+        return -1;
+    }
+    PyObject* keys = PyObject_CallMethod(top, "getAllKeys", nullptr);
+    if (keys == nullptr)
+    {
+        Py_DECREF(top);
+        return -1;
+    }
+    PyObject* sequence = PySequence_Fast(keys, "setting keys must be a sequence");
+    Py_DECREF(keys);
+    if (sequence == nullptr)
+    {
+        Py_DECREF(top);
+        return -1;
+    }
+    long count = 0;
+    const Py_ssize_t size = PySequence_Fast_GET_SIZE(sequence);
+    for (Py_ssize_t index = 0; index < size; ++index)
+    {
+        PyObject* key = PySequence_Fast_GET_ITEM(sequence, index);
+        PyObject* instance = PyObject_CallMethod(top, "getInstance", "O", key);
+        if (instance == nullptr)
+        {
+            Py_DECREF(sequence);
+            Py_DECREF(top);
+            return -1;
+        }
+        PyObject* definition = PyObject_GetAttrString(instance, "definition");
+        Py_DECREF(instance);
+        if (definition == nullptr)
+        {
+            Py_DECREF(sequence);
+            Py_DECREF(top);
+            return -1;
+        }
+        PyObject* is_ancestor = PyObject_CallMethod(definition, "isAncestor", "s", "support");
+        Py_DECREF(definition);
+        if (is_ancestor == nullptr)
+        {
+            Py_DECREF(sequence);
+            Py_DECREF(top);
+            return -1;
+        }
+        const int result = PyObject_IsTrue(is_ancestor);
+        Py_DECREF(is_ancestor);
+        if (result < 0)
+        {
+            Py_DECREF(sequence);
+            Py_DECREF(top);
+            return -1;
+        }
+        if (result)
+        {
+            ++count;
+        }
+    }
+    Py_DECREF(sequence);
+    Py_DECREF(top);
+    return count;
+}
+
+PyObject* build_objects_model_entries_from_raw(PyObject* entries, const char* group_prefix, int user_defined_print_order,
+                                               PyObject* print_order_initializer)
+{
+    PyObject* sequence = PySequence_Fast(entries, "entries must be a sequence");
+    if (sequence == nullptr)
+    {
+        return nullptr;
+    }
+
+    std::vector<ObjectModelEntry> handled;
+    std::map<std::string, ObjectNameInfo> names;
+    std::vector<std::string> name_order;
+    const Py_ssize_t size = PySequence_Fast_GET_SIZE(sequence);
+    handled.reserve(static_cast<std::size_t>(size));
+    for (Py_ssize_t index = 0; index < size; ++index)
+    {
+        PyObject* item = PySequence_Fast_GET_ITEM(sequence, index);
+        ObjectModelEntry entry;
+        entry.node = get_item(item, "node");
+        entry.name = as_string(get_item(item, "name"));
+        const int is_group = as_bool(get_item(item, "is_group"));
+        const int is_sliceable = as_bool(get_item(item, "is_sliceable"));
+        const int parent_is_group = as_bool(get_item(item, "parent_is_group"));
+        const int filter_current_plate = as_bool(get_item(item, "filter_current_build_plate"));
+        if (is_group < 0 || is_sliceable < 0 || parent_is_group < 0 || filter_current_plate < 0)
+        {
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        entry.is_group = is_group == 1;
+        entry.is_sliceable = is_sliceable == 1;
+        entry.parent_is_group = parent_is_group == 1;
+        entry.filter_current_plate = filter_current_plate == 1;
+        entry.build_plate_object = none_for_optional(get_item(item, "buildplate_number"));
+        entry.build_plate = as_long(entry.build_plate_object);
+        entry.active_build_plate = as_long(get_item(item, "active_buildplate_number"));
+        const int selected = as_bool(get_item(item, "selected"));
+        const int outside_build_area = as_bool(get_item(item, "outside_build_area"));
+        if (selected < 0 || outside_build_area < 0)
+        {
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        entry.selected = selected == 1;
+        entry.outside_build_area = outside_build_area == 1;
+        entry.stack = none_for_optional(get_item(item, "stack"));
+        const int anti_overhang = as_bool(get_item(item, "anti_overhang"));
+        const int support_mesh = as_bool(get_item(item, "support_mesh"));
+        const int cutting_mesh = as_bool(get_item(item, "cutting_mesh"));
+        const int infill_mesh = as_bool(get_item(item, "infill_mesh"));
+        if (anti_overhang < 0 || support_mesh < 0 || cutting_mesh < 0 || infill_mesh < 0)
+        {
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        entry.anti_overhang = anti_overhang == 1;
+        entry.support_mesh = support_mesh == 1;
+        entry.cutting_mesh = cutting_mesh == 1;
+        entry.infill_mesh = infill_mesh == 1;
+        entry.extruder_position = none_for_optional(get_item(item, "extruder_position"));
+        entry.print_order = as_long(get_item(item, "print_order"));
+        entry.discovery_index = as_long(get_item(item, "discovery_index"), index);
+        int build_plate_matches = 0;
+        if (entry.build_plate_object != Py_None)
+        {
+            build_plate_matches = object_equals_long(entry.build_plate_object, entry.active_build_plate);
+            if (build_plate_matches < 0)
+            {
+                Py_DECREF(sequence);
+                return nullptr;
+            }
+        }
+        if (entry.node == nullptr || (!entry.is_sliceable && !entry.is_group) || entry.parent_is_group ||
+            (entry.filter_current_plate && !build_plate_matches))
+        {
+            continue;
+        }
+
+        bool name_handled_as_group = false;
+        bool force_rename = false;
+        std::string original_name;
+        long name_index = 0;
+        if (entry.is_group)
+        {
+            original_name = group_prefix;
+            if (starts_with(entry.name, group_prefix))
+            {
+                const std::size_t marker = entry.name.rfind('#');
+                if (marker != std::string::npos && parse_long_digits(entry.name.substr(marker + 1), name_index))
+                {
+                    name_handled_as_group = true;
+                }
+            }
+            else if (entry.name.empty())
+            {
+                force_rename = true;
+                name_handled_as_group = true;
+            }
+        }
+        if (!entry.is_group || !name_handled_as_group)
+        {
+            parse_numbered_name(entry.name, original_name, name_index);
+        }
+        handled.push_back(entry);
+        ObjectModelEntry* stored = &handled.back();
+        if (names.find(original_name) == names.end())
+        {
+            name_order.push_back(original_name);
+            names[original_name].is_group = entry.is_group;
+        }
+        ObjectNameInfo& info = names[original_name];
+        if (!force_rename && info.indexed.find(name_index) == info.indexed.end())
+        {
+            info.indexed[name_index] = stored;
+        }
+        else
+        {
+            info.rename.push_back(stored);
+        }
+    }
+
+    std::vector<ObjectModelEntry*> all_nodes;
+    long model_order = 0;
+    for (const std::string& ordered_name : name_order)
+    {
+        ObjectNameInfo& name_info = names[ordered_name];
+        for (auto& indexed_pair : name_info.indexed)
+        {
+            indexed_pair.second->model_order = model_order++;
+            all_nodes.push_back(indexed_pair.second);
+        }
+        long current_index = 0;
+        for (ObjectModelEntry* entry : name_info.rename)
+        {
+            ++current_index;
+            while (name_info.indexed.find(current_index) != name_info.indexed.end())
+            {
+                ++current_index;
+            }
+            entry->name = name_info.is_group ? ordered_name + "#" + std::to_string(current_index) :
+                ordered_name + "(" + std::to_string(current_index) + ")";
+            PyObject* rename_result = PyObject_CallMethod(entry->node, "setName", "s", entry->name.c_str());
+            if (rename_result == nullptr)
+            {
+                Py_DECREF(sequence);
+                return nullptr;
+            }
+            Py_DECREF(rename_result);
+            entry->model_order = model_order++;
+            all_nodes.push_back(entry);
+        }
+    }
+
+    if (user_defined_print_order && print_order_initializer != Py_None)
+    {
+        PyObject* handled_nodes = PyList_New(0);
+        if (handled_nodes == nullptr)
+        {
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        std::vector<ObjectModelEntry*> initialization_nodes = all_nodes;
+        std::sort(initialization_nodes.begin(), initialization_nodes.end(), [](const auto* left, const auto* right) {
+            return left->model_order < right->model_order;
+        });
+        for (const ObjectModelEntry* entry : initialization_nodes)
+        {
+            if (PyList_Append(handled_nodes, entry->node) < 0)
+            {
+                Py_DECREF(handled_nodes);
+                Py_DECREF(sequence);
+                return nullptr;
+            }
+        }
+        PyObject* initialized = PyObject_CallFunctionObjArgs(print_order_initializer, handled_nodes, nullptr);
+        Py_DECREF(handled_nodes);
+        if (initialized == nullptr)
+        {
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        Py_DECREF(initialized);
+        for (ObjectModelEntry* entry : all_nodes)
+        {
+            PyObject* print_order = PyObject_GetAttrString(entry->node, "printOrder");
+            if (print_order == nullptr)
+            {
+                Py_DECREF(sequence);
+                return nullptr;
+            }
+            entry->print_order = as_long(print_order);
+            Py_DECREF(print_order);
+        }
+    }
+
+    std::sort(all_nodes.begin(), all_nodes.end(), [user_defined_print_order](const auto* left, const auto* right) {
+        if (!user_defined_print_order)
+        {
+            return left->name < right->name;
+        }
+        return left->print_order == right->print_order ? left->model_order < right->model_order : left->print_order < right->print_order;
+    });
+
+    PyObject* result = PyList_New(0);
+    for (ObjectModelEntry* entry : all_nodes)
+    {
+        std::string mesh_type;
+        long settings_count = 0;
+        if (entry->stack != Py_None)
+        {
+            PyObject* top = PyObject_CallMethod(entry->stack, "getTop", nullptr);
+            if (top == nullptr)
+            {
+                Py_DECREF(result);
+                Py_DECREF(sequence);
+                return nullptr;
+            }
+            PyObject* count = PyObject_CallMethod(top, "getNumInstances", nullptr);
+            Py_DECREF(top);
+            if (count == nullptr)
+            {
+                Py_DECREF(result);
+                Py_DECREF(sequence);
+                return nullptr;
+            }
+            settings_count = PyLong_AsLong(count);
+            Py_DECREF(count);
+            if (PyErr_Occurred())
+            {
+                Py_DECREF(result);
+                Py_DECREF(sequence);
+                return nullptr;
+            }
+            if (entry->anti_overhang)
+            {
+                mesh_type = "anti_overhang_mesh";
+                settings_count = 0;
+            }
+            else if (entry->support_mesh)
+            {
+                mesh_type = "support_mesh";
+                settings_count -= 1;
+                if (settings_count > 0)
+                {
+                    settings_count = support_settings_count(entry->stack);
+                    if (settings_count < 0)
+                    {
+                        Py_DECREF(result);
+                        Py_DECREF(sequence);
+                        return nullptr;
+                    }
+                }
+            }
+            else if (entry->cutting_mesh)
+            {
+                mesh_type = "cutting_mesh";
+                settings_count -= 1;
+            }
+            else if (entry->infill_mesh)
+            {
+                mesh_type = "infill_mesh";
+                settings_count -= 1;
+            }
+        }
+
+        long extruder_number = entry->extruder_position == Py_None ? -1 : as_long(entry->extruder_position, -1);
+        if (entry->anti_overhang || entry->is_group)
+        {
+            extruder_number = -1;
+        }
+        const std::string display_name = user_defined_print_order ? std::to_string(entry->print_order) + ". " + entry->name : entry->name;
+        PyObject* row = PyDict_New();
+        PyObject* name = PyUnicode_FromString(display_name.c_str());
+        PyObject* selected = PyBool_FromLong(entry->selected);
+        PyObject* outside = PyBool_FromLong(entry->outside_build_area);
+        PyObject* build_plate = entry->build_plate_object;
+        Py_INCREF(build_plate);
+        PyObject* extruder = PyLong_FromLong(extruder_number);
+        PyObject* settings = PyLong_FromLong(settings_count);
+        PyObject* mesh = PyUnicode_FromString(mesh_type.c_str());
+        if (row == nullptr || name == nullptr || selected == nullptr || outside == nullptr || build_plate == nullptr ||
+            extruder == nullptr || settings == nullptr || mesh == nullptr)
+        {
+            Py_XDECREF(row);
+            Py_XDECREF(name);
+            Py_XDECREF(selected);
+            Py_XDECREF(outside);
+            Py_XDECREF(build_plate);
+            Py_XDECREF(extruder);
+            Py_XDECREF(settings);
+            Py_XDECREF(mesh);
+            Py_DECREF(result);
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        PyDict_SetItemString(row, "name", name);
+        PyDict_SetItemString(row, "selected", selected);
+        PyDict_SetItemString(row, "outside_build_area", outside);
+        PyDict_SetItemString(row, "buildplate_number", build_plate);
+        PyDict_SetItemString(row, "extruder_number", extruder);
+        PyDict_SetItemString(row, "per_object_settings_count", settings);
+        PyDict_SetItemString(row, "mesh_type", mesh);
+        PyDict_SetItemString(row, "node", entry->node);
+        Py_DECREF(name);
+        Py_DECREF(selected);
+        Py_DECREF(outside);
+        Py_DECREF(build_plate);
+        Py_DECREF(extruder);
+        Py_DECREF(settings);
+        Py_DECREF(mesh);
+        PyList_Append(result, row);
+        Py_DECREF(row);
+    }
+    Py_DECREF(sequence);
+    return result;
+}
+
+PyObject* call_node_method(PyObject* node, const char* method)
+{
+    return PyObject_CallMethod(node, method, nullptr);
+}
+
+PyObject* call_node_decoration(PyObject* node, const char* decoration)
+{
+    return PyObject_CallMethod(node, "callDecoration", "s", decoration);
+}
+
+int set_dict_item_steals(PyObject* dict, const char* key, PyObject* value)
+{
+    if (value == nullptr)
+    {
+        return -1;
+    }
+    const int result = PyDict_SetItemString(dict, key, value);
+    Py_DECREF(value);
+    return result;
+}
+
+PyObject* build_objects_model_entries_from_nodes(PyObject*, PyObject* args)
+{
+    PyObject* nodes = nullptr;
+    const char* group_prefix = nullptr;
+    long active_build_plate = 0;
+    int filter_current_build_plate = 0;
+    int user_defined_print_order = 0;
+    PyObject* selection_checker = nullptr;
+    PyObject* print_order_initializer = Py_None;
+    if (!PyArg_ParseTuple(args, "OslppO|O:build_objects_model_entries_from_nodes", &nodes, &group_prefix, &active_build_plate,
+                          &filter_current_build_plate, &user_defined_print_order, &selection_checker, &print_order_initializer))
+    {
+        return nullptr;
+    }
+    PyObject* sequence = PySequence_Fast(nodes, "nodes must be a sequence");
+    if (sequence == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* raw_entries = PyList_New(0);
+    if (raw_entries == nullptr)
+    {
+        Py_DECREF(sequence);
+        return nullptr;
+    }
+
+    const Py_ssize_t size = PySequence_Fast_GET_SIZE(sequence);
+    for (Py_ssize_t index = 0; index < size; ++index)
+    {
+        PyObject* node = PySequence_Fast_GET_ITEM(sequence, index);
+        PyObject* parent = call_node_method(node, "getParent");
+        if (parent == nullptr)
+        {
+            Py_DECREF(raw_entries);
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        PyObject* is_group = call_node_decoration(node, "isGroup");
+        if (is_group == nullptr)
+        {
+            Py_DECREF(parent);
+            Py_DECREF(raw_entries);
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        PyObject* is_sliceable = call_node_decoration(node, "isSliceable");
+        if (is_sliceable == nullptr)
+        {
+            Py_DECREF(parent);
+            Py_DECREF(is_group);
+            Py_DECREF(raw_entries);
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        PyObject* parent_is_group = (parent != Py_None) ? call_node_decoration(parent, "isGroup") : PyBool_FromLong(0);
+        if (parent_is_group == nullptr)
+        {
+            Py_DECREF(parent);
+            Py_DECREF(is_group);
+            Py_DECREF(is_sliceable);
+            Py_DECREF(raw_entries);
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        const int is_group_value = as_bool(is_group);
+        const int is_sliceable_value = as_bool(is_sliceable);
+        const int parent_is_group_value = as_bool(parent_is_group);
+        if (is_group_value < 0 || is_sliceable_value < 0 || parent_is_group_value < 0)
+        {
+            Py_DECREF(parent);
+            Py_DECREF(is_group);
+            Py_DECREF(is_sliceable);
+            Py_DECREF(parent_is_group);
+            Py_DECREF(raw_entries);
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        if ((!is_sliceable_value && !is_group_value) || parent_is_group_value)
+        {
+            Py_DECREF(parent);
+            Py_DECREF(is_group);
+            Py_DECREF(is_sliceable);
+            Py_DECREF(parent_is_group);
+            continue;
+        }
+        PyObject* build_plate = call_node_decoration(node, "getBuildPlateNumber");
+        if (build_plate == nullptr)
+        {
+            Py_DECREF(parent);
+            Py_DECREF(is_group);
+            Py_DECREF(is_sliceable);
+            Py_DECREF(parent_is_group);
+            Py_DECREF(raw_entries);
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        int build_plate_matches = 0;
+        if (build_plate != Py_None)
+        {
+            build_plate_matches = object_equals_long(build_plate, active_build_plate);
+            if (build_plate_matches < 0)
+            {
+                Py_DECREF(parent);
+                Py_DECREF(is_group);
+                Py_DECREF(is_sliceable);
+                Py_DECREF(parent_is_group);
+                Py_DECREF(build_plate);
+                Py_DECREF(raw_entries);
+                Py_DECREF(sequence);
+                return nullptr;
+            }
+        }
+        if (filter_current_build_plate && !build_plate_matches)
+        {
+            Py_DECREF(parent);
+            Py_DECREF(is_group);
+            Py_DECREF(is_sliceable);
+            Py_DECREF(parent_is_group);
+            Py_DECREF(build_plate);
+            continue;
+        }
+        PyObject* selected = PyObject_CallFunctionObjArgs(selection_checker, node, nullptr);
+        if (selected == nullptr)
+        {
+            Py_DECREF(parent);
+            Py_DECREF(is_group);
+            Py_DECREF(is_sliceable);
+            Py_DECREF(parent_is_group);
+            Py_DECREF(build_plate);
+            Py_DECREF(raw_entries);
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        PyObject* outside_method = PyObject_GetAttrString(node, "isOutsideBuildArea");
+        PyObject* outside = nullptr;
+        if (outside_method == nullptr)
+        {
+            if (!PyErr_ExceptionMatches(PyExc_AttributeError))
+            {
+                Py_DECREF(parent);
+                Py_DECREF(is_group);
+                Py_DECREF(is_sliceable);
+                Py_DECREF(parent_is_group);
+                Py_DECREF(build_plate);
+                Py_DECREF(selected);
+                Py_DECREF(raw_entries);
+                Py_DECREF(sequence);
+                return nullptr;
+            }
+            PyErr_Clear();
+            outside = PyBool_FromLong(0);
+        }
+        else
+        {
+            outside = PyObject_CallFunctionObjArgs(outside_method, nullptr);
+            Py_DECREF(outside_method);
+        }
+        if (outside == nullptr)
+        {
+            Py_DECREF(parent);
+            Py_DECREF(is_group);
+            Py_DECREF(is_sliceable);
+            Py_DECREF(parent_is_group);
+            Py_DECREF(build_plate);
+            Py_DECREF(selected);
+            Py_DECREF(raw_entries);
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        PyObject* raw = PyDict_New();
+        if (raw == nullptr)
+        {
+            Py_XDECREF(raw);
+            Py_XDECREF(parent);
+            Py_XDECREF(is_group);
+            Py_XDECREF(is_sliceable);
+            Py_XDECREF(selected);
+            Py_XDECREF(outside);
+            Py_XDECREF(parent_is_group);
+            Py_XDECREF(build_plate);
+            Py_DECREF(raw_entries);
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        if (PyDict_SetItemString(raw, "node", node) < 0 ||
+            set_dict_item_steals(raw, "name", call_node_method(node, "getName")) < 0 ||
+            set_dict_item_steals(raw, "is_group", is_group) < 0 ||
+            set_dict_item_steals(raw, "is_sliceable", is_sliceable) < 0 ||
+            set_dict_item_steals(raw, "parent_is_group", parent_is_group) < 0 ||
+            set_dict_item_steals(raw, "filter_current_build_plate", PyBool_FromLong(filter_current_build_plate)) < 0 ||
+            set_dict_item_steals(raw, "buildplate_number", build_plate) < 0 ||
+            set_dict_item_steals(raw, "active_buildplate_number", PyLong_FromLong(active_build_plate)) < 0 ||
+            set_dict_item_steals(raw, "selected", selected) < 0 ||
+            set_dict_item_steals(raw, "outside_build_area", outside) < 0 ||
+            set_dict_item_steals(raw, "stack", call_node_decoration(node, "getStack")) < 0 ||
+            set_dict_item_steals(raw, "anti_overhang", call_node_decoration(node, "isAntiOverhangMesh")) < 0 ||
+            set_dict_item_steals(raw, "support_mesh", call_node_decoration(node, "isSupportMesh")) < 0 ||
+            set_dict_item_steals(raw, "cutting_mesh", call_node_decoration(node, "isCuttingMesh")) < 0 ||
+            set_dict_item_steals(raw, "infill_mesh", call_node_decoration(node, "isInfillMesh")) < 0 ||
+            set_dict_item_steals(raw, "extruder_position", call_node_decoration(node, "getActiveExtruderPosition")) < 0 ||
+            set_dict_item_steals(raw, "print_order", PyLong_FromLong(0)) < 0 ||
+            set_dict_item_steals(raw, "discovery_index", PyLong_FromSsize_t(index)) < 0)
+        {
+            Py_DECREF(raw);
+            Py_DECREF(parent);
+            Py_DECREF(raw_entries);
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        Py_DECREF(parent);
+        if (PyList_Append(raw_entries, raw) < 0)
+        {
+            Py_DECREF(raw);
+            Py_DECREF(raw_entries);
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        Py_DECREF(raw);
+    }
+
+    PyObject* result = build_objects_model_entries_from_raw(raw_entries, group_prefix, user_defined_print_order, print_order_initializer);
+    Py_DECREF(raw_entries);
+    Py_DECREF(sequence);
+    return result;
+}
+
 PyObject* sort_visibility_presets(PyObject*, PyObject* args)
 {
     PyObject* entries = nullptr;
@@ -665,6 +2248,11 @@ PyObject* bridge_event(PyObject*, PyObject* args)
     {
         return nullptr;
     }
+    if (!is_plugin_translation_name(name))
+    {
+        PyErr_SetString(PyExc_ValueError, "native event bridge is limited to Marketplace or third-party plugin translation events");
+        return nullptr;
+    }
     return Py_BuildValue("{s:s,s:s,s:O,s:O}", "event", name, "thread_affinity", "python_qt_main_thread", "payload", payload, "handled", Py_True);
 }
 
@@ -674,6 +2262,11 @@ PyObject* wrap_native_handle(PyObject*, PyObject* args)
     PyObject* identifier = nullptr;
     if (!PyArg_ParseTuple(args, "sO:wrap_native_handle", &kind, &identifier))
     {
+        return nullptr;
+    }
+    if (!is_plugin_translation_kind(kind))
+    {
+        PyErr_SetString(PyExc_ValueError, "native handle wrappers are limited to Marketplace or third-party plugin translation");
         return nullptr;
     }
     return Py_BuildValue("{s:s,s:O,s:s}", "kind", kind, "id", identifier, "owner", "native_core");
@@ -687,9 +2280,12 @@ PyMethodDef methods[] = {
     {"resolve_setting", resolve_setting, METH_VARARGS, "Resolve a setting from fixed Cura stack precedence."},
     {"build_backend_plugin_payload", build_backend_plugin_payload, METH_VARARGS, "Build sorted CuraEngine backend plugin payloads."},
     {"build_slicing_vertices", build_slicing_vertices, METH_VARARGS, "Build transformed and flattened CuraEngine object vertices."},
+    {"build_objects_model_entries_from_nodes", build_objects_model_entries_from_nodes, METH_VARARGS, "Build ObjectsModel entries from scene nodes with native filtering and summarizing."},
     {"parsed_cache_key", parsed_cache_key, METH_VARARGS, "Build the native parsed-data cache key."},
     {"parsed_cache_validate_payload", parsed_cache_validate_payload, METH_VARARGS, "Validate native parsed-data cache metadata and return cached data."},
     {"parsed_cache_build_payload", parsed_cache_build_payload, METH_VARARGS, "Build a native parsed-data cache payload."},
+    {"parsed_cache_get_or_parse", parsed_cache_get_or_parse, METH_VARARGS, "Read, validate, populate, and write parsed-data cache entries."},
+    {"parsed_cache_invalidate", parsed_cache_invalidate, METH_VARARGS, "Invalidate a parsed-data cache entry."},
     {"sort_visibility_presets", sort_visibility_presets, METH_VARARGS, "Sort UI visibility presets by native model order."},
     {"plugin_api_descriptor", plugin_api_descriptor, METH_NOARGS, "Return the native plugin API descriptor."},
     {"bridge_event", bridge_event, METH_VARARGS, "Bridge a native event to the Python/Qt thread boundary."},

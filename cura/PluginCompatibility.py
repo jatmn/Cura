@@ -19,15 +19,15 @@ class PluginCompatibilityCase:
 
 
 PLUGIN_COMPATIBILITY_CASES: Dict[str, PluginCompatibilityCase] = {
-    "file_reader": PluginCompatibilityCase("file_reader", "TrimeshReader", ("mesh_reader",), "mesh reader metadata and register(app)", "legacy_plugin_translation", "plugin", "third-party reader compatibility", False),
-    "file_writer": PluginCompatibilityCase("file_writer", "GCodeWriter", ("mesh_writer",), "mesh writer metadata and register(app)", "legacy_plugin_translation", "plugin", "third-party writer compatibility", False),
-    "tool_view_stage": PluginCompatibilityCase("tool_view_stage", "PrepareStage", ("stage",), "stage registration and QML component ownership", "legacy_plugin_translation", "plugin", "third-party tool/view/stage compatibility", False),
-    "output_device": PluginCompatibilityCase("output_device", "USBPrinting", ("output_device",), "output-device registration remains Python/plugin owned", "legacy_plugin_translation", "plugin", "third-party output-device compatibility", False),
+    "file_reader": PluginCompatibilityCase("file_reader", "TrimeshReader", ("mesh_reader",), "mesh reader metadata and register(app)", "third_party_plugin_translation", "plugin", "third-party reader compatibility", False),
+    "file_writer": PluginCompatibilityCase("file_writer", "GCodeWriter", ("mesh_writer",), "mesh writer metadata and register(app)", "third_party_plugin_translation", "plugin", "third-party writer compatibility", False),
+    "tool_view_stage": PluginCompatibilityCase("tool_view_stage", "PrepareStage", ("stage",), "stage registration and QML component ownership", "third_party_plugin_translation", "plugin", "third-party tool/view/stage compatibility", False),
+    "output_device": PluginCompatibilityCase("output_device", "USBPrinting", ("output_device",), "output-device registration remains Python/plugin owned", "third_party_plugin_translation", "plugin", "third-party output-device compatibility", False),
     "backend": PluginCompatibilityCase("backend", "CuraEngineBackend", ("backend",), "backend plugin registration remains Python/plugin owned", "migration_candidate", "mixed", "legacy backend registration compatibility while slice payloads move native", True),
-    "profile_reader": PluginCompatibilityCase("profile_reader", "CuraProfileReader", ("profile_reader",), "profile reader metadata and lookup", "legacy_plugin_translation", "plugin", "third-party profile reader compatibility", False),
-    "profile_writer": PluginCompatibilityCase("profile_writer", "CuraProfileWriter", ("profile_writer",), "profile writer metadata and lookup", "legacy_plugin_translation", "plugin", "third-party profile writer compatibility", False),
+    "profile_reader": PluginCompatibilityCase("profile_reader", "CuraProfileReader", ("profile_reader",), "profile reader metadata and lookup", "third_party_plugin_translation", "plugin", "third-party profile reader compatibility", False),
+    "profile_writer": PluginCompatibilityCase("profile_writer", "CuraProfileWriter", ("profile_writer",), "profile writer metadata and lookup", "third_party_plugin_translation", "plugin", "third-party profile writer compatibility", False),
     "marketplace_cloud": PluginCompatibilityCase("marketplace_cloud", "Marketplace", ("extension",), "Marketplace/cloud extension registration remains additive", "marketplace_translation", "plugin", "Marketplace package and account compatibility", False),
-    "post_processing": PluginCompatibilityCase("post_processing", "PostProcessingPlugin", ("extension",), "post-processing extension registration remains Python/plugin owned", "legacy_plugin_translation", "plugin", "third-party post-processing compatibility", False)
+    "post_processing": PluginCompatibilityCase("post_processing", "PostProcessingPlugin", ("extension",), "post-processing extension registration remains Python/plugin owned", "third_party_plugin_translation", "plugin", "third-party post-processing compatibility", False)
 }
 
 
@@ -45,6 +45,8 @@ _deprecated_api_calls: Dict[str, int] = {}
 
 
 def record_deprecated_api_call(api_name: str) -> None:
+    if api_name not in DEPRECATED_API_SHIMS:
+        raise KeyError(f"Deprecated Cura plugin API is not classified: {api_name}")
     _deprecated_api_calls[api_name] = _deprecated_api_calls.get(api_name, 0) + 1
     if _deprecated_api_calls[api_name] == 1:
         warnings.warn(f"Deprecated Cura plugin API used: {api_name}", DeprecationWarning, stacklevel = 2)

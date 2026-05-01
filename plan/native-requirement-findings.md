@@ -23,11 +23,12 @@ This audit records places where the previous plan or implementation did not meet
 
 - Renamed native implementation paths to responsibility-based names: `tools/native_core`, `convex_hull_core.cpp`, and `cura_native_core.cpp`.
 - Renamed extension modules to `_convex_hull_core` and `_cura_native_core`.
-- Renamed canonical Python imports to `cura.Native.native_core`.
+- Removed the `cura.Native.native_core` wrapper module; production code now imports the compiled native modules directly.
 - Renamed phase-labeled tests to domain names.
 - Updated the Conan build hook to build `tools/native_core` into `build/native-core`.
-- Tightened `cura.Native.native_core` so production wrapper calls require the C++ extension instead of running Python fallback core logic.
-- Tightened `cura.Native.convex_hull.project_unique_rounded_xz` so a missing native extension fails loudly, removed the shipped Python oracle/debug switch, and moved rounding into the C++ helper. Benchmarks keep any comparison reference local to the benchmark script.
+- Removed native wrapper fallback logic instead of retaining a production Python middleman for `_cura_native_core`.
+- Removed `cura.Native.convex_hull`, removed the shipped Python oracle/debug switch, and moved rounding/projection/deduplication into the C++ helper. Benchmarks keep any comparison reference local to the benchmark script.
+- Moved `ObjectsModel` node fact collection, filtering, duplicate-name indexing/renaming, ordering, extruder normalization, and per-object summary construction into `_cura_native_core.build_objects_model_entries_from_nodes`; the remaining Python `ObjectsModel` shell is still a migration candidate until the Qt/QML model itself is native-owned.
 - Corrected the CuraEngine object vertex payload helper to emit `float32` arrays and re-enabled it in `plugins/CuraEngineBackend/StartSliceJob.py`.
 
 ## Completed Documentation Corrections

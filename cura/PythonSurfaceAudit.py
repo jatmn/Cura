@@ -1,0 +1,101 @@
+# Copyright (c) 2026 UltiMaker
+# Cura is released under the terms of the LGPLv3 or higher.
+
+from dataclasses import dataclass
+from typing import Dict, Tuple
+
+
+@dataclass(frozen = True)
+class PythonSurface:
+    path: str
+    classification: str
+    owner: str
+    python_work: Tuple[str, ...]
+    native_task: str
+    completion_gate: str
+
+
+PRODUCTION_PYTHON_SURFACES: Dict[str, PythonSurface] = {
+    "container_tree": PythonSurface(
+        path = "cura/Machines/ContainerTree.py",
+        classification = "migration_candidate",
+        owner = "loading",
+        python_work = ("container loading", "lazy expansion", "active-printer selection"),
+        native_task = "native.container_tree",
+        completion_gate = "C++ owns active-printer-first lookup, unused-node laziness, and membership/startup behavior"
+    ),
+    "um3_network_discovery": PythonSurface(
+        path = "plugins/UM3NetworkPrinting/src/UM3OutputDevicePlugin.py",
+        classification = "migration_candidate",
+        owner = "output_device",
+        python_work = ("network discovery scheduling", "cloud sync startup", "event-loop deferral"),
+        native_task = "native.network_discovery",
+        completion_gate = "C++ owns discovery startup and scheduling; Python only adapts third-party output-device plugin calls"
+    ),
+    "convex_hull_scene_entry": PythonSurface(
+        path = "cura/Scene/ConvexHullDecorator.py",
+        classification = "migration_candidate",
+        owner = "scene",
+        python_work = ("scene decorator production entry", "mesh vertex extraction", "polygon wrapping", "offset/margin logic"),
+        native_task = "native.scene_convex_hull",
+        completion_gate = "C++ owns production convex-hull scene entry and native scene/mesh handles"
+    ),
+    "start_slice_job": PythonSurface(
+        path = "plugins/CuraEngineBackend/StartSliceJob.py",
+        classification = "migration_candidate",
+        owner = "slicing",
+        python_work = ("validation", "object grouping", "Arcus payload construction", "settings expansion", "UV/texture payloads"),
+        native_task = "native.slice_payload_builder",
+        completion_gate = "C++ owns CuraEngine job payload construction end to end"
+    ),
+    "setting_visibility_model": PythonSurface(
+        path = "cura/Machines/Models/SettingVisibilityPresetsModel.py",
+        classification = "migration_candidate",
+        owner = "ui",
+        python_work = ("QObject model shell", "preset population", "QML property updates"),
+        native_task = "native.setting_visibility_model",
+        completion_gate = "C++/Qt model owns QML properties, signals, population, ordering, and active preset state"
+    ),
+    "objects_model": PythonSurface(
+        path = "cura/UI/ObjectsModel.py",
+        classification = "migration_candidate",
+        owner = "ui",
+        python_work = ("QObject shell", "scene iteration", "SceneNode role exposure"),
+        native_task = "native.objects_model",
+        completion_gate = "C++/Qt model owns scene iteration, QML roles/signals, and native handles without a Python QObject shell"
+    ),
+    "marketplace": PythonSurface(
+        path = "plugins/Marketplace/Marketplace.py",
+        classification = "marketplace_translation",
+        owner = "marketplace",
+        python_work = ("Marketplace package UI", "update check translation"),
+        native_task = "",
+        completion_gate = "Allowed Python surface remains scoped to Marketplace plugin support"
+    ),
+    "marketplace_cloud": PythonSurface(
+        path = "plugins/Marketplace/CloudSync/CloudPackageChecker.py",
+        classification = "marketplace_translation",
+        owner = "marketplace",
+        python_work = ("Marketplace account package sync", "cloud package translation"),
+        native_task = "",
+        completion_gate = "Allowed Python surface remains scoped to Marketplace plugin support"
+    ),
+}
+
+
+COMPLETED_NATIVE_SURFACES: Dict[str, Tuple[str, ...]] = {
+    "convex_hull_helper": (
+        "tools/native_core/convex_hull_core.cpp",
+        "tests/TestConvexHullNativeCore.py",
+        "cura/Scene/ConvexHullDecorator.py",
+    ),
+    "parsed_cache_metadata": (
+        "tools/native_core/cura_native_core.cpp",
+        "tests/TestParsedDataCache.py",
+    ),
+    "objects_model_entries": (
+        "tools/native_core/cura_native_core.cpp",
+        "cura/UI/ObjectsModel.py",
+        "tests/TestObjectsModel.py",
+    ),
+}

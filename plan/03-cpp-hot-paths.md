@@ -52,7 +52,7 @@ Phase 3 moves measured isolated bottlenecks into native C++ cores without Python
 
 ## Phase 3 Implementation
 
-The current convex-hull native core targets `scene.convex_hull.compute_2d`, selected from the Phase 1/2 corpus reports. Rounding, X/Z projection, and duplicate removal are now C++ owned, but the task is not properly de-Pythoned end to end because production still reaches that native function through the existing Python wrapper and Python scene decorator.
+The current convex-hull native core targets `scene.convex_hull.compute_2d`, selected from the Phase 1/2 corpus reports. Rounding, X/Z projection, duplicate removal, and mesh-path hull calculation are now C++ owned, but the task is not properly de-Pythoned end to end because production still reaches that native function through the existing Python wrapper and Python scene decorator.
 
 - `mesh-load`: `scene.convex_hull.compute_2d` averaged about 6.75 ms across the three local runs.
 - `preview`: `scene.convex_hull.compute_2d` averaged about 5.80 ms across the three local runs.
@@ -60,8 +60,8 @@ The current convex-hull native core targets `scene.convex_hull.compute_2d`, sele
 
 Implemented files:
 
-- `cura/Native/convex_hull.py`: fail-closed production wrapper that requires the native extension and no longer carries a shipped Python oracle/debug fallback. This is still a Python production entry point and therefore does not complete the de-Python requirement.
-- `tools/native_core/convex_hull_core.cpp`: C++/NumPy C API helper for rounding, X/Z projection, and duplicate removal.
+- `cura/Native/convex_hull.py`: removed. Production mesh-path hull code imports `_convex_hull_core` directly.
+- `tools/native_core/convex_hull_core.cpp`: C++/NumPy C API helper for rounding, X/Z projection, duplicate removal, and mesh-path convex hull calculation.
 - `tools/native_core/CMakeLists.txt`: standalone native helper build that outputs `_convex_hull_core` into `cura/Native`.
 - `conanfile.py`: exports `tools/native_core` and builds the helper during the normal Conan build step before packaging `cura/Native`.
 - `cura/Scene/ConvexHullDecorator.py`: uses the wrapper in `_compute2DConvexHull` before constructing the existing `Polygon` and running the existing hull/offset logic.
@@ -87,7 +87,7 @@ cmake --build build\native-core --config Release
 
 ## Boundary And Ownership Audit
 
-`project_unique_rounded_xz(vertices)` accepts a `(n, 3)` numpy array of transformed vertices and immediately enters `_convex_hull_core`. C++ rounds coordinates to one decimal place, projects X/Z columns, and removes duplicate rows.
+`project_convex_hull_rounded_xz(vertices)` accepts a `(n, 3)` numpy array of transformed vertices and immediately enters `_convex_hull_core`. C++ rounds coordinates to one decimal place, projects X/Z columns, removes duplicate rows, and computes the mesh-path convex hull before returning points to the scene decorator.
 
 Remaining rework: move the production entry point, surrounding scene decorator, and native scene data ownership into C++ so production no longer reaches this helper through Python wrapper or scene shell code.
 

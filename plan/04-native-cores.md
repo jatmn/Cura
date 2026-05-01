@@ -28,7 +28,7 @@ Current audit result:
 - Scene and mesh identity are still Python-object-centered in tests and implementation. This must move to native-owned handles except where Marketplace plugin translation requires Python objects.
 - Qt affinity is currently treated as a Python/Qt boundary. Internal event and communication behavior must be moved to C++ unless it is Marketplace plugin translation.
 - `tools/native_core/cura_native_core.cpp` implements narrow helper functions, but they consume and return Python dict/list/object structures through the Python C API.
-- `cura/Native/native_core.py` is a production Python middleman for `_cura_native_core`. That is not compliant except for Marketplace plugin translation.
+- `cura/Native/native_core.py` has been removed. Remaining incomplete native-core work is now tracked at the production callers that still pass Python dict/list/object payloads directly into `_cura_native_core`.
 
 ## Native Settings Resolver
 

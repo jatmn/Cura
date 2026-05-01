@@ -24,7 +24,7 @@ from UM.Settings.Validator import ValidatorState
 from UM.Settings.SettingRelation import RelationType
 
 from cura.CuraApplication import CuraApplication
-from cura.Native.native_core import build_backend_plugin_payload, build_slicing_vertices
+from cura.Native import _cura_native_core
 from cura.Scene.CuraSceneNode import CuraSceneNode
 from cura.OneAtATimeIterator import OneAtATimeIterator
 from cura.Settings.ExtruderManager import ExtruderManager
@@ -279,7 +279,7 @@ class StartSliceJob(Job):
         for extruder_stack in global_stack.extruderList:
             self._buildExtruderMessage(extruder_stack)
 
-        backend_plugin_payload = build_backend_plugin_payload([
+        backend_plugin_payload = _cura_native_core.build_backend_plugin_payload([
             {
                 "id": plugin.getId(),
                 "use": plugin.usePlugin(),
@@ -317,7 +317,7 @@ class StartSliceJob(Job):
                 obj.id = id(object)
                 obj.name = object.getName()
 
-                obj.vertices = build_slicing_vertices(mesh_data.getVertices(), rot_scale, translate, mesh_data.getIndices())
+                obj.vertices = _cura_native_core.build_slicing_vertices(mesh_data.getVertices(), rot_scale, translate, mesh_data.getIndices())
 
                 uv_coordinates = mesh_data.getUVCoordinates()
                 if uv_coordinates is not None:

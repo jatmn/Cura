@@ -11,7 +11,7 @@ from UM.Settings.ContainerRegistry import ContainerRegistry
 from cura.Settings.ExtruderManager import ExtruderManager
 from cura.Scene import ConvexHullNode
 from cura import PerformanceProfiler
-from cura.Native.convex_hull import project_unique_rounded_xz
+from cura.Native import _convex_hull_core
 
 import numpy
 
@@ -282,13 +282,11 @@ class ConvexHullDecorator(SceneNodeDecorator):
                 # vertex_data = vertex_data[vertex_data[:,1] >= -0.01]
 
                 if vertex_data is not None and len(vertex_data) >= 4:  # type: ignore # mypy and numpy don't play along well just yet.
-                    # Round to 1/10th of a mm, project to X/Z, then remove duplicates.
-                    vertex_data = project_unique_rounded_xz(vertex_data)
-
-                    hull = Polygon(vertex_data)
+                    # Round, project, deduplicate, and compute the hull in C++.
+                    vertex_data = _convex_hull_core.project_convex_hull_rounded_xz(vertex_data)
 
                     if len(vertex_data) >= 3:
-                        convex_hull = hull.getConvexHull()
+                        convex_hull = Polygon(vertex_data)
                         offset_hull = self._offsetHull(convex_hull)
 
                 # Store the result in the cache
