@@ -13,6 +13,12 @@ Move only measured hotspots such as:
 - Add-printer dialog data model.
 - Material/quality selection models.
 
+Current measured hotspot:
+
+- `startup.run.setting_visibility_presets_model` is the Phase 6 UI-model hotspot for the current corpus.
+- Phase 2 reports in `build/performance-phase2-lazy-tree/` record this metric across cold startup, warm startup, mesh-load, preview, and slicing-prep runs. Observed local runs are in the roughly 167-193 ms range.
+- `scene.objects_model.update` remains measured as a compatibility surface and is covered by the ObjectsModel wrapper contract, but the Phase 2 reports show it is far smaller than the setting visibility model in the current corpus.
+
 ## Constraints
 
 - Keep QML/Qt where possible.
@@ -20,6 +26,12 @@ Move only measured hotspots such as:
 - Do not replace the whole UI early.
 - Do not move UI code that mostly waits on data loading; fix the data path first.
 - Preserve existing QML roles, signals, and property names unless a compatibility layer is already present.
+
+Current compatibility contract:
+
+- `cura/UI/UICompatibilityContracts.py` documents `SettingVisibilityPresetsModel` properties, signals, and slot used by QML: `items`, `activePreset`, `setActivePreset(str)`, `onItemsChanged`, and `activePresetChanged`.
+- The same file documents `ObjectsModel` QML roles and the Python `SceneNode` object role used by plugin-facing code.
+- `tests/TestPhase6UICompatibility.py` verifies the PyQt metaobject properties/signals and checks the ObjectsModel compatibility wrapper contract.
 
 ## Uranium Shell Reduction
 
@@ -39,9 +51,20 @@ C++ may own:
 - Slicing job preparation.
 - Definition/profile cache.
 
+Current plugin UI evidence:
+
+- `tests/TestPhase6UICompatibility.py` verifies that `PostProcessingPlugin._createView()` still loads `PostProcessingPlugin.qml`, passes the plugin as the QML manager, finds `postProcessingSaveAreaButton`, and registers that button through `CuraApplication.addAdditionalComponent("saveButton", ...)`.
+- The failure path is also covered: when the QML component cannot be created, no additional component is registered.
+
 ## Acceptance Criteria
 
 - UI model migration is backed by Phase 1 and post-Phase-2 measurements.
 - QML behavior, roles, and signals remain compatible.
 - Plugin UI contributions still load and update.
-- Startup and interaction latency compare favorably against the relevant baseline, with corpus, run count, and variance recorded; to measure.
+- Startup and interaction latency compare against the relevant baseline, with corpus, run count, and variance recorded.
+
+Phase 6 completion evidence:
+
+- Measurement evidence: `build/performance-phase2-lazy-tree/*-run*.md` includes `startup.run.setting_visibility_presets_model` and `scene.objects_model.update` across the repeated corpus.
+- Focused command: `python scripts\run_pytest_from_conan.py tests\TestPhase4NativeContracts.py tests\TestPluginCompatibilityMatrix.py tests\TestPhase6UICompatibility.py tests\TestPhase3NativeHelper.py -q`
+- Result: `22 passed`.

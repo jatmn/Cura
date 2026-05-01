@@ -1,0 +1,112 @@
+import importlib
+import warnings
+
+from cura.PluginCompatibility import (
+    DEPRECATED_API_SHIMS,
+    OPTIONAL_CPP_PLUGIN_API,
+    PLUGIN_COMPATIBILITY_CASES,
+    deprecated_api_call_count,
+    record_deprecated_api_call,
+    reset_deprecated_api_tracking,
+)
+
+
+class _Sentinel:
+    pass
+
+
+def _assert_registers(monkeypatch, module_name, patch_path, expected_keys):
+    module = importlib.import_module(module_name)
+    sentinel = _Sentinel()
+    target = module
+    parts = patch_path.split(".")
+    for part in parts[:-1]:
+        target = getattr(target, part)
+    monkeypatch.setattr(target, parts[-1], lambda *args, **kwargs: sentinel)
+
+    registered = module.register(_Sentinel())
+
+    assert set(registered) == set(expected_keys)
+    for key in expected_keys:
+        assert registered[key] is sentinel
+
+
+def test_phase5_contract_matrix_covers_all_required_plugin_families():
+    assert set(PLUGIN_COMPATIBILITY_CASES) == {
+        "file_reader",
+        "file_writer",
+        "tool_view_stage",
+        "output_device",
+        "backend",
+        "profile_reader",
+        "profile_writer",
+        "marketplace_cloud",
+        "post_processing",
+    }
+    for case in PLUGIN_COMPATIBILITY_CASES.values():
+        assert case.plugin_id
+        assert case.expected_registration
+        assert case.compatibility_surface
+
+
+def test_representative_bundled_plugin_metadata_contracts():
+    for module_name, metadata_key in (
+        ("plugins.TrimeshReader", "mesh_reader"),
+        ("plugins.GCodeWriter", "mesh_writer"),
+        ("plugins.PrepareStage", "stage"),
+        ("plugins.SolidView", "view"),
+        ("plugins.CuraProfileReader", "profile_reader"),
+        ("plugins.CuraProfileWriter", "profile_writer"),
+    ):
+        metadata = importlib.import_module(module_name).getMetaData()
+        assert metadata_key in metadata
+
+
+def test_file_reader_writer_profile_backend_and_output_registration(monkeypatch):
+    _assert_registers(monkeypatch, "plugins.TrimeshReader", "TrimeshReader.TrimeshReader", ("mesh_reader",))
+    _assert_registers(monkeypatch, "plugins.GCodeWriter", "GCodeWriter.GCodeWriter", ("mesh_writer",))
+    _assert_registers(monkeypatch, "plugins.CuraProfileReader", "CuraProfileReader.CuraProfileReader", ("profile_reader",))
+    _assert_registers(monkeypatch, "plugins.CuraProfileWriter", "CuraProfileWriter.CuraProfileWriter", ("profile_writer",))
+    _assert_registers(monkeypatch, "plugins.CuraEngineBackend", "CuraEngineBackend.CuraEngineBackend", ("backend",))
+    _assert_registers(monkeypatch, "plugins.USBPrinting", "USBPrinterOutputDeviceManager.USBPrinterOutputDeviceManager", ("output_device",))
+
+
+def test_tool_view_stage_and_post_processing_registration(monkeypatch):
+    _assert_registers(monkeypatch, "plugins.PrepareStage", "PrepareStage.PrepareStage", ("stage",))
+    _assert_registers(monkeypatch, "plugins.SolidView", "SolidView.SolidView", ("view",))
+    _assert_registers(monkeypatch, "plugins.PostProcessingPlugin", "PostProcessingPlugin.PostProcessingPlugin", ("extension",))
+
+
+def test_marketplace_cloud_registration_keeps_extension_list(monkeypatch):
+    module = importlib.import_module("plugins.Marketplace")
+    sync = _Sentinel()
+    marketplace = _Sentinel()
+    monkeypatch.setattr(module, "SyncOrchestrator", lambda app: sync)
+    monkeypatch.setattr(module, "Marketplace", lambda: marketplace)
+
+    registered = module.register(_Sentinel())
+
+    assert set(registered) == {"extension"}
+    assert registered["extension"] == [sync, marketplace]
+
+
+def test_deprecated_api_shim_tracking_warns_once_per_api():
+    reset_deprecated_api_tracking()
+    api_name = "cura.Native.convex_hull.project_unique_rounded_xz_python"
+
+    with warnings.catch_warnings(record = True) as caught:
+        warnings.simplefilter("always")
+        record_deprecated_api_call(api_name)
+        record_deprecated_api_call(api_name)
+
+    assert api_name in DEPRECATED_API_SHIMS
+    assert deprecated_api_call_count(api_name) == 2
+    assert len(caught) == 1
+    assert issubclass(caught[0].category, DeprecationWarning)
+
+
+def test_optional_cpp_plugin_api_is_additive_to_python_plugins():
+    assert OPTIONAL_CPP_PLUGIN_API["status"] == "additive"
+    assert OPTIONAL_CPP_PLUGIN_API["required_for_python_plugins"] is False
+    assert OPTIONAL_CPP_PLUGIN_API["legacy_python_plugins_supported"] is True
+    assert "Python register(app)" in OPTIONAL_CPP_PLUGIN_API["registration_surface"]

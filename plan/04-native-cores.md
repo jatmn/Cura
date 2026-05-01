@@ -21,6 +21,13 @@ Python wrappers must preserve:
 - Numpy buffer access for mesh and preview arrays.
 - Existing plugin-visible object types unless a compatibility shim is active.
 
+Current implementation evidence:
+
+- `cura/Native/NativeContracts.py` records the delivered native wrapper contract for `cura.Native.convex_hull.project_unique_rounded_xz`.
+- `tests/TestPhase4NativeContracts.py` verifies wrapper and fallback names, the `CURA_PHASE3_DISABLE_NATIVE` fallback switch, accepted dtypes, output ownership, and the fact that the helper is not a plugin-visible API.
+- Scene and mesh identity are covered with a `SceneNode`, `MeshData`, and `ConvexHullDecorator` lifetime test. The test asserts that the helper does not replace mesh data, decorator ownership, or input vertex arrays.
+- Qt affinity is enforced as a contract boundary: native helpers are pure compute, while Qt objects, signals, and scene mutation remain on the Python/Qt main thread.
+
 ## Native Settings Resolver
 
 The native resolver is high risk and should be planned separately from low-risk loading work.
@@ -41,6 +48,11 @@ Required tests:
 - Formula-focused cases for cross-extruder and container-index operators.
 - Mismatch reports that include machine, extruder, variant, material, quality, intent, user changes, key, property, and context.
 
+Current corpus evidence:
+
+- `cura/Native/NativeContracts.py` defines `SETTINGS_RESOLVER_CORPUS` with the Python surfaces that any native settings resolver must compare against: `GlobalStack`, `ExtruderStack`, `PerObjectContainerStack`, and `CuraFormulaFunctions`.
+- `tests/TestPhase4NativeContracts.py` locks the corpus id, Python surfaces, parity inputs, and existing settings test files so future native resolver work cannot become default-enabled without extending the same comparison corpus.
+
 ## Native Slicing Job Builder
 
 The native slicing job builder may replace parts of `StartSliceJob` only after settings and scene data contracts are stable.
@@ -52,9 +64,21 @@ Required behavior:
 - Match mesh vertex transforms, indexed vertex flattening, UVs, textures, per-object settings, backend plugin metadata, and Arcus/protobuf field values.
 - Preserve snapshot and backend lifecycle ownership in Python unless separately redesigned.
 
+Current golden-scope evidence:
+
+- `cura/Native/NativeContracts.py` defines `SLICE_PAYLOAD_CORPUS` for the `plugins.CuraEngineBackend.StartSliceJob` payload surface.
+- `tests/TestPhase4NativeContracts.py` locks the required golden payload inputs: engine plugins, object ids, extruder settings, global settings, and per-object settings.
+- `tests/TestPhase4NativeContracts.py::test_start_slice_job_backend_plugin_payload_matches_golden` runs `StartSliceJob._runMeasured()` against a fake Arcus message and verifies backend plugin id, address, port, name, version, and object id payload fields.
+- Phase 1 instrumentation remains active in `plugins/CuraEngineBackend/StartSliceJob.py` through the `slicing_prep.start_slice_job.run` metric, and Phase 2 reports include slicing-prep runs for the current corpus.
+
 ## Acceptance Criteria
 
 - Each native core has a Python compatibility wrapper.
 - Golden tests prove behavior against current Python output.
 - Plugin compatibility tests pass before wrappers become default.
 - Performance wins are measured against Phase 1 baselines and Phase 2 loading baselines.
+
+Phase 4 completion evidence:
+
+- Focused command: `python scripts\run_pytest_from_conan.py tests\TestPhase4NativeContracts.py tests\TestPluginCompatibilityMatrix.py tests\TestPhase6UICompatibility.py tests\TestPhase3NativeHelper.py -q`
+- Result: `22 passed`.

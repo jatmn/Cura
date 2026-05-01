@@ -292,21 +292,32 @@ class TestImportProfile:
         result = container_registry.importProfile("test.zomg")
         assert result["status"] == "error"
 
-    @pytest.mark.skip
     def test_importProfileSuccess(self, container_registry):
         container_registry._getIOPlugins = unittest.mock.MagicMock(return_value=[("reader_id", {"profile_reader": [{"extension": "zomg", "description": "dunno"}]})])
 
         mocked_application.getGlobalContainerStack = unittest.mock.MagicMock(return_value=self.mocked_global_stack)
+        self.mocked_global_stack.definition.getId = unittest.mock.MagicMock(return_value = "active_machine")
+        self.mocked_global_stack.extruderList = []
+        self.mocked_global_stack.getBottom.return_value.getId.return_value = "bottom"
 
         mocked_definition = unittest.mock.MagicMock(name = "definition")
+        mocked_definition.getId.return_value = "definition_id"
+        mocked_definition.getMetaDataEntry.side_effect = lambda key, default = None: default
 
         container_registry.findContainers = unittest.mock.MagicMock(return_value=[mocked_definition])
         container_registry.findDefinitionContainers = unittest.mock.MagicMock(return_value = [mocked_definition])
         mocked_profile = unittest.mock.MagicMock(name = "Mocked_global_profile")
+        mocked_profile.getName.return_value = "Mocked global profile"
+        mocked_profile.getMetaDataEntry.side_effect = lambda key, default = None: {
+            "definition": "definition_id",
+            "quality_type": "normal",
+        }.get(key, default)
 
         self.mocked_profile_reader.read = unittest.mock.MagicMock(return_value = [mocked_profile])
-        with unittest.mock.patch.object(container_registry, "createUniqueName", return_value="derp"):
-            with unittest.mock.patch.object(container_registry, "_configureProfile", return_value=None):
+        container_tree = unittest.mock.MagicMock()
+        container_tree.machines = {"active_machine": unittest.mock.MagicMock(quality_definition = "fdmprinter")}
+        with unittest.mock.patch("cura.Settings.CuraContainerRegistry.ContainerTree.getInstance", return_value = container_tree):
+            with unittest.mock.patch.object(container_registry, "_configureProfile", return_value=(True, None)):
                 result = container_registry.importProfile("test.zomg")
 
         assert result["status"] == "ok"

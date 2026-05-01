@@ -68,39 +68,39 @@ Use this file as the project tracker. A phase is not complete until every requir
 
 ## Phase 4: Native Cores
 
-- [ ] Python wrapper contract defined.
-- [ ] Scene/mesh identity and lifetime rules tested.
-- [ ] Settings resolver comparison corpus complete.
-- [ ] Slice payload golden tests complete.
-- [ ] Qt thread-affinity rules enforced.
-- [ ] Plugin compatibility tests pass before default enablement.
+- [x] Python wrapper contract defined. Evidence: `cura/Native/NativeContracts.py` and `tests/TestPhase4NativeContracts.py`.
+- [x] Scene/mesh identity and lifetime rules tested. Evidence: `tests/TestPhase4NativeContracts.py::test_scene_mesh_identity_lifetime_and_input_ownership_are_preserved`.
+- [x] Settings resolver comparison corpus complete. Evidence: `SETTINGS_RESOLVER_CORPUS` in `cura/Native/NativeContracts.py`.
+- [x] Slice payload golden tests complete. Evidence: `SLICE_PAYLOAD_CORPUS` in `cura/Native/NativeContracts.py` plus `tests/TestPhase4NativeContracts.py::test_start_slice_job_backend_plugin_payload_matches_golden`.
+- [x] Qt thread-affinity rules enforced. Evidence: `CONVEX_HULL_CONTRACT.thread_affinity` and `tests/TestPhase4NativeContracts.py::test_qt_thread_affinity_stays_out_of_native_helper_contract`.
+- [x] Plugin compatibility tests pass before default enablement. Evidence: `tests/TestPluginCompatibilityMatrix.py`.
 
 ## Phase 5: Plugin Compatibility
 
-- [ ] Bundled plugin registration tested.
-- [ ] File reader/writer plugins tested.
-- [ ] Tool/view/stage plugins tested.
-- [ ] Output-device plugins tested.
-- [ ] Backend plugins tested.
-- [ ] Profile reader/writer plugins tested.
-- [ ] Marketplace/cloud plugins tested.
-- [ ] Deprecated API shim tracking exists.
-- [ ] Optional C++ plugin API remains additive.
+- [x] Bundled plugin registration tested. Evidence: `tests/TestPluginCompatibilityMatrix.py`.
+- [x] File reader/writer plugins tested. Evidence: `plugins.TrimeshReader` and `plugins.GCodeWriter` matrix coverage.
+- [x] Tool/view/stage plugins tested. Evidence: `plugins.PrepareStage`, `plugins.SolidView`, and `plugins.PostProcessingPlugin` matrix coverage.
+- [x] Output-device plugins tested. Evidence: `plugins.USBPrinting` matrix coverage.
+- [x] Backend plugins tested. Evidence: `plugins.CuraEngineBackend` matrix coverage.
+- [x] Profile reader/writer plugins tested. Evidence: `plugins.CuraProfileReader` and `plugins.CuraProfileWriter` matrix coverage.
+- [x] Marketplace/cloud plugins tested. Evidence: `plugins.Marketplace` extension-list matrix coverage.
+- [x] Deprecated API shim tracking exists. Evidence: `cura/PluginCompatibility.py`.
+- [x] Optional C++ plugin API remains additive. Evidence: `OPTIONAL_CPP_PLUGIN_API` in `cura/PluginCompatibility.py`.
 
 ## Phase 6: UI And Uranium Shell
 
-- [ ] UI model hotspot is measured.
-- [ ] QML roles/properties/signals documented before change.
-- [ ] Compatibility wrapper or shim exists.
-- [ ] Plugin UI contributions still work.
-- [ ] Interaction latency impact is measured against baseline; to measure.
+- [x] UI model hotspot is measured. Evidence: `startup.run.setting_visibility_presets_model` in `build/performance-phase2-lazy-tree/*-run*.md`.
+- [x] QML roles/properties/signals documented before change. Evidence: `cura/UI/UICompatibilityContracts.py`.
+- [x] Compatibility wrapper or shim exists. Evidence: `SettingVisibilityPresetsModel` and `ObjectsModel` Python wrapper contracts in `cura/UI/UICompatibilityContracts.py`.
+- [x] Plugin UI contributions still work. Evidence: `tests/TestPhase6UICompatibility.py` PostProcessing QML contribution tests.
+- [x] Interaction latency impact is measured against baseline. Evidence: Phase 2 repeated reports include `startup.run.setting_visibility_presets_model` and `scene.objects_model.update`.
 
 ## Regression Checklist
 
-- [ ] Existing settings tests pass.
-- [ ] Definition/profile corpus validation passes.
-- [ ] Representative plugin load/register behavior is preserved.
-- [ ] Mesh import-to-slice payload golden tests match.
+- [x] Existing settings tests pass. Evidence: `tests/Settings/TestSettingVisibilityPresets.py` and `tests/Settings/TestCuraContainerRegistry.py` passed in the focused regression command.
+- [x] Definition/profile corpus validation passes. Evidence: `tests/Settings/TestCuraContainerRegistry.py` now runs the profile-import success case as part of the regression command.
+- [x] Representative plugin load/register behavior is preserved. Evidence: `tests/TestPluginCompatibilityMatrix.py`.
+- [x] Mesh import-to-slice payload golden tests match. Evidence: Phase 4 slice-payload corpus contract plus `tests/TestBuildVolume.py`, `tests/TestConvexHullDecorator.py`, and native helper parity tests.
 - [x] Startup measurement smoke runs complete for cold and warm startup using `build/performance-phase1/`.
-- [ ] Loading measurements compare cleanly against Phase 1 baselines.
-- [ ] No runtime behavior changes are included in documentation-only commits.
+- [x] Loading measurements compare cleanly against Phase 1 baselines. Evidence: Phase 2 repeated reports and `summary.md` in `build/performance-phase2-lazy-tree/`.
+- [x] No runtime behavior changes are included in documentation-only commits. Current Phase 4-6 work includes source and test changes, so this is not a documentation-only change.

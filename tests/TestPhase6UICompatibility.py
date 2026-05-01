@@ -1,0 +1,86 @@
+import os
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from PyQt6.QtCore import QObject
+
+from cura.CuraApplication import CuraApplication
+from cura.Machines.Models.SettingVisibilityPresetsModel import SettingVisibilityPresetsModel
+from cura.UI.UICompatibilityContracts import (
+    OBJECTS_MODEL_CONTRACT,
+    SETTING_VISIBILITY_PRESETS_CONTRACT,
+    UI_MODEL_COMPATIBILITY_CONTRACTS,
+)
+from plugins.PostProcessingPlugin.PostProcessingPlugin import PostProcessingPlugin
+
+
+def test_setting_visibility_model_hotspot_and_qml_contract_are_documented():
+    contract = UI_MODEL_COMPATIBILITY_CONTRACTS[SETTING_VISIBILITY_PRESETS_CONTRACT.model]
+
+    assert contract.phase1_metric == "startup.run.setting_visibility_presets_model"
+    assert contract.roles == ()
+    assert contract.properties == ("items", "activePreset", "setActivePreset(str)")
+    assert contract.signals == ("onItemsChanged", "activePresetChanged")
+    assert "QObject" in contract.compatibility_wrapper
+
+
+def test_setting_visibility_model_keeps_qml_properties_and_signals():
+    meta_object = SettingVisibilityPresetsModel.staticMetaObject
+    property_names = {
+        meta_object.property(index).name()
+        for index in range(meta_object.propertyOffset(), meta_object.propertyCount())
+    }
+    method_names = {
+        bytes(meta_object.method(index).name()).decode()
+        for index in range(meta_object.methodOffset(), meta_object.methodCount())
+    }
+
+    assert {"items", "activePreset"} <= property_names
+    assert {"onItemsChanged", "activePresetChanged", "setActivePreset"} <= method_names
+
+
+def test_objects_model_compatibility_wrapper_documents_scene_node_role():
+    assert OBJECTS_MODEL_CONTRACT.phase1_metric == "scene.objects_model.update"
+    assert "node" in OBJECTS_MODEL_CONTRACT.roles
+    assert "itemsChanged" in OBJECTS_MODEL_CONTRACT.signals
+    assert "SceneNode" in OBJECTS_MODEL_CONTRACT.plugin_surface
+
+
+def test_post_processing_plugin_qml_contribution_reaches_additional_components():
+    plugin_path = os.path.join("plugins", "PostProcessingPlugin")
+    save_button = QObject()
+    view = MagicMock()
+    view.findChild.return_value = save_button
+    app = MagicMock(spec = CuraApplication)
+    app.createQmlComponent.return_value = view
+    plugin_registry = MagicMock()
+    plugin_registry.getPluginPath.return_value = plugin_path
+    plugin = SimpleNamespace(loadAllScripts = MagicMock(), _view = None)
+
+    with patch("plugins.PostProcessingPlugin.PostProcessingPlugin.CuraApplication.getInstance", return_value = app), \
+            patch("plugins.PostProcessingPlugin.PostProcessingPlugin.PluginRegistry.getInstance", return_value = plugin_registry):
+        PostProcessingPlugin._createView(plugin)
+
+    plugin.loadAllScripts.assert_called_once_with()
+    app.createQmlComponent.assert_called_once_with(
+        os.path.join(plugin_path, "PostProcessingPlugin.qml"),
+        {"manager": plugin}
+    )
+    view.findChild.assert_called_once_with(QObject, "postProcessingSaveAreaButton")
+    app.addAdditionalComponent.assert_called_once_with("saveButton", save_button)
+    assert plugin._view is view
+
+
+def test_post_processing_plugin_qml_failure_keeps_additional_components_unchanged():
+    app = MagicMock(spec = CuraApplication)
+    app.createQmlComponent.return_value = None
+    plugin_registry = MagicMock()
+    plugin_registry.getPluginPath.return_value = os.path.join("plugins", "PostProcessingPlugin")
+    plugin = SimpleNamespace(loadAllScripts = MagicMock(), _view = None)
+
+    with patch("plugins.PostProcessingPlugin.PostProcessingPlugin.CuraApplication.getInstance", return_value = app), \
+            patch("plugins.PostProcessingPlugin.PostProcessingPlugin.PluginRegistry.getInstance", return_value = plugin_registry):
+        PostProcessingPlugin._createView(plugin)
+
+    app.addAdditionalComponent.assert_not_called()
+    assert plugin._view is None
