@@ -228,6 +228,862 @@ def test_native_slicing_backend_message_appender_owns_arcus_assignment():
     ]
 
 
+class NativeMessage:
+    def addRepeatedMessage(self, name):
+        message = NativeMessage()
+        if not hasattr(self, name):
+            setattr(self, name, [])
+        getattr(self, name).append(message)
+        return message
+
+    def getMessage(self, name):
+        if not hasattr(self, name):
+            setattr(self, name, NativeMessage())
+        return getattr(self, name)
+
+
+def test_native_global_settings_message_appender_owns_arcus_assignment():
+    message = NativeMessage()
+
+    _cura_native_core.append_global_settings_message(message, {
+        "speed": 70,
+        "machine_name": "S5",
+    })
+
+    assert [(setting.name, setting.value) for setting in message.global_settings.settings] == [
+        ("speed", b"70"),
+        ("machine_name", b"S5"),
+    ]
+
+
+def test_native_global_inherits_stack_message_appender_owns_arcus_assignment():
+    class Stack:
+        def getAllKeys(self):
+            return ["global", "left", "rounded"]
+
+        def getProperty(self, key, property_name):
+            assert property_name == "limit_to_extruder"
+            return {"global": -1, "left": 0, "rounded": 2.5}[key]
+
+    message = NativeMessage()
+
+    _cura_native_core.append_global_inherits_stack_message(message, Stack())
+
+    assert [(setting.name, setting.extruder) for setting in message.limit_to_extruder] == [
+        ("left", 0),
+        ("rounded", 2),
+    ]
+
+
+def test_native_global_inherits_stack_message_rejects_non_finite_extruder_limits():
+    class Stack:
+        def getAllKeys(self):
+            return ["bad"]
+
+        def getProperty(self, key, property_name):
+            assert key == "bad"
+            assert property_name == "limit_to_extruder"
+            return float("nan")
+
+    with pytest.raises(ValueError):
+        _cura_native_core.append_global_inherits_stack_message(NativeMessage(), Stack())
+
+
+def test_native_extruder_settings_message_appender_filters_settable_settings():
+    class Definition:
+        def __init__(self, enabled_keys):
+            self._enabled_keys = enabled_keys
+
+        def getProperty(self, key, property_name):
+            assert property_name == "settable_per_extruder"
+            return key in self._enabled_keys
+
+    class NextStack:
+        def getBottom(self):
+            return Definition({"speed"})
+
+    class Stack:
+        def getMetaDataEntry(self, key):
+            assert key == "position"
+            return "1"
+
+        def getNextStack(self):
+            return NextStack()
+
+        def getBottom(self):
+            return Definition({"material_guid"})
+
+    message = NativeMessage()
+
+    _cura_native_core.append_extruder_settings_message(message, Stack(), {
+        "speed": 70,
+        "material_guid": "guid",
+        "machine_width": 330,
+    })
+
+    assert message.extruders[0].id == 1
+    assert [(setting.name, setting.value) for setting in message.extruders[0].settings.settings] == [
+        ("speed", b"70"),
+        ("material_guid", b"guid"),
+    ]
+
+
+def test_native_extruder_settings_message_appender_short_circuits_global_settable():
+    class GlobalDefinition:
+        def getProperty(self, key, property_name):
+            assert property_name == "settable_per_extruder"
+            return True
+
+    class OwnDefinition:
+        def getProperty(self, key, property_name):
+            raise RuntimeError("own definition should not be queried")
+
+    class NextStack:
+        def getBottom(self):
+            return GlobalDefinition()
+
+    class Stack:
+        def getMetaDataEntry(self, key):
+            assert key == "position"
+            return "1"
+
+        def getNextStack(self):
+            return NextStack()
+
+        def getBottom(self):
+            return OwnDefinition()
+
+    message = NativeMessage()
+
+    _cura_native_core.append_extruder_settings_message(message, Stack(), {"speed": 70})
+
+    assert [(setting.name, setting.value) for setting in message.extruders[0].settings.settings] == [("speed", b"70")]
+
+
+def test_native_all_extruder_settings_message_appender_uses_cache_and_material_guid():
+    class Definition:
+        def getProperty(self, key, property_name):
+            assert property_name == "settable_per_extruder"
+            return True
+
+    class NextStack:
+        def getBottom(self):
+            return Definition()
+
+    class Material:
+        def __init__(self, guid):
+            self._guid = guid
+
+        def getMetaDataEntry(self, key, fallback):
+            assert key == "GUID"
+            return self._guid
+
+    class ExtruderStack:
+        def __init__(self, position, extruder_nr, guid):
+            self._position = position
+            self._extruder_nr = extruder_nr
+            self.material = Material(guid)
+
+        def getProperty(self, key, property_name):
+            assert key == "extruder_nr"
+            assert property_name == "value"
+            return self._extruder_nr
+
+        def getMetaDataEntry(self, key):
+            assert key == "position"
+            return self._position
+
+        def getNextStack(self):
+            return NextStack()
+
+        def getBottom(self):
+            return Definition()
+
+    class GlobalStack:
+        extruderList = [ExtruderStack(0, 0, "left"), ExtruderStack(1, 1, "right")]
+
+    message = NativeMessage()
+
+    _cura_native_core.append_all_extruder_settings_messages(message, GlobalStack(), {
+        "0": {"speed": 40},
+        "1": {"speed": 50},
+    })
+
+    assert [(extruder.id, {setting.name: setting.value for setting in extruder.settings.settings}) for extruder in message.extruders] == [
+        (0, {"speed": b"40", "material_guid": b"left"}),
+        (1, {"speed": b"50", "material_guid": b"right"}),
+    ]
+
+
+def test_native_per_object_settings_message_appender_adds_relation_keys():
+    requires_target = object()
+    other_relation_type = object()
+
+    class Target:
+        def __init__(self, key, relations = None):
+            self.key = key
+            self.relations = relations or []
+
+    class Relation:
+        def __init__(self, role, relation_type, target):
+            self.role = role
+            self.type = relation_type
+            self.target = target
+
+    related_target = Target("wall_line_count")
+    relation = Relation("value", other_relation_type, related_target)
+    skipped_relation = Relation("value", requires_target, Target("skipped"))
+
+    class Definition:
+        relations = [relation, skipped_relation]
+
+    class Instance:
+        definition = Definition()
+
+    class Top:
+        def getAllKeys(self):
+            return {"wall_thickness"}
+
+        def getInstance(self, key):
+            assert key == "wall_thickness"
+            return Instance()
+
+    class Stack:
+        def getTop(self):
+            return Top()
+
+        def getProperty(self, key, property_name):
+            if property_name == "limit_to_extruder":
+                return -1
+            assert property_name == "value"
+            return {
+                "wall_thickness": 1.2,
+                "wall_line_count": 3,
+                "extruder_nr": 0,
+            }[key]
+
+    class Node:
+        def callDecoration(self, name):
+            assert name == "getStack"
+            return Stack()
+
+    message = NativeMessage()
+
+    _cura_native_core.append_per_object_settings_message(message, Node(), requires_target)
+
+    assert {setting.name: setting.value for setting in message.settings} == {
+        "wall_thickness": b"1.2",
+        "wall_line_count": b"3",
+        "extruder_nr": b"0",
+    }
+
+
+def test_native_per_object_settings_message_appender_validates_extruder_limits():
+    class Top:
+        def getAllKeys(self):
+            return {"wall_thickness"}
+
+        def getInstance(self, key):
+            return type("Instance", (), {"definition": type("Definition", (), {"relations": []})()})()
+
+    class Stack:
+        def getTop(self):
+            return Top()
+
+        def getProperty(self, key, property_name):
+            if property_name == "limit_to_extruder":
+                return float("inf")
+            return 1.2
+
+    class Node:
+        def callDecoration(self, name):
+            assert name == "getStack"
+            return Stack()
+
+    with pytest.raises(ValueError):
+        _cura_native_core.append_per_object_settings_message(NativeMessage(), Node(), object())
+
+
+def test_native_per_object_settings_message_appender_skips_nodes_without_stack():
+    class Node:
+        def callDecoration(self, name):
+            assert name == "getStack"
+            return None
+
+    message = NativeMessage()
+
+    _cura_native_core.append_per_object_settings_message(message, Node(), object())
+
+    assert not hasattr(message, "settings")
+
+
+def test_native_stack_error_checker_expands_relations_and_uses_validator_fallback():
+    invalid_state = object()
+    requires_target = object()
+    valid_state = object()
+
+    class Target:
+        key = "related"
+        relations = []
+
+    class Relation:
+        role = "value"
+        type = object()
+        target = Target()
+
+    class Definition:
+        type = "int"
+        relations = [Relation()]
+
+    class Instance:
+        definition = Definition()
+
+    class Top:
+        def getAllKeys(self):
+            return {"base"}
+
+        def getInstance(self, key):
+            return Instance()
+
+    class Stack:
+        def getTop(self):
+            return Top()
+
+        def getProperty(self, key, property_name):
+            if property_name == "enabled":
+                return True
+            if property_name == "validationState":
+                return invalid_state if key == "related" else None
+            raise AssertionError(property_name)
+
+        def getSettingDefinition(self, key):
+            return Definition()
+
+    def validator_getter(definition_type):
+        assert definition_type == "int"
+
+        class Validator:
+            def __init__(self, key):
+                self._key = key
+
+            def __call__(self, stack):
+                return valid_state
+
+        return Validator
+
+    assert _cura_native_core.check_stack_for_errors(Stack(), (invalid_state,), requires_target, validator_getter) == ("related", invalid_state)
+
+
+def test_native_slice_object_message_appender_owns_object_payloads():
+    class Mesh:
+        def getVertices(self):
+            return numpy.array([[1.0, 2.0, 3.0]], dtype = numpy.float32)
+
+        def getIndices(self):
+            return None
+
+        def getUVCoordinates(self):
+            return numpy.array([[0.25, 0.75]], dtype = numpy.float32)
+
+    class Transform:
+        def __init__(self, data):
+            self._data = data
+
+        def getTransposed(self):
+            return Transform(self._data.transpose())
+
+        def getData(self):
+            return self._data
+
+    class Parent:
+        def callDecoration(self, name):
+            if name == "isGroup":
+                return False
+            raise AssertionError(name)
+
+    class Node:
+        def getParent(self):
+            return Parent()
+
+        def getMeshData(self):
+            return Mesh()
+
+        def getWorldTransformation(self):
+            data = numpy.identity(4, dtype = numpy.float32)
+            data[:3, 3] = [10.0, 20.0, 30.0]
+            return Transform(data)
+
+        def getName(self):
+            return "part"
+
+        def callDecoration(self, name):
+            if name == "packTexture":
+                return b"texture"
+            if name == "getStack":
+                return None
+            raise AssertionError(name)
+
+    node = Node()
+    message = NativeMessage()
+
+    _cura_native_core.append_slice_object_messages(message, [[node]], object())
+
+    obj = message.object_lists[0].objects[0]
+    assert obj.id == id(node)
+    assert obj.name == "part"
+    assert numpy.array_equal(obj.vertices, numpy.array([[11.0, -33.0, 22.0]], dtype = numpy.float32))
+    assert numpy.array_equal(obj.uv_coordinates, numpy.array([0.25, 0.75], dtype = numpy.float32))
+    assert obj.texture == b"texture"
+
+
+def test_native_replacement_token_builder_collects_stack_values_and_metadata():
+    class Metadata:
+        def __init__(self, values):
+            self._values = values
+
+        def getMetaDataEntry(self, key, fallback = None):
+            return self._values.get(key, fallback)
+
+    class Stack:
+        material = Metadata({
+            "base_file": "mat.xml",
+            "material": "PLA",
+            "name": "Generic PLA",
+            "brand": "Generic",
+        })
+        quality = Metadata({"name": "Fine"})
+        qualityChanges = Metadata({})
+
+        def getAllKeys(self):
+            return ["material_bed_temperature", "material_print_temperature", "speed_travel"]
+
+        def getProperty(self, key, property_name):
+            assert property_name == "value"
+            return {
+                "material_bed_temperature": 60,
+                "material_print_temperature": 205,
+                "speed_travel": 150,
+            }[key]
+
+    tokens = _cura_native_core.build_replacement_tokens(Stack(), 2)
+
+    assert tokens["material_id"] == "mat.xml"
+    assert tokens["material_type"] == "PLA"
+    assert tokens["material_name"] == "Generic PLA"
+    assert tokens["material_brand"] == "Generic"
+    assert tokens["quality_name"] == "Fine"
+    assert tokens["quality_changes_name"] is None
+    assert tokens["print_bed_temperature"] == 60
+    assert tokens["print_temperature"] == 205
+    assert tokens["travel_speed"] == 150
+    assert tokens["initial_extruder_nr"] == 2
+    assert tokens["day"] in {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
+
+
+def test_native_extruder_settings_cache_builds_global_and_active_entries():
+    class Metadata:
+        def __init__(self, values):
+            self._values = values
+
+        def getMetaDataEntry(self, key, fallback = ""):
+            return self._values.get(key, fallback)
+
+    class Stack:
+        material = Metadata({})
+        quality = Metadata({})
+        qualityChanges = Metadata({})
+
+        def __init__(self, extruder_nr, travel_speed):
+            self._extruder_nr = extruder_nr
+            self._travel_speed = travel_speed
+
+        def getAllKeys(self):
+            return ["material_bed_temperature", "material_print_temperature", "speed_travel"]
+
+        def getProperty(self, key, property_name):
+            assert property_name == "value"
+            if key == "extruder_nr":
+                return self._extruder_nr
+            return {
+                "material_bed_temperature": 60,
+                "material_print_temperature": 205,
+                "speed_travel": self._travel_speed,
+            }[key]
+
+    cache = _cura_native_core.build_extruder_settings_cache(Stack(-1, 150), [Stack(0, 100), Stack(1, 120)], 0)
+
+    assert set(cache) == {"-1", "0", "1"}
+    assert cache["-1"]["travel_speed"] == 150
+    assert cache["0"]["travel_speed"] == 100
+    assert cache["1"]["travel_speed"] == 120
+
+
+def test_native_enabled_extruder_material_compatibility_checks_enabled_only():
+    class Material:
+        def __init__(self, compatible):
+            self._compatible = compatible
+
+        def getMetaDataEntry(self, key):
+            assert key == "compatible"
+            return self._compatible
+
+    class Extruder:
+        def __init__(self, enabled, compatible):
+            self.isEnabled = enabled
+            self._material = Material(compatible)
+
+        def findContainer(self, query):
+            assert query == {"type": "material"}
+            return self._material
+
+    class Stack:
+        extruderList = [
+            Extruder(False, False),
+            Extruder(True, True),
+        ]
+
+    assert _cura_native_core.enabled_extruder_materials_compatible(Stack()) is True
+
+    Stack.extruderList = [Extruder(True, False)]
+    assert _cura_native_core.enabled_extruder_materials_compatible(Stack()) is False
+
+
+def test_native_global_settings_start_gcode_update_matches_prepend_rules():
+    class GlobalStack:
+        def getMetaDataEntry(self, key, fallback):
+            assert key == "nozzle_offsetting_for_disallowed_areas"
+            return False
+
+    settings = {
+        "machine_start_gcode": "; comment with {material_bed_temperature}\nM104 S{material_print_temperature}",
+        "material_bed_temp_prepend": True,
+        "material_print_temp_prepend": True,
+    }
+
+    _cura_native_core.update_global_settings_for_start_gcode(settings, GlobalStack())
+
+    assert settings["material_bed_temp_prepend"] is True
+    assert settings["material_print_temp_prepend"] is False
+    assert settings["nozzle_offsetting_for_disallowed_areas"] is False
+
+
+def test_native_global_settings_start_gcode_update_strips_crlf_comments():
+    class GlobalStack:
+        def getMetaDataEntry(self, key, fallback):
+            assert key == "nozzle_offsetting_for_disallowed_areas"
+            return True
+
+    settings = {
+        "machine_start_gcode": "; comment with {material_bed_temperature}\r\nG28",
+        "material_bed_temp_prepend": True,
+        "material_print_temp_prepend": False,
+    }
+
+    _cura_native_core.update_global_settings_for_start_gcode(settings, GlobalStack())
+
+    assert settings["material_bed_temp_prepend"] is True
+
+
+def test_native_global_settings_start_gcode_update_requires_string_gcode():
+    class GlobalStack:
+        def getMetaDataEntry(self, key, fallback):
+            return True
+
+    settings = {
+        "machine_start_gcode": None,
+        "material_bed_temp_prepend": True,
+        "material_print_temp_prepend": False,
+    }
+
+    with pytest.raises(TypeError):
+        _cura_native_core.update_global_settings_for_start_gcode(settings, GlobalStack())
+
+
+def test_native_slice_object_group_filter_rejects_disabled_extruders():
+    class SliceNode:
+        def __init__(self, active_extruder, painted_extruders = None, anti_overhang = False):
+            self._active_extruder = active_extruder
+            self._painted_extruders = painted_extruders
+            self._anti_overhang = anti_overhang
+
+        def callDecoration(self, name):
+            if name == "isAntiOverhangMesh":
+                return self._anti_overhang
+            if name == "getPaintedExtruders":
+                return self._painted_extruders
+            if name == "getActiveExtruderPosition":
+                return self._active_extruder
+            raise AssertionError(name)
+
+    enabled = SliceNode(0)
+    disabled = SliceNode(1)
+    painted_disabled = SliceNode(0, [1])
+    anti_overhang_disabled = SliceNode(1, anti_overhang = True)
+    groups = [[enabled], [disabled], [painted_disabled], [anti_overhang_disabled]]
+
+    result = _cura_native_core.filter_slice_object_groups(groups, [True, False])
+
+    assert result["groups"] == [[enabled], [anti_overhang_disabled]]
+    assert result["disabled_extruders"] == [1]
+
+
+def test_native_slice_object_group_filter_reads_global_stack_extruders():
+    class SliceNode:
+        def callDecoration(self, name):
+            if name == "isAntiOverhangMesh":
+                return False
+            if name == "getPaintedExtruders":
+                return None
+            if name == "getActiveExtruderPosition":
+                return 1
+            raise AssertionError(name)
+
+    class Extruder:
+        def __init__(self, enabled):
+            self.isEnabled = enabled
+
+    class GlobalStack:
+        extruderList = [Extruder(True), Extruder(False)]
+
+    result = _cura_native_core.filter_slice_object_groups([[SliceNode()]], GlobalStack())
+
+    assert result["groups"] == []
+    assert result["disabled_extruders"] == [1]
+
+
+def test_native_slice_object_group_filter_requires_stack_extruder_enabled_attribute():
+    class SliceNode:
+        def callDecoration(self, name):
+            if name == "isAntiOverhangMesh":
+                return False
+            if name == "getPaintedExtruders":
+                return None
+            if name == "getActiveExtruderPosition":
+                return 0
+            raise AssertionError(name)
+
+    class BrokenExtruder:
+        pass
+
+    class GlobalStack:
+        extruderList = [BrokenExtruder()]
+
+    with pytest.raises(AttributeError):
+        _cura_native_core.filter_slice_object_groups([[SliceNode()]], GlobalStack())
+
+
+def test_native_slice_object_group_filter_propagates_extruder_errors():
+    class BrokenNode:
+        def callDecoration(self, name):
+            if name == "isAntiOverhangMesh":
+                return False
+            if name == "getPaintedExtruders":
+                return None
+            if name == "getActiveExtruderPosition":
+                raise RuntimeError("active extruder failed")
+            raise AssertionError(name)
+
+    with pytest.raises(RuntimeError, match = "active extruder failed"):
+        _cura_native_core.filter_slice_object_groups([[BrokenNode()]], [True])
+
+
+def test_native_remove_build_plate_layer_data_removes_first_matching_node():
+    class Parent:
+        def __init__(self):
+            self.removed = []
+
+        def removeChild(self, node):
+            self.removed.append(node)
+
+    class LayerNode:
+        def __init__(self, parent, layer_data, build_plate):
+            self._parent = parent
+            self._layer_data = layer_data
+            self._build_plate = build_plate
+
+        def callDecoration(self, name):
+            if name == "getLayerData":
+                return self._layer_data
+            if name == "getBuildPlateNumber":
+                return self._build_plate
+            raise AssertionError(name)
+
+        def getParent(self):
+            return self._parent
+
+    parent = Parent()
+    skipped = LayerNode(parent, "layer", 1)
+    removed = LayerNode(parent, "layer", 0)
+    later = LayerNode(parent, "layer", 0)
+
+    assert _cura_native_core.remove_build_plate_layer_data([skipped, removed, later], 0) is True
+    assert parent.removed == [removed]
+
+
+def test_native_remove_build_plate_layer_data_reports_no_match():
+    class LayerNode:
+        def callDecoration(self, name):
+            if name == "getLayerData":
+                return None
+            if name == "getBuildPlateNumber":
+                return 0
+            raise AssertionError(name)
+
+    assert _cura_native_core.remove_build_plate_layer_data([LayerNode()], 0) is False
+
+
+def test_native_build_slice_object_groups_filters_all_at_once_scene():
+    class Mesh:
+        def __init__(self, vertices):
+            self._vertices = vertices
+
+        def getVertices(self):
+            return self._vertices
+
+    class SliceNode:
+        def __init__(self, name, build_plate, sliceable = True, non_printing = False, outside = False, vertices = object()):
+            self.name = name
+            self._build_plate = build_plate
+            self._sliceable = sliceable
+            self._non_printing = non_printing
+            self._outside_buildarea = outside
+            self._mesh = Mesh(vertices) if vertices is not None else None
+
+        def callDecoration(self, name):
+            if name == "isSliceable":
+                return self._sliceable
+            if name == "isNonPrintingMesh":
+                return self._non_printing
+            if name == "getBuildPlateNumber":
+                return self._build_plate
+            raise AssertionError(name)
+
+        def getMeshData(self):
+            return self._mesh
+
+    class DepthIterator:
+        def __init__(self, root):
+            self._root = root
+
+        def __iter__(self):
+            return iter(self._root)
+
+    class OneAtATimeIterator:
+        def __init__(self, root):
+            self._root = root
+
+        def __iter__(self):
+            return iter([node for node in self._root if not node._non_printing])
+
+    printable = SliceNode("printable", 0)
+    modifier = SliceNode("modifier", 0, non_printing = True)
+    outside = SliceNode("outside", 0, outside = True)
+    other_plate = SliceNode("other", 1)
+
+    groups = _cura_native_core.build_slice_object_groups([printable, modifier, outside, other_plate], 0, False, DepthIterator, DepthIterator)
+
+    assert groups == [[printable, modifier]]
+
+
+def test_native_build_slice_object_groups_skips_unsliceable_before_mesh_lookup():
+    class UnsliceableNode:
+        def callDecoration(self, name):
+            if name == "isSliceable":
+                return False
+            raise AssertionError(name)
+
+        def getMeshData(self):
+            raise RuntimeError("mesh should not be read")
+
+    class Iterator:
+        def __init__(self, root):
+            self._root = root
+
+        def __iter__(self):
+            return iter(self._root)
+
+    assert _cura_native_core.build_slice_object_groups([UnsliceableNode()], 0, False, Iterator, Iterator) == []
+
+
+def test_native_build_slice_object_groups_skips_falsey_mesh_data_before_vertices():
+    class FalseyMesh:
+        def __bool__(self):
+            return False
+
+        def getVertices(self):
+            raise RuntimeError("vertices should not be read")
+
+    class SliceNode:
+        def callDecoration(self, name):
+            if name == "isSliceable":
+                return True
+            if name == "isNonPrintingMesh":
+                return False
+            if name == "getBuildPlateNumber":
+                return 0
+            raise AssertionError(name)
+
+        def getMeshData(self):
+            return FalseyMesh()
+
+    class Iterator:
+        def __init__(self, root):
+            self._root = root
+
+        def __iter__(self):
+            return iter(self._root)
+
+    assert _cura_native_core.build_slice_object_groups([SliceNode()], 0, False, Iterator, Iterator) == []
+
+
+def test_native_build_slice_object_groups_builds_one_at_a_time_groups():
+    class Mesh:
+        def getVertices(self):
+            return object()
+
+    class SliceNode:
+        def __init__(self, name, build_plate, children = None, non_printing = False):
+            self.name = name
+            self._build_plate = build_plate
+            self._children = children or []
+            self._non_printing = non_printing
+
+        def callDecoration(self, name):
+            if name == "isNonPrintingMesh":
+                return self._non_printing
+            if name == "getBuildPlateNumber":
+                return self._build_plate
+            raise AssertionError(name)
+
+        def getMeshData(self):
+            return Mesh()
+
+        def getAllChildren(self):
+            return list(self._children)
+
+    class DepthIterator:
+        def __init__(self, root):
+            self._root = root
+
+        def __iter__(self):
+            return iter(self._root)
+
+    class OneAtATimeIterator:
+        def __init__(self, root):
+            self._root = root
+
+        def __iter__(self):
+            return iter([node for node in self._root if not node._non_printing])
+
+    child = SliceNode("child", 0)
+    parent = SliceNode("parent", 0, [child])
+    modifier = SliceNode("modifier", 0, non_printing = True)
+
+    groups = _cura_native_core.build_slice_object_groups([modifier, parent], 0, True, DepthIterator, OneAtATimeIterator)
+
+    assert groups == [[child, parent, modifier]]
+
+
 def test_native_slicing_vertex_payload_builder_matches_python_transform():
     vertices = numpy.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype = numpy.float32)
     rot_scale = numpy.identity(3, dtype = numpy.float32)

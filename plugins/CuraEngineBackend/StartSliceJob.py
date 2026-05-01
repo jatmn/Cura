@@ -4,19 +4,14 @@ import uuid
 
 from enum import IntEnum
 import time
-from typing import Any, cast, Dict, List, Optional, Set, Tuple
-import re
+from typing import Any, cast, Dict, List, Optional, Tuple
 import pyArcus as Arcus  # For typing.
 from PyQt6.QtCore import QCoreApplication
 
 from UM.Job import Job
 from UM.Logger import Logger
-from UM.Scene.SceneNode import SceneNode
 from UM.Settings.ContainerStack import ContainerStack #For typing.
-from UM.Settings.InstanceContainer import InstanceContainer
-from UM.Settings.Interfaces import ContainerInterface
 from UM.Settings.SettingDefinition import SettingDefinition
-from UM.Settings.SettingRelation import SettingRelation #For typing.
 
 from UM.Scene.Iterator.DepthFirstIterator import DepthFirstIterator
 from UM.Scene.Scene import Scene #For typing.
@@ -70,42 +65,6 @@ class StartSliceJob(Job):
     def setBuildPlate(self, build_plate_number: int) -> None:
         self._build_plate_number = build_plate_number
 
-    def _checkStackForErrors(self, stack: ContainerStack) -> bool:
-        """Check if a stack has any errors."""
-
-        """returns true if it has errors, false otherwise."""
-
-        top_of_stack = cast(InstanceContainer, stack.getTop())  # Cache for efficiency.
-        changed_setting_keys = top_of_stack.getAllKeys()
-
-        # Add all relations to changed settings as well.
-        for key in top_of_stack.getAllKeys():
-            instance = top_of_stack.getInstance(key)
-            if instance is None:
-                continue
-            self._addRelations(changed_setting_keys, instance.definition.relations)
-            Job.yieldThread()
-
-        for changed_setting_key in changed_setting_keys:
-            if not stack.getProperty(changed_setting_key, "enabled"):
-                continue
-
-            validation_state = stack.getProperty(changed_setting_key, "validationState")
-
-            if validation_state is None:
-                definition = cast(SettingDefinition, stack.getSettingDefinition(changed_setting_key))
-                validator_type = SettingDefinition.getValidatorForType(definition.type)
-                if validator_type:
-                    validator = validator_type(changed_setting_key)
-                    validation_state = validator(stack)
-            if validation_state in (
-            ValidatorState.Exception, ValidatorState.MaximumError, ValidatorState.MinimumError, ValidatorState.Invalid):
-                Logger.log("w", "Setting %s is not valid, but %s. Aborting slicing.", changed_setting_key, validation_state)
-                return True
-            Job.yieldThread()
-
-        return False
-
     def run(self) -> None:
         """Runs the job that initiates the slicing."""
 
@@ -141,117 +100,49 @@ class StartSliceJob(Job):
             self.setResult(StartJobResult.MaterialIncompatible)
             return
 
-        for extruder_stack in stack.extruderList:
-            material = extruder_stack.findContainer({"type": "material"})
-            if not extruder_stack.isEnabled:
-                continue
-            if material:
-                if material.getMetaDataEntry("compatible") == False:
-                    self.setResult(StartJobResult.MaterialIncompatible)
-                    return
+        if not _cura_native_core.enabled_extruder_materials_compatible(stack):
+            self.setResult(StartJobResult.MaterialIncompatible)
+            return
 
         # Don't slice if there is a per object setting with an error value.
-        for node in DepthFirstIterator(self._scene.getRoot()):
-            if not isinstance(node, CuraSceneNode) or not node.isSelectable():
-                continue
+        object_setting_error = _cura_native_core.check_scene_nodes_for_setting_errors(
+            self._scene.getRoot(),
+            DepthFirstIterator,
+            CuraSceneNode,
+            (ValidatorState.Exception, ValidatorState.MaximumError, ValidatorState.MinimumError, ValidatorState.Invalid),
+            RelationType.RequiresTarget,
+            SettingDefinition.getValidatorForType,
+        )
+        if object_setting_error:
+            changed_setting_key, validation_state = object_setting_error
+            Logger.log("w", "Setting %s is not valid, but %s. Aborting slicing.", changed_setting_key, validation_state)
+            self.setResult(StartJobResult.ObjectSettingError)
+            return
 
-            if self._checkStackForErrors(node.callDecoration("getStack")):
-                self.setResult(StartJobResult.ObjectSettingError)
-                return
+        _cura_native_core.remove_build_plate_layer_data(DepthFirstIterator(self._scene.getRoot()), self._build_plate_number)
 
-        # Remove old layer data.
-        for node in DepthFirstIterator(self._scene.getRoot()):
-            if node.callDecoration("getLayerData") and node.callDecoration("getBuildPlateNumber") == self._build_plate_number:
-                # Since we walk through all nodes in the scene, they always have a parent.
-                cast(SceneNode, node.getParent()).removeChild(node)
-                break
-
-        # Get the objects in their groups to print.
-        object_groups = []
-        if stack.getProperty("print_sequence", "value") == "one_at_a_time":
-            modifier_mesh_nodes = []
-
-            for node in DepthFirstIterator(self._scene.getRoot()):
-                build_plate_number = node.callDecoration("getBuildPlateNumber")
-                if node.callDecoration("isNonPrintingMesh") and build_plate_number == self._build_plate_number:
-                    modifier_mesh_nodes.append(node)
-
-            for node in OneAtATimeIterator(self._scene.getRoot()):
-                temp_list = []
-
-                # Filter on current build plate
-                build_plate_number = node.callDecoration("getBuildPlateNumber")
-                if build_plate_number is not None and build_plate_number != self._build_plate_number:
-                    continue
-
-                children = node.getAllChildren()
-                children.append(node)
-                for child_node in children:
-                    mesh_data = child_node.getMeshData()
-                    if mesh_data and mesh_data.getVertices() is not None:
-                        temp_list.append(child_node)
-
-                if temp_list:
-                    object_groups.append(temp_list + modifier_mesh_nodes)
-                Job.yieldThread()
-            if len(object_groups) == 0:
-                Logger.log("w", "No objects suitable for one at a time found, or no correct order found")
-        else:
-            temp_list = []
-            has_printing_mesh = False
-            for node in DepthFirstIterator(self._scene.getRoot()):
-                mesh_data = node.getMeshData()
-                if node.callDecoration("isSliceable") and mesh_data and mesh_data.getVertices() is not None:
-                    is_non_printing_mesh = bool(node.callDecoration("isNonPrintingMesh"))
-
-                    # Find a reason not to add the node
-                    if node.callDecoration("getBuildPlateNumber") != self._build_plate_number:
-                        continue
-                    if getattr(node, "_outside_buildarea", False) and not is_non_printing_mesh:
-                        continue
-
-                    temp_list.append(node)
-                    if not is_non_printing_mesh:
-                        has_printing_mesh = True
-
-                Job.yieldThread()
-
-            # If the list doesn't have any model with suitable settings then clean the list
-            # otherwise CuraEngine will crash
-            if not has_printing_mesh:
-                temp_list.clear()
-
-            if temp_list:
-                object_groups.append(temp_list)
+        object_groups = _cura_native_core.build_slice_object_groups(
+            self._scene.getRoot(),
+            self._build_plate_number,
+            stack.getProperty("print_sequence", "value") == "one_at_a_time",
+            DepthFirstIterator,
+            OneAtATimeIterator,
+        )
+        if stack.getProperty("print_sequence", "value") == "one_at_a_time" and len(object_groups) == 0:
+            Logger.log("w", "No objects suitable for one at a time found, or no correct order found")
 
         global_stack = CuraApplication.getInstance().getGlobalContainerStack()
         if not global_stack:
             return
-        extruders_enabled = [stack.isEnabled for stack in global_stack.extruderList]
-        filtered_object_groups = []
-        has_model_with_disabled_extruders = False
-        associated_disabled_extruders = set()
-        for group in object_groups:
-            stack = global_stack
-            skip_group = False
-            for node in group:
-                # Anti-overhang meshes don't use any extruder, so skip the extruder check for them
-                is_anti_overhang_mesh = node.callDecoration("isAntiOverhangMesh")
-                if not is_anti_overhang_mesh:
-                    for used_extruder in StartSliceJob._getMainExtruders(node):
-                        if used_extruder >= len(extruders_enabled):
-                            continue
-
-                        if not extruders_enabled[used_extruder]:
-                            skip_group = True
-                            has_model_with_disabled_extruders = True
-                            associated_disabled_extruders.add(used_extruder)
-            if not skip_group:
-                filtered_object_groups.append(group)
-
-        if has_model_with_disabled_extruders:
+        object_group_filter = _cura_native_core.filter_slice_object_groups(
+            object_groups,
+            global_stack,
+        )
+        filtered_object_groups = object_group_filter["groups"]
+        associated_disabled_extruders = object_group_filter["disabled_extruders"]
+        if associated_disabled_extruders:
             self.setResult(StartJobResult.ObjectsWithDisabledExtruder)
-            self._associated_disabled_extruders = sorted(list(associated_disabled_extruders))
+            self._associated_disabled_extruders = associated_disabled_extruders
             return
 
         # There are cases when there is nothing to slice. This can happen due to one at a time slicing not being
@@ -275,42 +166,16 @@ class StartSliceJob(Job):
             self._slice_message.project_name = CuraApplication.getInstance().getPrintInformation().baseName
             self._slice_message.user_name = account.userName
 
-        # Build messages for extruder stacks
-        for extruder_stack in global_stack.extruderList:
-            self._buildExtruderMessage(extruder_stack)
+        if global_stack.extruderList:
+            if not self._all_extruders_settings:
+                self._cacheAllExtruderSettings()
+            if self._all_extruders_settings is None:
+                return
+            _cura_native_core.append_all_extruder_settings_messages(self._slice_message, global_stack, self._all_extruders_settings)
 
         _cura_native_core.append_backend_plugin_messages(self._slice_message, CuraApplication.getInstance().getBackendPlugins())
 
-        for group in filtered_object_groups:
-            group_message = self._slice_message.addRepeatedMessage("object_lists")
-            parent = group[0].getParent()
-            if parent is not None and parent.callDecoration("isGroup"):
-                self._handlePerObjectSettings(cast(CuraSceneNode, parent), group_message)
-
-            for object in group:
-                mesh_data = object.getMeshData()
-                if mesh_data is None:
-                    continue
-                rot_scale = object.getWorldTransformation().getTransposed().getData()[0:3, 0:3]
-                translate = object.getWorldTransformation().getData()[:3, 3]
-
-                obj = group_message.addRepeatedMessage("objects")
-                obj.id = id(object)
-                obj.name = object.getName()
-
-                obj.vertices = _cura_native_core.build_slicing_vertices(mesh_data.getVertices(), rot_scale, translate, mesh_data.getIndices())
-
-                uv_coordinates = mesh_data.getUVCoordinates()
-                if uv_coordinates is not None:
-                    obj.uv_coordinates = uv_coordinates.flatten()
-
-                packed_texture = object.callDecoration("packTexture")
-                if packed_texture is not None:
-                    obj.texture = packed_texture
-
-                self._handlePerObjectSettings(cast(CuraSceneNode, object), obj)
-
-                Job.yieldThread()
+        _cura_native_core.append_slice_object_messages(self._slice_message, filtered_object_groups, RelationType.RequiresTarget)
 
         self.setResult(StartJobResult.Finished)
 
@@ -324,87 +189,15 @@ class StartSliceJob(Job):
     def setIsCancelled(self, value: bool):
         self._is_cancelled = value
 
-    def _buildReplacementTokens(self, stack: ContainerStack) -> Dict[str, Any]:
-        """Creates a dictionary of tokens to replace in g-code pieces.
-
-        This indicates what should be replaced in the start and end g-codes.
-        :param stack: The stack to get the settings from to replace the tokens with.
-        :return: A dictionary of replacement tokens to the values they should be replaced with.
-        """
-
-        result = {}
-        for key in stack.getAllKeys():
-            result[key] = stack.getProperty(key, "value")
-            Job.yieldThread()
-
-        # Material identification in addition to non-human-readable GUID
-        result["material_id"] = stack.material.getMetaDataEntry("base_file", "")
-        result["material_type"] = stack.material.getMetaDataEntry("material", "")
-        result["material_name"] = stack.material.getMetaDataEntry("name", "")
-        result["material_brand"] = stack.material.getMetaDataEntry("brand", "")
-
-        result["quality_name"] = stack.quality.getMetaDataEntry("name", "")
-        result["quality_changes_name"] = stack.qualityChanges.getMetaDataEntry("name")
-
-        # Renamed settings.
-        result["print_bed_temperature"] = result["material_bed_temperature"]
-        result["print_temperature"] = result["material_print_temperature"]
-        result["travel_speed"] = result["speed_travel"]
-
-        #Some extra settings.
-        result["time"] = time.strftime("%H:%M:%S")
-        result["date"] = time.strftime("%d-%m-%Y")
-        result["day"] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][int(time.strftime("%w"))]
-        result["initial_extruder_nr"] = CuraApplication.getInstance().getExtruderManager().getInitialExtruderNr()
-
-        # If adding or changing a setting here, please update the associated wiki page
-        # https://github.com/Ultimaker/Cura/wiki/Start-End-G%E2%80%90Code
-
-        return result
-
     def _cacheAllExtruderSettings(self):
         global_stack = cast(ContainerStack, CuraApplication.getInstance().getGlobalContainerStack())
 
-        # NB: keys must be strings for the string formatter
-        self._all_extruders_settings = {
-            "-1": self._buildReplacementTokens(global_stack)
-        }
+        self._all_extruders_settings = _cura_native_core.build_extruder_settings_cache(
+            global_stack,
+            ExtruderManager.getInstance().getActiveExtruderStacks(),
+            CuraApplication.getInstance().getExtruderManager().getInitialExtruderNr(),
+        )
         QCoreApplication.processEvents()  # Ensure that the GUI does not freeze.
-        for extruder_stack in ExtruderManager.getInstance().getActiveExtruderStacks():
-            extruder_nr = extruder_stack.getProperty("extruder_nr", "value")
-            self._all_extruders_settings[str(extruder_nr)] = self._buildReplacementTokens(extruder_stack)
-            QCoreApplication.processEvents()  # Ensure that the GUI does not freeze.
-
-    def _buildExtruderMessage(self, stack: ContainerStack) -> None:
-        """Create extruder message from stack"""
-
-        message = self._slice_message.addRepeatedMessage("extruders")
-        message.id = int(stack.getMetaDataEntry("position"))
-        if not self._all_extruders_settings:
-            self._cacheAllExtruderSettings()
-
-        if self._all_extruders_settings is None:
-            return
-
-        extruder_nr = stack.getProperty("extruder_nr", "value")
-        settings = self._all_extruders_settings[str(extruder_nr)].copy()
-
-        # Also send the material GUID. This is a setting in fdmprinter, but we have no interface for it.
-        settings["material_guid"] = stack.material.getMetaDataEntry("GUID", "")
-
-        global_definition = cast(ContainerInterface, cast(ContainerStack, stack.getNextStack()).getBottom())
-        own_definition = cast(ContainerInterface, stack.getBottom())
-
-        for key, value in settings.items():
-            # Do not send settings that are not settable_per_extruder.
-            # Since these can only be set in definition files, we only have to ask there.
-            if not global_definition.getProperty(key, "settable_per_extruder") and \
-                    not own_definition.getProperty(key, "settable_per_extruder"):
-                    continue
-            setting = message.getMessage("settings").addRepeatedMessage("settings")
-            setting.name = key
-            setting.value = str(value).encode("utf-8")
-            Job.yieldThread()
 
     def _buildGlobalSettingsMessage(self, stack: ContainerStack) -> None:
         """Sends all global settings to the engine.
@@ -421,31 +214,8 @@ class StartSliceJob(Job):
 
         settings = self._all_extruders_settings["-1"].copy()
 
-        # Pre-compute material material_bed_temp_prepend and material_print_temp_prepend
-        start_gcode = settings["machine_start_gcode"]
-        # Remove all the comments from the start g-code
-        start_gcode = re.sub(r";.+?(\n|$)", "\n", start_gcode)
-
-        if settings["material_bed_temp_prepend"]:
-            bed_temperature_settings = ["material_bed_temperature", "material_bed_temperature_layer_0"]
-            pattern = r"\{(%s)(,\s?\w+)?\}" % "|".join(bed_temperature_settings) # match {setting} as well as {setting, extruder_nr}
-            settings["material_bed_temp_prepend"] = re.search(pattern, start_gcode) == None
-
-        if settings["material_print_temp_prepend"]:
-            print_temperature_settings = ["material_print_temperature", "material_print_temperature_layer_0", "default_material_print_temperature", "material_initial_print_temperature", "material_final_print_temperature", "material_standby_temperature", "print_temperature"]
-            pattern = r"\{(%s)(,\s?\w+)?\}" % "|".join(print_temperature_settings) # match {setting} as well as {setting, extruder_nr}
-            settings["material_print_temp_prepend"] = re.search(pattern, start_gcode) is None
-
-        # Manually add 'nozzle offsetting', since that is a metadata-entry instead for some reason.
-        # NOTE: This probably needs to be an actual setting at some point.
-        settings["nozzle_offsetting_for_disallowed_areas"] = CuraApplication.getInstance().getGlobalContainerStack().getMetaDataEntry("nozzle_offsetting_for_disallowed_areas", True)
-
-        # Add all sub-messages for each individual setting.
-        for key, value in settings.items():
-            setting_message = self._slice_message.getMessage("global_settings").addRepeatedMessage("settings")
-            setting_message.name = key
-            setting_message.value = str(value).encode("utf-8")
-            Job.yieldThread()
+        _cura_native_core.update_global_settings_for_start_gcode(settings, CuraApplication.getInstance().getGlobalContainerStack())
+        _cura_native_core.append_global_settings_message(self._slice_message, settings)
 
     def _buildGlobalInheritsStackMessage(self, stack: ContainerStack) -> None:
         """Sends for some settings which extruder they should fallback to if not set.
@@ -457,76 +227,4 @@ class StartSliceJob(Job):
             limit_to_extruder property.
         """
 
-        for key in stack.getAllKeys():
-            extruder_position = int(round(float(stack.getProperty(key, "limit_to_extruder"))))
-            if extruder_position >= 0:  # Set to a specific extruder.
-                setting_extruder = self._slice_message.addRepeatedMessage("limit_to_extruder")
-                setting_extruder.name = key
-                setting_extruder.extruder = extruder_position
-            Job.yieldThread()
-
-    def _handlePerObjectSettings(self, node: CuraSceneNode, message: Arcus.PythonMessage):
-        """Check if a node has per object settings and ensure that they are set correctly in the message
-
-        :param node: Node to check.
-        :param message: object_lists message to put the per object settings in
-        """
-
-        stack = node.callDecoration("getStack")
-
-        # Check if the node has a stack attached to it and the stack has any settings in the top container.
-        if not stack:
-            return
-
-        # Check all settings for relations, so we can also calculate the correct values for dependent settings.
-        top_of_stack = stack.getTop()  # Cache for efficiency.
-        changed_setting_keys = top_of_stack.getAllKeys()
-
-        # Add all relations to changed settings as well.
-        for key in top_of_stack.getAllKeys():
-            instance = top_of_stack.getInstance(key)
-            self._addRelations(changed_setting_keys, instance.definition.relations)
-            Job.yieldThread()
-
-        # Ensure that the engine is aware what the build extruder is.
-        changed_setting_keys.add("extruder_nr")
-
-        # Get values for all changed settings
-        for key in changed_setting_keys:
-            setting = message.addRepeatedMessage("settings")
-            setting.name = key
-            extruder = int(round(float(stack.getProperty(key, "limit_to_extruder"))))
-
-            # Check if limited to a specific extruder, but not overridden by per-object settings.
-            if extruder >= 0 and key not in changed_setting_keys:
-                limited_stack = ExtruderManager.getInstance().getActiveExtruderStacks()[extruder]
-            else:
-                limited_stack = stack
-
-            setting.value = str(limited_stack.getProperty(key, "value")).encode("utf-8")
-
-            Job.yieldThread()
-
-    def _addRelations(self, relations_set: Set[str], relations: List[SettingRelation]):
-        """Recursive function to put all settings that require each other for value changes in a list
-
-        :param relations_set: Set of keys of settings that are influenced
-        :param relations: list of relation objects that need to be checked.
-        """
-
-        for relation in filter(lambda r: r.role == "value" or r.role == "limit_to_extruder", relations):
-            if relation.type == RelationType.RequiresTarget:
-                continue
-
-            relations_set.add(relation.target.key)
-            self._addRelations(relations_set, relation.target.relations)
-
-    @staticmethod
-    def _getMainExtruders(node: SceneNode) -> List[int]:
-        used_extruders = node.callDecoration("getPaintedExtruders")
-
-        # There is no relevant painting data, just take the extruder associated to the model
-        if not used_extruders:
-            used_extruders = [int(node.callDecoration("getActiveExtruderPosition"))]
-
-        return used_extruders
+        _cura_native_core.append_global_inherits_stack_message(self._slice_message, stack)

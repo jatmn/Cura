@@ -141,10 +141,8 @@ def test_start_slice_job_backend_plugin_payload_matches_golden(monkeypatch):
             patch("plugins.CuraEngineBackend.StartSliceJob.Job.yieldThread"):
         job = StartSliceJob(slice_message)
         job.setBuildPlate(0)
-        monkeypatch.setattr(job, "_checkStackForErrors", lambda stack: False)
         monkeypatch.setattr(job, "_buildGlobalSettingsMessage", lambda stack: None)
         monkeypatch.setattr(job, "_buildGlobalInheritsStackMessage", lambda stack: None)
-        monkeypatch.setattr(job, "_handlePerObjectSettings", lambda node, message: None)
 
         job._runMeasured()
 
