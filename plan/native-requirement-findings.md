@@ -1,6 +1,6 @@
 # Native Requirement Findings
 
-This audit records places where the previous plan or implementation did not meet the requirement that Cura+Plus be powered by C++ with Python helpers and compatibility wrappers.
+This audit records places where the previous plan or implementation did not meet the requirement that Cura+Plus be powered by C++ with Python limited to Marketplace/third-party plugin support and translation.
 
 ## Findings
 
@@ -10,9 +10,14 @@ This audit records places where the previous plan or implementation did not meet
 - The plugin API plan described the C++ API as optional/additive while Python `register(app)` remained authoritative.
 - The UI/Uranium work ported one measured ordering operation while keeping most UI model behavior in Python.
 - The plan allowed Python to read as a broad ongoing runtime instead of a minimum compatibility layer for Marketplace/plugins, QML glue, parity tests, and tooling.
+- The revised requirement is stricter: Python should not be helper code, middleman communication, payload construction, QML glue, or production wrapper code unless it solely translates Marketplace plugin behavior.
 - Implementation files and directories used phase labels that described chronology rather than responsibility.
 - The Python native wrappers contained full fallback implementations for core operations, so Python silently became active when the native module was missing.
 - The native CuraEngine object vertex payload helper was initially treated as production-ready while emitting `float64` arrays, which did not match CuraEngine's three-float vertex byte contract.
+- Current native helpers still consume Python dict/list/object payloads through Python extension-module calls. This is not C++ ownership end to end.
+- `plugins/CuraEngineBackend/StartSliceJob.py` still owns validation, object grouping, settings expansion, Arcus message construction, backend plugin payload transfer, UV/texture transfer, and per-object settings in Python.
+- `cura/Native/convex_hull.py` still performs Python/numpy rounding and exposes a shipped Python oracle/debug path.
+- `cura/Machines/Models/SettingVisibilityPresetsModel.py` remains a Python `QObject` and uses Python as the production middleman for C++ sorting.
 
 ## Completed Implementation Corrections
 
@@ -27,13 +32,14 @@ This audit records places where the previous plan or implementation did not meet
 
 ## Completed Documentation Corrections
 
-- Added an explicit Python minimum policy to the top-level plan: production optimization and completed native surfaces are C++ owned; Python remains only for Marketplace/plugin compatibility, QML glue pending migration, explicit parity/debug paths, tests, and build/tooling support.
-- Tightened plugin and UI plan language so legacy Python support is documented as compatibility, not as the primary path for new application behavior.
+- Added an explicit Python minimum policy to the top-level plan: production C++ is required end to end; Python remains only for Marketplace/third-party plugin support and translation.
+- Tightened plugin and UI plan language so Python support is documented as Marketplace translation, not as production helper, payload, QML glue, or wrapper behavior.
+- Audited completed checklist items and reopened items whose evidence still depends on Python wrappers, Python payloads, Python object identity, Python/QML bridge behavior, or Python helper/cache code.
 
 ## Remaining Scope
 
 - Legacy Python plugin compatibility remains intentionally supported.
-- Python QObjects and QML-facing wrappers remain compatibility glue. Additional UI/Uranium migration should be tracked as future native-core work unless and until the behavior itself is moved to C++.
+- Python QObjects and QML-facing wrappers are no longer considered acceptable completed work unless they exist solely for Marketplace plugin translation.
 - Existing phase documents still describe the chronological plan. They should not be read as implementation module naming guidance.
-- Future production Python additions need an explicit compatibility or tooling justification. Performance, data ownership, indexing, transformation, and algorithmic work should default to C++.
-- The stricter Python minimum policy is not yet complete as an implementation requirement. It needs a production Python inventory, source-level classifications, migration tasks for non-plugin Python algorithm work, fallback-prevention tests, and fresh measurements after each migration.
+- Future production Python additions need an explicit Marketplace plugin translation justification.
+- The stricter Python minimum policy is not yet complete as an implementation requirement. It needs a production Python inventory, source-level classifications, migration tasks for all non-plugin Python helper/middleman/payload work, fallback-prevention tests, and fresh measurements after each migration.

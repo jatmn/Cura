@@ -1,13 +1,13 @@
-# Cura Native Helpers
+# Cura Native Core Audit
 
-This package contains native cores for measured Cura hot paths and data-core operations.
+This package currently contains Python-callable native helper modules for measured Cura hot paths and data-core operations. Under the de-Python requirement, these helpers are not complete production ownership until C++ owns the full path and Python is used only for Marketplace plugin translation.
 
 ## Helper Boundary
 
-`project_unique_rounded_xz(vertices)` is the first convex-hull native core. It targets the `scene.convex_hull.compute_2d` timing bucket recorded in the Phase 1/2 reports. The helper takes a two-dimensional numpy array of transformed mesh vertices shaped `(n, 3)`, rounds all coordinates to one decimal place, projects the data to X/Z columns, removes duplicate projected rows, and returns a new `(m, 2)` numpy array.
+`project_unique_rounded_xz(vertices)` targets the `scene.convex_hull.compute_2d` timing bucket recorded in the Phase 1/2 reports. The current production path is not de-Python compliant: Python accepts the numpy array, performs rounding, calls `_convex_hull_core`, and keeps a Python oracle/debug path.
 
-## Ownership And Fallback
+## Required Ownership
 
-The wrapper preserves the public Python call surface. `cura.Native.convex_hull.project_unique_rounded_xz` uses `_convex_hull_core`; `project_unique_rounded_xz_python` is kept as an explicit oracle for parity tests and benchmarks, not as the production core.
+Completed native work must move rounding, projection, duplicate removal, and production entry into C++. Python wrappers are allowed only when translating Marketplace plugin calls to native APIs.
 
-The helper returns a new contiguous numpy array and does not mutate the input. The Python oracle preserves the dtype behavior of the existing numpy implementation for parity checks.
+The existing helper returns a new contiguous numpy array and does not mutate the input. That is useful implementation evidence, but it is not enough to mark the surface complete while Python remains the production middleman.

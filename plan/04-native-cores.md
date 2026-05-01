@@ -1,6 +1,6 @@
 # Phase 4: Native Cores
 
-Phase 4 moves heavier internal data storage to C++ after smaller helper work proves the boundaries. Python remains only at plugin, scripting, QML/Qt, test, and tooling boundaries; completed native-core operations are owned by C++.
+Phase 4 moves heavier internal data storage and payload construction to C++ after smaller helper work proves the boundaries. Python may remain only as a Marketplace plugin translation layer. Production helper code, middleman communication, Python-built payloads, and Python wrapper-owned native calls are not compliant completion.
 
 ## Native Data Core Targets
 
@@ -11,28 +11,28 @@ Phase 4 moves heavier internal data storage to C++ after smaller helper work pro
 - Settings/profile resolver.
 - CuraEngine slicing job builder.
 
-## Python Wrapper Contract
+## Native Ownership Contract
 
-Python wrappers must preserve:
+Native replacements must preserve:
 
-- Existing method names used by Cura and plugins.
-- Stable Python object identity where code uses `id()`, object equality, or stored references.
+- Existing method names used by Marketplace plugin translation adapters.
+- Stable native handle identity. Python object identity is allowed only inside Marketplace plugin translation adapters.
 - Signal and event behavior expected by Qt/QML and Uranium.
 - Numpy buffer access for mesh and preview arrays.
-- Existing plugin-visible object types unless a compatibility shim is active.
+- Existing plugin-visible object types only through Marketplace plugin translation shims.
 
-Current implementation evidence:
+Current audit result:
 
-- `cura/Native/NativeContracts.py` records the delivered native wrapper contract for `cura.Native.convex_hull.project_unique_rounded_xz`.
-- `tests/TestNativeBoundaryContracts.py` verifies wrapper and oracle names, the `CURA_CONVEX_HULL_DISABLE_NATIVE` debug switch, accepted dtypes, output ownership, and the fact that the helper is not a plugin-visible API.
-- Scene and mesh identity are covered with a `SceneNode`, `MeshData`, and `ConvexHullDecorator` lifetime test. The test asserts that the helper does not replace mesh data, decorator ownership, or input vertex arrays.
-- Qt affinity is enforced as a contract boundary: native helpers are pure compute, while Qt objects, signals, and scene mutation remain on the Python/Qt main thread.
-- `tools/native_core/cura_native_core.cpp` implements the native scene/index, mesh metadata, build-plate filter, preview summary, settings resolver, backend-plugin payload core, and slicing vertex payload core.
-- `cura/Native/native_core.py` is the thin Python wrapper for `_cura_native_core`; production calls require the native extension.
+- `cura/Native/NativeContracts.py` records Python wrapper/fallback contracts. This is not compliant as a completion contract under the de-Python requirement.
+- `tests/TestNativeBoundaryContracts.py` verifies wrapper and oracle names, the `CURA_CONVEX_HULL_DISABLE_NATIVE` debug switch, accepted dtypes, and Python object identity preservation. Those are useful regression tests, but they do not prove de-Python completion.
+- Scene and mesh identity are still Python-object-centered in tests and implementation. This must move to native-owned handles except where Marketplace plugin translation requires Python objects.
+- Qt affinity is currently treated as a Python/Qt boundary. Internal event and communication behavior must be moved to C++ unless it is Marketplace plugin translation.
+- `tools/native_core/cura_native_core.cpp` implements narrow helper functions, but they consume and return Python dict/list/object structures through the Python C API.
+- `cura/Native/native_core.py` is a production Python middleman for `_cura_native_core`. That is not compliant except for Marketplace plugin translation.
 
 ## Native Settings Resolver
 
-The native resolver is high risk and is handled with fixed-order native lookup plus golden corpus coverage.
+The native resolver is high risk and must be C++ owned end to end. The current fixed-order helper over simplified Python stack dictionaries is not a completed native resolver.
 
 Required behavior:
 
@@ -50,14 +50,15 @@ Required tests:
 - Formula-focused cases for cross-extruder and container-index operators.
 - Mismatch reports that include machine, extruder, variant, material, quality, intent, user changes, key, property, and context.
 
-Current corpus evidence:
+Current corpus evidence and gap:
 
-- `cura/Native/NativeContracts.py` defines `SETTINGS_RESOLVER_CORPUS` with the Python surfaces that any native settings resolver must compare against: `GlobalStack`, `ExtruderStack`, `PerObjectContainerStack`, and `CuraFormulaFunctions`.
-- `tests/TestNativeBoundaryContracts.py` locks the corpus id, Python surfaces, parity inputs, and existing settings test files for default-enabled native resolver coverage.
+- `cura/Native/NativeContracts.py` defines `SETTINGS_RESOLVER_CORPUS` with Python surfaces that any native settings resolver must compare against: `GlobalStack`, `ExtruderStack`, `PerObjectContainerStack`, and `CuraFormulaFunctions`.
+- `tests/TestNativeBoundaryContracts.py` locks the corpus id, Python surfaces, parity inputs, and existing settings test files.
+- Required rework: move real stack traversal, formula evaluation inputs, fallback behavior, metadata access, and settings payload emission to C++ instead of passing simplified Python dictionaries through `_cura_native_core.resolve_setting`.
 
 ## Native Slicing Job Builder
 
-The native slicing job builder replaces measured parts of `StartSliceJob` after settings and scene data contracts are stable.
+The native slicing job builder must replace `StartSliceJob` payload construction end to end after settings and scene data contracts are stable.
 
 Required behavior:
 
@@ -66,17 +67,18 @@ Required behavior:
 - Match mesh vertex transforms, indexed vertex flattening, UVs, textures, per-object settings, backend plugin metadata, and Arcus/protobuf field values.
 - Preserve snapshot and backend lifecycle ownership in Python unless separately redesigned.
 
-Current golden-scope evidence:
+Current golden-scope evidence and gap:
 
 - `cura/Native/NativeContracts.py` defines `SLICE_PAYLOAD_CORPUS` for the `plugins.CuraEngineBackend.StartSliceJob` payload surface.
 - `tests/TestNativeBoundaryContracts.py` locks the required golden payload inputs: engine plugins, object ids, extruder settings, global settings, and per-object settings.
 - `tests/TestNativeBoundaryContracts.py::test_start_slice_job_backend_plugin_payload_matches_golden` runs `StartSliceJob._runMeasured()` against a fake Arcus message and verifies backend plugin id, address, port, name, version, and object id payload fields.
 - `_cura_native_core.build_slicing_vertices` is enabled in `plugins/CuraEngineBackend/StartSliceJob.py` and tested against the previous Python transform/flatten behavior. It emits `float32` arrays so Arcus serializes the same three-float vertex byte contract expected by CuraEngine.
+- `StartSliceJob.py` still performs validation, object grouping, settings expansion, Arcus message construction, backend plugin payload transfer, UV/texture payload transfer, per-object settings, and yielding in Python. This is not compliant.
 - Phase 1 instrumentation remains active in `plugins/CuraEngineBackend/StartSliceJob.py` through the `slicing_prep.start_slice_job.run` metric, and Phase 2 reports include slicing-prep runs for the current corpus.
 
 ## Acceptance Criteria
 
-- Each native core has a Python compatibility wrapper.
+- Each native core has a native production entry point. Python adapters are limited to Marketplace plugin translation.
 - Golden tests prove behavior against current Python output.
 - Plugin compatibility tests pass before wrappers become default.
 - Performance wins are measured against Phase 1 baselines and Phase 2 loading baselines.
@@ -88,4 +90,4 @@ Phase 4 completion evidence:
 
 ## Implementation Status
 
-Phase 4 is implementation-complete for the currently measured native-core surfaces. Python objects remain compatibility wrappers, while `_cura_native_core` owns the native data-core operations and is required through `cura/Native/native_core.py`.
+Phase 4 is incomplete under the de-Python/C++ optimization requirement. The current C++ functions are helper evidence, but production still relies on Python wrappers and Python-built payloads. Scene/index, mesh, preview, settings, and slicing payload work must be redone as native-owned end-to-end paths, with Python only translating Marketplace plugin calls.

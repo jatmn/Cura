@@ -1,13 +1,13 @@
 # Phase 3: C++ Hot Paths
 
-Phase 3 moves measured isolated bottlenecks into native C++ cores while preserving the existing Python call surface for compatibility. Plugins still see Python objects, but completed native paths are expected to run in C++.
+Phase 3 moves measured isolated bottlenecks into native C++ cores without Python helper or middleman code in the production path. Python may only translate Marketplace plugin calls into native C++ APIs.
 
 ## Entry Criteria
 
 - Phase 1 identifies the specific hot path.
-- A Python oracle test exists for current behavior.
+- A non-production parity test exists for current behavior.
 - Inputs and outputs are small enough to define a stable boundary.
-- Native extension loading is part of the build/test gate; Python oracle code is used for parity checks and explicit debugging only.
+- Native extension loading is part of the build/test gate; parity code must not be shipped as a production runtime helper.
 
 ## Candidate Helpers
 
@@ -23,21 +23,21 @@ Phase 3 moves measured isolated bottlenecks into native C++ cores while preservi
 ## Integration Pattern
 
 - Use existing C++/Python precedents in the tree: `pyArcus`, `pySavitar`, `pynest2d`, `pybind11`, CuraEngine dependencies, and the Arcus/protobuf protocol boundary.
-- Keep Python wrapper functions as the public import surface.
+- Expose native APIs directly to production code; Python wrappers are allowed only for Marketplace plugin translation.
 - Return numpy-compatible buffers or explicit Python values with documented ownership.
 - Release the GIL only for pure compute work that does not touch Qt or Python objects.
-- Keep Qt signals, timers, decorators, and plugin callbacks in Python.
+- Keep Python only for Marketplace plugin translation. Qt signals, timers, decorators, and internal callbacks remain migration candidates if they are production behavior.
 
 ## Compatibility Requirements
 
-- Preserve Python object identity where existing code or plugins observe it.
+- Preserve object identity through native-owned handles. Python object identity preservation is allowed only for Marketplace plugin translation.
 - Preserve numpy dtype, shape, mutability, and copy/view behavior where existing code relies on it.
 - Preserve coordinate transforms, especially the Cura-to-CuraEngine Y/Z swap and Y negation in slice payloads.
 - Preserve error behavior or document and test intentional differences.
 
 ## Tests
 
-- Unit tests compare native helper output to current Python output.
+- Unit tests compare native helper output to current behavior without shipping Python helper code in production.
 - Golden mesh tests compare bounds, convex hull points, transformed vertices, and arranged positions.
 - Preview tests compare vertex/index/attribute arrays for layer data.
 - Slice payload tests compare Arcus/protobuf message fields for representative scenes.
@@ -46,13 +46,13 @@ Phase 3 moves measured isolated bottlenecks into native C++ cores while preservi
 ## Acceptance Criteria
 
 - Native helper improves the measured hot path enough to justify added complexity.
-- Python oracle code can be enabled for explicit debugging, but production execution is native-owned.
+- No Python oracle/helper code is present in the production runtime path.
 - No plugin-facing API change is required.
 - Golden output matches current Python behavior within documented numeric tolerances.
 
 ## Phase 3 Implementation
 
-The completed convex-hull native core targets `scene.convex_hull.compute_2d`, selected from the Phase 1/2 corpus reports:
+The current convex-hull native core targets `scene.convex_hull.compute_2d`, selected from the Phase 1/2 corpus reports. It is not complete under the stricter de-Python requirement because production still enters through `cura/Native/convex_hull.py`, Python/numpy performs rounding before the C++ helper, and a Python oracle/debug path remains in the shipped package.
 
 - `mesh-load`: `scene.convex_hull.compute_2d` averaged about 6.75 ms across the three local runs.
 - `preview`: `scene.convex_hull.compute_2d` averaged about 5.80 ms across the three local runs.
@@ -60,7 +60,7 @@ The completed convex-hull native core targets `scene.convex_hull.compute_2d`, se
 
 Implemented files:
 
-- `cura/Native/convex_hull.py`: thin Python wrapper, exact Python oracle for parity checks, native availability check, and `CURA_CONVEX_HULL_DISABLE_NATIVE=1` debug switch.
+- `cura/Native/convex_hull.py`: non-compliant production middleman under the de-Python requirement; it wraps the helper, performs Python/numpy rounding, keeps an oracle, and exposes `CURA_CONVEX_HULL_DISABLE_NATIVE=1`.
 - `tools/native_core/convex_hull_core.cpp`: C++/NumPy C API helper for the rounded X/Z projection and duplicate-removal boundary.
 - `tools/native_core/CMakeLists.txt`: standalone native helper build that outputs `_convex_hull_core` into `cura/Native`.
 - `conanfile.py`: exports `tools/native_core` and builds the helper during the normal Conan build step before packaging `cura/Native`.
@@ -85,8 +85,12 @@ cmake --build build\native-core --config Release
 - Focused tests passed locally with `python scripts\run_pytest_from_conan.py tests\TestPerformanceProfiler.py tests\TestConvexHullNativeCore.py tests\TestConvexHullDecorator.py tests\TestBuildVolume.py -q`.
 - Test result: 76 passed, 1 warning.
 
-## Boundary And Ownership
+## Boundary And Ownership Audit
 
-`project_unique_rounded_xz(vertices)` accepts a `(n, 3)` numpy array of transformed vertices. The wrapper rounds coordinates to one decimal place, then the native helper projects X/Z columns and removes duplicate rows. The returned array is a new contiguous numpy array and never mutates or views the input. The output preserves `float32` and `float64` dtype for supported native inputs; unsupported dtypes are handled by the explicit Python oracle/debug path.
+`project_unique_rounded_xz(vertices)` currently accepts a `(n, 3)` numpy array of transformed vertices through Python. The Python wrapper rounds coordinates to one decimal place, then the native helper projects X/Z columns and removes duplicate rows. That is not compliant with the current requirement because Python prepares the native input and remains a production middleman.
 
-The helper does not expose a plugin-facing API. Cura code calls the Python wrapper, and plugins continue to observe the same `ConvexHullDecorator` and `Polygon` behavior. Set `CURA_CONVEX_HULL_DISABLE_NATIVE=1` only when explicitly comparing against the Python oracle.
+Required rework: move rounding, projection, duplicate removal, and production entry into C++; remove the shipped Python oracle/debug switch or move it outside the production package; expose Python only if a Marketplace plugin needs a translation adapter.
+
+## Implementation Status
+
+Incomplete under the de-Python/C++ optimization requirement. The existing C++ helper is useful evidence, but the completed Phase 3 claim must be redone as an end-to-end native production path.

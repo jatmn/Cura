@@ -1,13 +1,13 @@
 # Phase 2: Loading Speed
 
-Phase 2 targets startup and loading wins that do not require replacing Uranium or changing plugin APIs.
+Phase 2 targets startup and loading wins. Under the de-Python requirement, completed loading work must be C++ owned unless it is solely Marketplace plugin translation.
 
 ## Goals
 
 - Make Cura usable sooner where Phase 1 measurements confirm startup loading as a bottleneck.
 - Load active and immediately visible data on startup before optional expansion when that preserves current behavior.
-- Defer measured-expensive printer/profile/plugin/network work until the user reaches the relevant workflow.
-- Cache parsed data where invalidation is clear and resolved values are preserved.
+- Defer measured-expensive printer/profile/plugin/network work until the user reaches the relevant workflow, then implement the actual loading/cache path in C++ unless it is Marketplace plugin translation.
+- Cache parsed data in C++ where invalidation is clear and resolved values are preserved.
 
 ## Active-Printer-First Loading
 
@@ -52,7 +52,7 @@ Cache acceptance requires:
 
 - Versioned cache format.
 - Clear invalidation.
-- Safe fallback to source files.
+- Safe native fallback to source files.
 - Timing comparison against uncached loading.
 - No change to resolved setting values.
 
@@ -64,16 +64,16 @@ Cache acceptance requires:
 - Existing plugin registration behavior is preserved once plugins are activated.
 - Cache corruption or invalidation failure falls back to source files without blocking startup permanently.
 
-## Phase 2 Implementation
+## Phase 2 Implementation Audit
 
-The current Phase 2 loading-speed changes are limited to behavior-preserving deferrals and cache support:
+The current Phase 2 loading-speed changes are useful measurement and deferral evidence, but several are not compliant completion under the de-Python requirement:
 
-- `plugins/UM3NetworkPrinting/src/UM3OutputDevicePlugin.py`: network and cloud discovery registration remains eager, but ZeroConf/cloud sync startup is deferred through the application event loop and measured with `network_discovery.deferred_start`.
-- `plugins/Marketplace/Marketplace.py`: automatic Marketplace update checks are deferred out of Marketplace construction and measured with `marketplace.deferred_update_check`.
-- `plugins/Marketplace/CloudSync/CloudPackageChecker.py`: initial logged-in account package sync is deferred out of `initializationFinished` handling and measured with `marketplace_cloud.deferred_package_check`.
-- `cura/Machines/ContainerTree.py`: unused printer `MachineNode` expansion remains lazy after startup instead of scheduling a background preload for every currently added printer definition.
-- `cura/Settings/ParsedDataCache.py`: versioned parsed-data cache helper for definition/profile/material-style parsed data, keyed by source path, source modification time, resource type, setting version, and profile id, with safe fallback to source parsing on corruption or stale metadata.
-- `tests/TestParsedDataCache.py`: cache hit, stale source invalidation, schema-version invalidation, corrupted-cache fallback, disabled-cache behavior, and invalidation metadata coverage.
+- `plugins/UM3NetworkPrinting/src/UM3OutputDevicePlugin.py`: network and cloud discovery registration remains eager, but ZeroConf/cloud sync startup is deferred through the application event loop and measured with `network_discovery.deferred_start`. This remains Python plugin/network behavior and must be classified as Marketplace plugin translation or moved to C++.
+- `plugins/Marketplace/Marketplace.py`: automatic Marketplace update checks are deferred out of Marketplace construction and measured with `marketplace.deferred_update_check`. This may remain Python only if it is explicitly Marketplace plugin support/translation.
+- `plugins/Marketplace/CloudSync/CloudPackageChecker.py`: initial logged-in account package sync is deferred out of `initializationFinished` handling and measured with `marketplace_cloud.deferred_package_check`. This may remain Python only if it is explicitly Marketplace plugin support/translation.
+- `cura/Machines/ContainerTree.py`: unused printer `MachineNode` expansion remains lazy after startup instead of scheduling a background preload for every currently added printer definition. This remains Python production loading behavior and must move to C++ unless it is solely Marketplace plugin translation.
+- `cura/Settings/ParsedDataCache.py`: versioned parsed-data cache helper for definition/profile/material-style parsed data, keyed by source path, source modification time, resource type, setting version, and profile id, with safe fallback to source parsing on corruption or stale metadata. This is a Python helper and must be redone as native C++ cache work.
+- `tests/TestParsedDataCache.py`: cache hit, stale source invalidation, schema-version invalidation, corrupted-cache fallback, disabled-cache behavior, and invalidation metadata coverage. These tests cover the Python helper and must be replaced or supplemented for the native cache.
 - `tests/TestDeferredLoading.py`: compatibility coverage for deferred Marketplace update checks, deferred cloud package checks, and deferred/idempotent UM3 network discovery activation.
 - `tests/Machines/TestContainerTree.py`: coverage that metadata membership checks and startup-finished handling do not load unused printer machine nodes.
 - `scripts/run_performance_baseline.py`: repeated-run report output and summary statistics for run count and variance evidence.
@@ -87,3 +87,5 @@ The current Phase 2 loading-speed changes are limited to behavior-preserving def
 - The current three-run corpus uses `resources\meshes\arjun300_platform.stl` as the mesh/project input and the packaged Conan CuraEngine executable discovered by the runtime.
 
 Full active-printer-first settings resolver loading is not claimed complete in this branch. That work still needs a separate settings/container registry startup-order change plus resolved-setting parity tests before it can be checked off.
+
+Phase 2 is not implementation-complete under the de-Python/C++ optimization requirement. Python production cache/loading/network helpers must be classified as Marketplace plugin translation or redone in C++.
