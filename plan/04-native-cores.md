@@ -24,7 +24,7 @@ Native replacements must preserve:
 Current audit result:
 
 - `cura/Native/NativeContracts.py` records Python wrapper/fallback contracts. This is not compliant as a completion contract under the de-Python requirement.
-- `tests/TestNativeBoundaryContracts.py` verifies wrapper and oracle names, the `CURA_CONVEX_HULL_DISABLE_NATIVE` debug switch, accepted dtypes, and Python object identity preservation. Those are useful regression tests, but they do not prove de-Python completion.
+- `tests/TestNativeBoundaryContracts.py` verifies accepted dtypes, input ownership, and Python object identity preservation around remaining scene shells. Those are useful regression tests, but they do not prove de-Python completion for the broader scene core.
 - Scene and mesh identity are still Python-object-centered in tests and implementation. This must move to native-owned handles except where Marketplace plugin translation requires Python objects.
 - Qt affinity is currently treated as a Python/Qt boundary. Internal event and communication behavior must be moved to C++ unless it is Marketplace plugin translation.
 - `tools/native_core/cura_native_core.cpp` implements narrow helper functions, but they consume and return Python dict/list/object structures through the Python C API.

@@ -1,6 +1,11 @@
 import json
 
+from cura.Native.native_core import native_core_available
 from cura.Settings.ParsedDataCache import ParsedDataCache
+
+
+def test_parsed_data_cache_uses_native_core_for_cache_metadata():
+    assert native_core_available() is True
 
 
 def test_cache_reuses_parsed_data_when_source_is_unchanged(tmp_path):
@@ -51,6 +56,20 @@ def test_corrupted_cache_falls_back_to_parser(tmp_path):
     assert cache.get_or_parse(source, lambda _path: {"value": "fresh"}, resource_type = "quality") == {"value": "fresh"}
     cache_file = next((tmp_path / "cache" / "parsed-data").glob("*.json"))
     cache_file.write_text("{not json", encoding = "utf-8")
+
+    assert cache.get_or_parse(source, lambda _path: {"value": "reparsed"}, resource_type = "quality") == {"value": "reparsed"}
+
+
+def test_cache_with_incomplete_metadata_falls_back_to_parser(tmp_path):
+    source = tmp_path / "profile.inst.cfg"
+    source.write_text("data", encoding = "utf-8")
+    cache = ParsedDataCache(tmp_path / "cache", schema_version = 1)
+
+    assert cache.get_or_parse(source, lambda _path: {"value": "fresh"}, resource_type = "quality") == {"value": "fresh"}
+    cache_file = next((tmp_path / "cache" / "parsed-data").glob("*.json"))
+    payload = json.loads(cache_file.read_text(encoding = "utf-8"))
+    del payload["metadata"]["schema_version"]
+    cache_file.write_text(json.dumps(payload), encoding = "utf-8")
 
     assert cache.get_or_parse(source, lambda _path: {"value": "reparsed"}, resource_type = "quality") == {"value": "reparsed"}
 

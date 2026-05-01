@@ -12,24 +12,26 @@ class PluginCompatibilityCase:
     plugin_id: str
     expected_registration: Tuple[str, ...]
     compatibility_surface: str
+    python_surface_scope: str
+    production_owner: str
+    allowed_python_reason: str
+    native_replacement_required: bool
 
 
 PLUGIN_COMPATIBILITY_CASES: Dict[str, PluginCompatibilityCase] = {
-    "file_reader": PluginCompatibilityCase("file_reader", "TrimeshReader", ("mesh_reader",), "mesh reader metadata and register(app)"),
-    "file_writer": PluginCompatibilityCase("file_writer", "GCodeWriter", ("mesh_writer",), "mesh writer metadata and register(app)"),
-    "tool_view_stage": PluginCompatibilityCase("tool_view_stage", "PrepareStage", ("stage",), "stage registration and QML component ownership"),
-    "output_device": PluginCompatibilityCase("output_device", "USBPrinting", ("output_device",), "output-device registration remains Python/plugin owned"),
-    "backend": PluginCompatibilityCase("backend", "CuraEngineBackend", ("backend",), "backend plugin registration remains Python/plugin owned"),
-    "profile_reader": PluginCompatibilityCase("profile_reader", "CuraProfileReader", ("profile_reader",), "profile reader metadata and lookup"),
-    "profile_writer": PluginCompatibilityCase("profile_writer", "CuraProfileWriter", ("profile_writer",), "profile writer metadata and lookup"),
-    "marketplace_cloud": PluginCompatibilityCase("marketplace_cloud", "Marketplace", ("extension",), "Marketplace/cloud extension registration remains additive"),
-    "post_processing": PluginCompatibilityCase("post_processing", "PostProcessingPlugin", ("extension",), "post-processing extension registration remains Python/plugin owned")
+    "file_reader": PluginCompatibilityCase("file_reader", "TrimeshReader", ("mesh_reader",), "mesh reader metadata and register(app)", "legacy_plugin_translation", "plugin", "third-party reader compatibility", False),
+    "file_writer": PluginCompatibilityCase("file_writer", "GCodeWriter", ("mesh_writer",), "mesh writer metadata and register(app)", "legacy_plugin_translation", "plugin", "third-party writer compatibility", False),
+    "tool_view_stage": PluginCompatibilityCase("tool_view_stage", "PrepareStage", ("stage",), "stage registration and QML component ownership", "legacy_plugin_translation", "plugin", "third-party tool/view/stage compatibility", False),
+    "output_device": PluginCompatibilityCase("output_device", "USBPrinting", ("output_device",), "output-device registration remains Python/plugin owned", "legacy_plugin_translation", "plugin", "third-party output-device compatibility", False),
+    "backend": PluginCompatibilityCase("backend", "CuraEngineBackend", ("backend",), "backend plugin registration remains Python/plugin owned", "migration_candidate", "mixed", "legacy backend registration compatibility while slice payloads move native", True),
+    "profile_reader": PluginCompatibilityCase("profile_reader", "CuraProfileReader", ("profile_reader",), "profile reader metadata and lookup", "legacy_plugin_translation", "plugin", "third-party profile reader compatibility", False),
+    "profile_writer": PluginCompatibilityCase("profile_writer", "CuraProfileWriter", ("profile_writer",), "profile writer metadata and lookup", "legacy_plugin_translation", "plugin", "third-party profile writer compatibility", False),
+    "marketplace_cloud": PluginCompatibilityCase("marketplace_cloud", "Marketplace", ("extension",), "Marketplace/cloud extension registration remains additive", "marketplace_translation", "plugin", "Marketplace package and account compatibility", False),
+    "post_processing": PluginCompatibilityCase("post_processing", "PostProcessingPlugin", ("extension",), "post-processing extension registration remains Python/plugin owned", "legacy_plugin_translation", "plugin", "third-party post-processing compatibility", False)
 }
 
 
-DEPRECATED_API_SHIMS: Dict[str, str] = {
-    "cura.Native.convex_hull.project_unique_rounded_xz_python": "Fallback oracle for native helper debugging and compatibility tests"
-}
+DEPRECATED_API_SHIMS: Dict[str, str] = {}
 
 
 NATIVE_PLUGIN_API = {

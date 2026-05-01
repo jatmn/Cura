@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 import argparse
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -13,7 +12,17 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from cura.Native.convex_hull import native_helper_available, project_unique_rounded_xz, project_unique_rounded_xz_python
+from cura.Native.convex_hull import native_helper_available, project_unique_rounded_xz
+
+
+def _project_unique_rounded_xz_reference(vertices: numpy.ndarray) -> numpy.ndarray:
+    rounded_vertices = numpy.round(vertices, 1)
+    projected_vertices = rounded_vertices[:, [0, 2]]
+    vertex_byte_view = numpy.ascontiguousarray(projected_vertices).view(
+        numpy.dtype((numpy.void, projected_vertices.dtype.itemsize * projected_vertices.shape[1]))
+    )
+    _, unique_indices = numpy.unique(vertex_byte_view, return_index = True)
+    return projected_vertices[unique_indices]
 
 
 def _same_rows(left: numpy.ndarray, right: numpy.ndarray) -> bool:
@@ -54,12 +63,12 @@ def main() -> int:
         vertices = rng.normal(0, 100, size = (rows, 3)).astype(numpy.float32)
         vertices[rows // 2:] = vertices[:rows // 2]
 
-        python_result = project_unique_rounded_xz_python(vertices)
+        python_result = _project_unique_rounded_xz_reference(vertices)
         native_result = project_unique_rounded_xz(vertices)
         if not _same_rows(python_result, native_result):
-            raise AssertionError(f"native helper output does not match Python fallback for {rows} rows")
+            raise AssertionError(f"native helper output does not match benchmark reference for {rows} rows")
 
-        python_stats = _time_call(project_unique_rounded_xz_python, vertices, args.repeat)
+        python_stats = _time_call(_project_unique_rounded_xz_reference, vertices, args.repeat)
         native_stats = _time_call(project_unique_rounded_xz, vertices, args.repeat)
         datasets.append({
             "rows": rows,
@@ -73,9 +82,7 @@ def main() -> int:
         "helper": "project_unique_rounded_xz",
         "native_available": native_helper_available(),
         "repeat": args.repeat,
-        "datasets": datasets,
-        "disable_env": "CURA_CONVEX_HULL_DISABLE_NATIVE",
-        "disable_env_value": os.environ.get("CURA_CONVEX_HULL_DISABLE_NATIVE", "")
+        "datasets": datasets
     }
 
     args.output.parent.mkdir(parents = True, exist_ok = True)

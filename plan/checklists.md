@@ -24,7 +24,7 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [ ] Python minimum policy implemented and verified across production code. Required evidence: source audit, classified remaining Python surfaces, migration list for all non-plugin production Python, native replacements for helper/middleman/payload paths, and regression/performance results.
 - [x] Phase 1 startup measurement output generated locally. Current evidence: `build/performance-phase1/cold-startup.*`, `build/performance-phase1/warm-startup.*`, and `build/performance-phase1/baseline-manifest.json`.
 - [x] Phase 1 corpus measurement output generated locally. Current evidence: `build/performance-phase2-lazy-tree/*-run01.*`, `*-run02.*`, `*-run03.*`, `summary.*`, and `baseline-manifest.json`.
-- [ ] Phase 2 implemented items comply with de-Python requirements. Current deferral/cache work names Phase 1 metrics, but Python helper/cache behavior is not C++ owned and must be redone or limited to Marketplace plugin translation.
+- [ ] Phase 2 implemented items comply with de-Python requirements. Marketplace deferral work is classified as Marketplace translation, but active-printer/container loading, parsed-cache orchestration, UM3 network discovery, and broader loading/container behavior still need native ownership.
 - [x] Search plan docs for speed, improve, faster, defer, lazy, native, cache, and hot path; track unmeasured claims. Current audit command: `rg -n "speed|improve|faster|defer|lazy|native|cache|hot path" plan`.
 
 ## Phase 1: Measure First
@@ -48,25 +48,25 @@ Use this file as the project tracker. A phase is not complete until every requir
 
 ## Phase 2: Loading Speed
 
-- [x] Active-printer-first ContainerTree behavior is preserved. Current-quality paths request the active global stack definition first, unused printer `MachineNode`s are not loaded by startup background work, and `tests/Machines/TestContainerTree.py` covers active quality/quality-change lookup plus unused-node laziness.
-- [x] Unused printer tree startup expansion remains lazy. `cura/Machines/ContainerTree.py` no longer schedules a background preload for every currently added printer definition after startup, and `tests/Machines/TestContainerTree.py` verifies membership/startup handling does not load unused `MachineNode`s.
-- [ ] Marketplace automatic update check deferral is C++ compliant. Current implementation moved Python work out of construction and is measured by `marketplace.deferred_update_check`; it must be audited as Marketplace plugin translation or moved to C++.
-- [ ] Marketplace cloud package sync deferral is C++ compliant. Current implementation moved Python work out of `initializationFinished` and is measured by `marketplace_cloud.deferred_package_check`; it must be audited as Marketplace plugin translation or moved to C++.
+- [ ] Active-printer-first ContainerTree behavior is de-Pythoned properly. Current-quality paths request the active global stack definition first and tests cover unused-node laziness, but `cura/Machines/ContainerTree.py` remains Python-owned production loading behavior.
+- [ ] Unused printer tree startup expansion is de-Pythoned properly. `cura/Machines/ContainerTree.py` no longer schedules a background preload for every currently added printer definition after startup, but the lazy expansion and membership behavior are still Python-owned.
+- [x] Marketplace automatic update check deferral is allowed by the Python minimum policy as Marketplace translation. Evidence: `cura/PluginCompatibility.py` classifies Marketplace/cloud behavior as `marketplace_translation`; `tests/TestPluginCompatibilityMatrix.py` verifies the Marketplace classification and deferred-loading tests cover activation.
+- [x] Marketplace cloud package sync deferral is allowed by the Python minimum policy as Marketplace translation. Evidence: `cura/PluginCompatibility.py` classifies Marketplace/cloud behavior as `marketplace_translation`; `tests/TestPluginCompatibilityMatrix.py` verifies the Marketplace classification and deferred-loading tests cover activation.
 - [ ] UM3 network discovery startup is C++ compliant. Current implementation moved Python work onto the application event loop and is measured by `network_discovery.deferred_start`; it must be moved to C++ unless it is Marketplace plugin translation.
-- [ ] Parsed definition/profile/material cache implemented in C++. Current `cura/Settings/ParsedDataCache.py` is a Python helper and is not compliant.
-- [ ] Cache invalidation tested for native cache implementation. Existing `tests/TestParsedDataCache.py` covers the Python helper, so this must be redone for the C++ cache.
+- [ ] Parsed definition/profile/material cache implemented in C++ end to end. `tools/native_core/cura_native_core.cpp` owns parsed-cache key construction, metadata payload creation, and validation, but `cura/Settings/ParsedDataCache.py` still orchestrates file IO, JSON read/write, parser fallback, and cache enablement in Python.
+- [ ] Cache invalidation tested for native cache implementation end to end. `tests/TestParsedDataCache.py` requires native-core availability for metadata validation, but the exercised cache path still runs through Python `ParsedDataCache` orchestration.
 - [x] Startup and loading measurements compare against Phase 1 baseline metrics with corpus, run count, and variance recorded. Current evidence: `build/performance-phase2-lazy-tree/summary.md` with three runs each for cold startup, warm startup, mesh-load, preview, and slicing-prep.
 - [x] Activation behavior is covered for the implemented Phase 2 loading changes. `tests/TestDeferredLoading.py` covers Marketplace update checks, cloud package checks, and UM3 network discovery activation.
 
 ## Phase 3: C++ Hot Paths
 
 - [x] Hot path selected from profiler data. Selected `scene.convex_hull.compute_2d` from `build/performance-phase2-lazy-tree/*-run*.md`.
-- [ ] Non-production parity test added without Python oracle in shipped path. Existing `tests/TestConvexHullNativeCore.py` compares against `project_unique_rounded_xz_python`, which is not compliant as a completed production milestone.
-- [ ] Native convex-hull boundary is C++ owned end to end. Current boundary keeps Python wrapper/oracle behavior and Python/numpy rounding before C++ execution.
+- [x] Non-production parity test added without Python oracle in shipped path. `tests/TestConvexHullNativeCore.py` now uses literal golden arrays; no shipped `project_unique_rounded_xz_python` oracle remains.
+- [ ] Native convex-hull boundary is C++ owned end to end. `tools/native_core/convex_hull_core.cpp` performs rounding, projection, and duplicate removal, but production still enters through `cura/Native/convex_hull.py` and `cura/Scene/ConvexHullDecorator.py`, so the boundary is not fully de-Pythoned.
 - [x] Native helper is part of the normal build/package flow. `conanfile.py` exports `tools/native_core`, builds the helper in `build()`, and packages the generated module through the existing `cura` package copy.
-- [ ] Python oracle/debug path removed from production package or isolated outside shipped runtime. Current `cura/Native/convex_hull.py` keeps `project_unique_rounded_xz_python` and `CURA_CONVEX_HULL_DISABLE_NATIVE`.
+- [x] Python oracle/debug path removed from production package or isolated outside shipped runtime. `cura/Native/convex_hull.py` no longer exposes `project_unique_rounded_xz_python`, `native_module()`, or `CURA_CONVEX_HULL_DISABLE_NATIVE`.
 - [x] Numpy ownership/copy behavior documented. `cura/Native/README.md` and `plan/03-cpp-hot-paths.md` state that the helper returns a new contiguous array and does not mutate input.
-- [ ] Golden output matches required native behavior without Python production helpers. Existing tests pass through Python wrapper/oracle surfaces.
+- [x] Golden output for the native helper matches required behavior without Python production oracle helpers. `tests/TestConvexHullNativeCore.py` verifies static float32/float64 golden outputs and input ownership, but this does not complete the full production boundary.
 - [x] Benchmark proves measured improvement. `build/performance-native/convex-hull-helper.json` records 2.2816x speedup for 5000 vertices, 1.6464x for 50000 vertices, and 1.6462x for 200000 vertices over 25 repeats.
 
 ## Phase 4: Native Cores
@@ -98,7 +98,7 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [ ] Native event bridge avoids Python/Qt as an internal middleman. Current `_cura_native_core.bridge_event` explicitly returns `python_qt_main_thread`.
 - [ ] Native plugin API implemented as a real loadable C++ API surface independent of Python module calls.
 - [ ] Native-backed wrapper objects limited to Marketplace plugin translation. Current `_cura_native_core.wrap_native_handle` returns Python dictionaries.
-- [ ] Existing Python plugin support is classified in source as legacy and Marketplace compatibility, not as the default implementation model for new native surfaces. Required evidence: compatibility metadata or tests that distinguish legacy Python plugins from native-primary surfaces.
+- [x] Existing Python plugin support is classified in source as legacy and Marketplace compatibility, not as the default implementation model for new native surfaces. Evidence: `PluginCompatibilityCase` classification fields in `cura/PluginCompatibility.py` and `tests/TestPluginCompatibilityMatrix.py`.
 
 ## Phase 6: UI And Uranium Shell
 
@@ -110,7 +110,7 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [ ] Measured UI model migrated to C++ end to end. Current `SettingVisibilityPresetsModel._populate` remains Python and only delegates sorting to `_cura_native_core.sort_visibility_presets`.
 - [ ] Native UI model proves QML role/property/signal parity without Python QObject shell outside Marketplace plugin translation.
 - [x] Startup and interaction latency are remeasured after native UI migration. Evidence: `build/performance-phase6-ui-native/summary.md` and `*-run*.md` with three cold-startup and warm-startup runs.
-- [ ] UI shell implementation limits Python to Marketplace plugin translation while assigning measured UI-model ordering, filtering, indexing, and summaries to C++. Required evidence: source audit of UI models plus native migration tasks for remaining measured Python model logic.
+- [ ] UI shell implementation limits Python to Marketplace plugin translation while assigning measured UI-model ordering, filtering, indexing, and summaries to C++. Source audit evidence now exists in `cura/UI/UICompatibilityContracts.py` and `tests/TestPhase6UICompatibility.py`; full implementation remains open until Python QObject model logic is migrated.
 
 ## Python Minimum Reduction
 

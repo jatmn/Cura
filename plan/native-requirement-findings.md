@@ -16,7 +16,7 @@ This audit records places where the previous plan or implementation did not meet
 - The native CuraEngine object vertex payload helper was initially treated as production-ready while emitting `float64` arrays, which did not match CuraEngine's three-float vertex byte contract.
 - Current native helpers still consume Python dict/list/object payloads through Python extension-module calls. This is not C++ ownership end to end.
 - `plugins/CuraEngineBackend/StartSliceJob.py` still owns validation, object grouping, settings expansion, Arcus message construction, backend plugin payload transfer, UV/texture transfer, and per-object settings in Python.
-- `cura/Native/convex_hull.py` still performs Python/numpy rounding and exposes a shipped Python oracle/debug path.
+- `cura/Native/convex_hull.py` previously performed Python/numpy rounding and exposed a shipped Python oracle/debug path; that surface has been removed, and rounding/projection/deduplication now live in `_convex_hull_core`.
 - `cura/Machines/Models/SettingVisibilityPresetsModel.py` remains a Python `QObject` and uses Python as the production middleman for C++ sorting.
 
 ## Completed Implementation Corrections
@@ -27,7 +27,7 @@ This audit records places where the previous plan or implementation did not meet
 - Renamed phase-labeled tests to domain names.
 - Updated the Conan build hook to build `tools/native_core` into `build/native-core`.
 - Tightened `cura.Native.native_core` so production wrapper calls require the C++ extension instead of running Python fallback core logic.
-- Tightened `cura.Native.convex_hull.project_unique_rounded_xz` so a missing native extension fails loudly. The Python implementation remains only as an explicit oracle/helper for parity checks and benchmarks.
+- Tightened `cura.Native.convex_hull.project_unique_rounded_xz` so a missing native extension fails loudly, removed the shipped Python oracle/debug switch, and moved rounding into the C++ helper. Benchmarks keep any comparison reference local to the benchmark script.
 - Corrected the CuraEngine object vertex payload helper to emit `float32` arrays and re-enabled it in `plugins/CuraEngineBackend/StartSliceJob.py`.
 
 ## Completed Documentation Corrections

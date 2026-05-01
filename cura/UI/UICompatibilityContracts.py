@@ -14,6 +14,11 @@ class UIModelCompatibilityContract:
     signals: Tuple[str, ...]
     plugin_surface: str
     compatibility_wrapper: str
+    owner: str
+    algorithmic_work: Tuple[str, ...]
+    native_coverage: Tuple[str, ...]
+    migration_status: str
+    plugin_translation_only: bool
 
 
 SETTING_VISIBILITY_PRESETS_CONTRACT = UIModelCompatibilityContract(
@@ -23,7 +28,12 @@ SETTING_VISIBILITY_PRESETS_CONTRACT = UIModelCompatibilityContract(
     properties = ("items", "activePreset", "setActivePreset(str)"),
     signals = ("onItemsChanged", "activePresetChanged"),
     plugin_surface = "QML menus and preferences pages consume the Python QObject property wrapper",
-    compatibility_wrapper = "SettingVisibilityPresetsModel remains the QObject/QML-facing wrapper around preset storage"
+    compatibility_wrapper = "SettingVisibilityPresetsModel remains the QObject/QML-facing wrapper around preset storage",
+    owner = "python_qobject",
+    algorithmic_work = ("population", "ordering"),
+    native_coverage = ("ordering",),
+    migration_status = "partial",
+    plugin_translation_only = False
 )
 
 
@@ -43,7 +53,12 @@ OBJECTS_MODEL_CONTRACT = UIModelCompatibilityContract(
     properties = (),
     signals = ("itemsChanged",),
     plugin_surface = "plugins continue to receive Python SceneNode objects through the node role",
-    compatibility_wrapper = "existing ObjectsModel Python ListModel remains the QML/plugin-facing wrapper"
+    compatibility_wrapper = "existing ObjectsModel Python ListModel remains the QML/plugin-facing wrapper",
+    owner = "python_qobject",
+    algorithmic_work = ("filtering", "indexing", "ordering", "summary"),
+    native_coverage = (),
+    migration_status = "required",
+    plugin_translation_only = False
 )
 
 

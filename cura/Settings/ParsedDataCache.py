@@ -4,6 +4,13 @@ import os
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
+from cura.Native.native_core import (
+    native_core_available,
+    parsed_cache_build_payload,
+    parsed_cache_key,
+    parsed_cache_validate_payload,
+)
+
 
 _ENV_DISABLE_CACHE = "CURA_DISABLE_PARSED_DATA_CACHE"
 
@@ -63,40 +70,45 @@ class ParsedDataCache:
             return None
 
         metadata = payload.get("metadata", {})
-        if metadata.get("schema_version") != self._schema_version:
-            return None
-        if metadata.get("source_path") != str(source_path):
-            return None
-        if metadata.get("source_mtime_ns") != source_mtime_ns:
-            return None
-        if metadata.get("resource_type") != resource_type:
-            return None
-        if metadata.get("setting_version") != setting_version:
-            return None
-        if metadata.get("profile_id") != profile_id:
-            return None
-        data = payload.get("data")
-        return data if isinstance(data, dict) else None
+        if native_core_available():
+            cached = parsed_cache_validate_payload(payload, str(source_path), source_mtime_ns, self._schema_version,
+                                                  resource_type, setting_version, profile_id)
+            return cached if isinstance(cached, dict) else None
+        if metadata.get("schema_version") == self._schema_version and \
+                metadata.get("source_path") == str(source_path) and \
+                metadata.get("source_mtime_ns") == source_mtime_ns and \
+                metadata.get("resource_type") == resource_type and \
+                metadata.get("setting_version") == setting_version and \
+                metadata.get("profile_id") == profile_id:
+            data = payload.get("data")
+            return data if isinstance(data, dict) else None
+        return None
 
     def _write_cache(self, cache_path: Path, data: Dict[str, Any], source_path: Path, source_mtime_ns: int,
                      resource_type: str, setting_version: Optional[int], profile_id: Optional[str]) -> None:
         cache_path.parent.mkdir(parents = True, exist_ok = True)
-        payload = {
-            "metadata": {
-                "schema_version": self._schema_version,
-                "source_path": str(source_path),
-                "source_mtime_ns": source_mtime_ns,
-                "resource_type": resource_type,
-                "setting_version": setting_version,
-                "profile_id": profile_id
-            },
-            "data": data
-        }
+        if native_core_available():
+            payload = parsed_cache_build_payload(data, str(source_path), source_mtime_ns, self._schema_version,
+                                                 resource_type, setting_version, profile_id)
+        else:
+            payload = {
+                "metadata": {
+                    "schema_version": self._schema_version,
+                    "source_path": str(source_path),
+                    "source_mtime_ns": source_mtime_ns,
+                    "resource_type": resource_type,
+                    "setting_version": setting_version,
+                    "profile_id": profile_id
+                },
+                "data": data
+            }
         cache_path.write_text(json.dumps(payload, indent = 2, sort_keys = True), encoding = "utf-8")
 
     @staticmethod
     def _cache_key(source_path: Path, resource_type: str, setting_version: Optional[int],
                    profile_id: Optional[str]) -> str:
+        if native_core_available():
+            return parsed_cache_key(str(source_path), resource_type, setting_version, profile_id)
         digest = hashlib.sha256()
         digest.update(str(source_path).encode("utf-8"))
         digest.update(b"\0")

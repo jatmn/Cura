@@ -20,7 +20,7 @@ The guiding rule is simple: measure before rewriting. Phase 1 must establish rep
 | 0 | [Research Sources](00-research-sources.md) | Source-backed facts and risks. |
 | 1 | [Measure First](01-measure-first.md) | Opt-in profiler hooks, baseline runner, startup, mesh-load, preview, slicing-prep reports, and repeat summaries. |
 | 2 | [Loading Speed](02-loading-speed.md) | Partially complete; Python cache/deferral work must be redone in C++ unless it is Marketplace-plugin translation. |
-| 3 | [C++ Hot Paths](03-cpp-hot-paths.md) | Incomplete under the de-Python requirement; convex-hull work still uses Python wrapper/oracle behavior. |
+| 3 | [C++ Hot Paths](03-cpp-hot-paths.md) | Incomplete under the de-Python requirement; convex-hull rounding/projection/dedup is C++ owned, but production still enters through Python wrapper/scene shell code. |
 | 4 | [Native Cores](04-native-cores.md) | Incomplete under the de-Python requirement; current native cores are still driven through Python wrappers and Python payloads. |
 | 5 | [Plugin Compatibility](05-plugin-compatibility.md) | Partially complete for legacy compatibility tests, incomplete for native-primary/plugin-translation architecture. |
 | 6 | [UI And Uranium Shell](06-ui-and-uranium-shell.md) | Incomplete; QML/UI model behavior still relies on Python shell objects outside Marketplace-plugin translation. |
@@ -30,8 +30,8 @@ The guiding rule is simple: measure before rewriting. Phase 1 must establish rep
 
 - Phase 0 documentation and research gates are complete.
 - Phase 1 measurement infrastructure and local baseline evidence are complete for the current corpus. Local startup reports exist in `build/performance-phase1/`; the completed three-run corpus evidence is in `build/performance-phase2-lazy-tree/`.
-- Phase 2 has measured deferral/cache work, but its Python cache/helper behavior is not compliant with the de-Python requirement and must be redone in C++ unless scoped only to Marketplace plugin translation.
-- Phase 3 is not complete under the de-Python requirement. `_convex_hull_core` exists, but production still enters through `cura/Native/convex_hull.py`, rounds with Python/numpy before native execution, keeps a Python oracle, and uses Python as the middleman.
+- Phase 2 has measured deferral/cache work, but active-printer/container loading, parsed-cache orchestration, and Python cache/helper behavior are not compliant with the de-Python requirement and must be redone in C++ unless scoped only to Marketplace plugin translation.
+- Phase 3 is not complete under the de-Python requirement. `_convex_hull_core` now performs rounding, X/Z projection, and duplicate removal, and the shipped Python oracle/debug switch was removed, but production still enters the helper through Python wrapper/scene shell code.
 - Phase 4 is not complete under the de-Python requirement. `_cura_native_core` exists, but the audited surfaces still pass Python dict/list/object payloads through `cura/Native/native_core.py`; `StartSliceJob.py` still builds, validates, groups, and serializes most CuraEngine payload data in Python.
 - Phase 5 is only compatibility-test complete. It is not complete as a native-primary architecture because `_cura_native_core.bridge_event` and wrapper handles still describe Python/Qt main-thread bridging instead of limiting Python to Marketplace plugin translation.
 - Phase 6 is not complete under the de-Python requirement. `SettingVisibilityPresetsModel` still remains a Python `QObject` and only delegates ordering to C++; the UI model shell is still Python outside Marketplace-plugin translation.

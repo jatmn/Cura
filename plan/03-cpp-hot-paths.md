@@ -52,7 +52,7 @@ Phase 3 moves measured isolated bottlenecks into native C++ cores without Python
 
 ## Phase 3 Implementation
 
-The current convex-hull native core targets `scene.convex_hull.compute_2d`, selected from the Phase 1/2 corpus reports. It is not complete under the stricter de-Python requirement because production still enters through `cura/Native/convex_hull.py`, Python/numpy performs rounding before the C++ helper, and a Python oracle/debug path remains in the shipped package.
+The current convex-hull native core targets `scene.convex_hull.compute_2d`, selected from the Phase 1/2 corpus reports. Rounding, X/Z projection, and duplicate removal are now C++ owned, but the task is not properly de-Pythoned end to end because production still reaches that native function through the existing Python wrapper and Python scene decorator.
 
 - `mesh-load`: `scene.convex_hull.compute_2d` averaged about 6.75 ms across the three local runs.
 - `preview`: `scene.convex_hull.compute_2d` averaged about 5.80 ms across the three local runs.
@@ -60,13 +60,13 @@ The current convex-hull native core targets `scene.convex_hull.compute_2d`, sele
 
 Implemented files:
 
-- `cura/Native/convex_hull.py`: non-compliant production middleman under the de-Python requirement; it wraps the helper, performs Python/numpy rounding, keeps an oracle, and exposes `CURA_CONVEX_HULL_DISABLE_NATIVE=1`.
-- `tools/native_core/convex_hull_core.cpp`: C++/NumPy C API helper for the rounded X/Z projection and duplicate-removal boundary.
+- `cura/Native/convex_hull.py`: fail-closed production wrapper that requires the native extension and no longer carries a shipped Python oracle/debug fallback. This is still a Python production entry point and therefore does not complete the de-Python requirement.
+- `tools/native_core/convex_hull_core.cpp`: C++/NumPy C API helper for rounding, X/Z projection, and duplicate removal.
 - `tools/native_core/CMakeLists.txt`: standalone native helper build that outputs `_convex_hull_core` into `cura/Native`.
 - `conanfile.py`: exports `tools/native_core` and builds the helper during the normal Conan build step before packaging `cura/Native`.
 - `cura/Scene/ConvexHullDecorator.py`: uses the wrapper in `_compute2DConvexHull` before constructing the existing `Polygon` and running the existing hull/offset logic.
-- `tests/TestConvexHullNativeCore.py`: Python oracle, dtype, copy/no-mutation, and native availability tests.
-- `scripts/benchmark_convex_hull_native.py`: repeatable helper benchmark comparing the Python oracle and native wrapper.
+- `tests/TestConvexHullNativeCore.py`: static golden output, dtype, copy/no-mutation, and native availability tests.
+- `scripts/benchmark_convex_hull_native.py`: repeatable helper benchmark comparing a benchmark-local reference and native helper.
 
 Build command used locally, matching the Conan build hook:
 
@@ -87,10 +87,10 @@ cmake --build build\native-core --config Release
 
 ## Boundary And Ownership Audit
 
-`project_unique_rounded_xz(vertices)` currently accepts a `(n, 3)` numpy array of transformed vertices through Python. The Python wrapper rounds coordinates to one decimal place, then the native helper projects X/Z columns and removes duplicate rows. That is not compliant with the current requirement because Python prepares the native input and remains a production middleman.
+`project_unique_rounded_xz(vertices)` accepts a `(n, 3)` numpy array of transformed vertices and immediately enters `_convex_hull_core`. C++ rounds coordinates to one decimal place, projects X/Z columns, and removes duplicate rows.
 
-Required rework: move rounding, projection, duplicate removal, and production entry into C++; remove the shipped Python oracle/debug switch or move it outside the production package; expose Python only if a Marketplace plugin needs a translation adapter.
+Remaining rework: move the production entry point, surrounding scene decorator, and native scene data ownership into C++ so production no longer reaches this helper through Python wrapper or scene shell code.
 
 ## Implementation Status
 
-Incomplete under the de-Python/C++ optimization requirement. The existing C++ helper is useful evidence, but the completed Phase 3 claim must be redone as an end-to-end native production path.
+Incomplete under the de-Python/C++ optimization requirement. The selected helper owns rounding, projection, duplicate removal, and golden output, but production still enters through Python wrapper/scene shell code.

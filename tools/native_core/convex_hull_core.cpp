@@ -42,6 +42,12 @@ Key make_key(T x, T z)
 }
 
 template<typename T>
+T round_one_decimal(T value)
+{
+    return static_cast<T>(std::nearbyint(static_cast<double>(value) * 10.0) / 10.0);
+}
+
+template<typename T>
 PyObject* project_unique_rounded_xz_typed(PyArrayObject* input)
 {
     const npy_intp rows = PyArray_DIM(input, 0);
@@ -55,8 +61,8 @@ PyObject* project_unique_rounded_xz_typed(PyArrayObject* input)
 
     for (npy_intp row = 0; row < rows; ++row)
     {
-        const T x = data[row * columns];
-        const T z = data[row * columns + 2];
+        const T x = round_one_decimal(data[row * columns]);
+        const T z = round_one_decimal(data[row * columns + 2]);
         if (seen.insert(make_key(x, z)).second)
         {
             output.push_back(x);

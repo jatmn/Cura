@@ -4,10 +4,10 @@ This package currently contains Python-callable native helper modules for measur
 
 ## Helper Boundary
 
-`project_unique_rounded_xz(vertices)` targets the `scene.convex_hull.compute_2d` timing bucket recorded in the Phase 1/2 reports. The current production path is not de-Python compliant: Python accepts the numpy array, performs rounding, calls `_convex_hull_core`, and keeps a Python oracle/debug path.
+`project_unique_rounded_xz(vertices)` targets the `scene.convex_hull.compute_2d` timing bucket recorded in the Phase 1/2 reports. The native extension owns rounding, X/Z projection, and duplicate removal; the shipped Python oracle/debug switch has been removed. The surface is still incomplete under the de-Python requirement because production enters through Python wrapper/scene shell code.
 
 ## Required Ownership
 
-Completed native work must move rounding, projection, duplicate removal, and production entry into C++. Python wrappers are allowed only when translating Marketplace plugin calls to native APIs.
+Completed native work must keep rounding, projection, duplicate removal, and any future scene-core production entry in C++. Python wrappers are allowed only when translating Marketplace plugin calls to native APIs.
 
-The existing helper returns a new contiguous numpy array and does not mutate the input. That is useful implementation evidence, but it is not enough to mark the surface complete while Python remains the production middleman.
+The existing helper returns a new contiguous numpy array and does not mutate the input. Broader scene ownership remains tracked in Phase 4 while `ConvexHullDecorator` is still a Python scene shell.

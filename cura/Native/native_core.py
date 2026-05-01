@@ -49,6 +49,22 @@ def build_slicing_vertices(vertices: numpy.ndarray, rot_scale: numpy.ndarray, tr
     return _require_native_core().build_slicing_vertices(vertices, rot_scale, translate, indices)
 
 
+def parsed_cache_key(source_path: str, resource_type: str, setting_version: Any = None, profile_id: Any = None) -> str:
+    return _require_native_core().parsed_cache_key(source_path, resource_type, setting_version, profile_id)
+
+
+def parsed_cache_validate_payload(payload: Dict[str, Any], source_path: str, source_mtime_ns: int, schema_version: int,
+                                  resource_type: str, setting_version: Any = None, profile_id: Any = None) -> Any:
+    return _require_native_core().parsed_cache_validate_payload(payload, source_path, source_mtime_ns, schema_version,
+                                                               resource_type, setting_version, profile_id)
+
+
+def parsed_cache_build_payload(data: Dict[str, Any], source_path: str, source_mtime_ns: int, schema_version: int,
+                               resource_type: str, setting_version: Any = None, profile_id: Any = None) -> Dict[str, Any]:
+    return _require_native_core().parsed_cache_build_payload(data, source_path, source_mtime_ns, schema_version,
+                                                            resource_type, setting_version, profile_id)
+
+
 def sort_visibility_presets(items: Sequence[Any]) -> List[Any]:
     entries = [
         {"index": index, "weight": int(item.weight), "preset_id": item.presetId}

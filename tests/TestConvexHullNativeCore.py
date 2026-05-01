@@ -1,6 +1,6 @@
 import numpy
 
-from cura.Native.convex_hull import native_helper_available, project_unique_rounded_xz, project_unique_rounded_xz_python
+from cura.Native.convex_hull import native_helper_available, project_unique_rounded_xz
 
 
 def _same_rows(left, right):
@@ -20,7 +20,9 @@ def test_project_unique_rounded_xz_matches_python_oracle_float32():
         [3.16, 55.0, -4.26],
     ], dtype = numpy.float32)
 
-    assert _same_rows(project_unique_rounded_xz(vertices), project_unique_rounded_xz_python(vertices))
+    expected = numpy.array([[1.0, 2.0], [3.1, -4.2], [3.2, -4.3]], dtype = numpy.float32)
+
+    assert _same_rows(project_unique_rounded_xz(vertices), expected)
     assert project_unique_rounded_xz(vertices).dtype == numpy.float32
 
 
@@ -32,7 +34,9 @@ def test_project_unique_rounded_xz_matches_python_oracle_float64():
         [-5.54, 4.0, 0.45],
     ], dtype = numpy.float64)
 
-    assert _same_rows(project_unique_rounded_xz(vertices), project_unique_rounded_xz_python(vertices))
+    expected = numpy.array([[10.0, 20.0], [-5.6, 0.4], [-5.5, 0.4]], dtype = numpy.float64)
+
+    assert _same_rows(project_unique_rounded_xz(vertices), expected)
     assert project_unique_rounded_xz(vertices).dtype == numpy.float64
 
 

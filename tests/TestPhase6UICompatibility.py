@@ -23,6 +23,9 @@ def test_setting_visibility_model_hotspot_and_qml_contract_are_documented():
     assert contract.properties == ("items", "activePreset", "setActivePreset(str)")
     assert contract.signals == ("onItemsChanged", "activePresetChanged")
     assert "QObject" in contract.compatibility_wrapper
+    assert contract.owner == "python_qobject"
+    assert contract.native_coverage == ("ordering",)
+    assert contract.migration_status == "partial"
 
 
 def test_setting_visibility_model_keeps_qml_properties_and_signals():
@@ -45,6 +48,17 @@ def test_objects_model_compatibility_wrapper_documents_scene_node_role():
     assert "node" in OBJECTS_MODEL_CONTRACT.roles
     assert "itemsChanged" in OBJECTS_MODEL_CONTRACT.signals
     assert "SceneNode" in OBJECTS_MODEL_CONTRACT.plugin_surface
+    assert OBJECTS_MODEL_CONTRACT.algorithmic_work == ("filtering", "indexing", "ordering", "summary")
+    assert OBJECTS_MODEL_CONTRACT.migration_status == "required"
+
+
+def test_measured_ui_models_have_source_audit_contracts():
+    assert "cura.Machines.Models.SettingVisibilityPresetsModel.SettingVisibilityPresetsModel" in UI_MODEL_COMPATIBILITY_CONTRACTS
+    assert "cura.UI.ObjectsModel.ObjectsModel" in UI_MODEL_COMPATIBILITY_CONTRACTS
+    for contract in UI_MODEL_COMPATIBILITY_CONTRACTS.values():
+        assert contract.owner in {"python_qobject", "native_qt_model", "plugin_translation"}
+        assert contract.migration_status in {"complete", "partial", "required"}
+        assert contract.algorithmic_work or contract.plugin_translation_only
 
 
 def test_simulation_view_type_falls_back_to_line_type_for_invalid_preferences():

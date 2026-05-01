@@ -5,7 +5,10 @@
 #include <numpy/arrayobject.h>
 
 #include <algorithm>
+#include <cstdint>
+#include <iomanip>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -79,6 +82,142 @@ int as_bool(PyObject* object, int fallback = 0)
         return -1;
     }
     return result;
+}
+
+PyObject* none_for_optional(PyObject* object)
+{
+    return object == nullptr ? Py_None : object;
+}
+
+PyObject* parsed_cache_key(PyObject*, PyObject* args)
+{
+    const char* source_path = nullptr;
+    const char* resource_type = nullptr;
+    PyObject* setting_version = Py_None;
+    PyObject* profile_id = Py_None;
+    if (!PyArg_ParseTuple(args, "ss|OO:parsed_cache_key", &source_path, &resource_type, &setting_version, &profile_id))
+    {
+        return nullptr;
+    }
+
+    PyObject* fields = Py_BuildValue("[s,s,O,O]", source_path, resource_type, setting_version, profile_id);
+    if (fields == nullptr)
+    {
+        return nullptr;
+    }
+    std::uint64_t hash = 14695981039346656037ULL;
+    const Py_ssize_t size = PyList_GET_SIZE(fields);
+    for (Py_ssize_t index = 0; index < size; ++index)
+    {
+        PyObject* field = PyList_GET_ITEM(fields, index);
+        PyObject* text = PyObject_Str(field);
+        const char* data = text != nullptr ? PyUnicode_AsUTF8(text) : nullptr;
+        if (data == nullptr)
+        {
+            Py_XDECREF(text);
+            Py_DECREF(fields);
+            return nullptr;
+        }
+        for (const unsigned char* cursor = reinterpret_cast<const unsigned char*>(data); *cursor != '\0'; ++cursor)
+        {
+            hash ^= *cursor;
+            hash *= 1099511628211ULL;
+        }
+        hash ^= 0;
+        hash *= 1099511628211ULL;
+        Py_XDECREF(text);
+    }
+    Py_DECREF(fields);
+    std::ostringstream stream;
+    stream << std::hex << std::setw(16) << std::setfill('0') << hash;
+    return PyUnicode_FromString(stream.str().c_str());
+}
+
+PyObject* parsed_cache_validate_payload(PyObject*, PyObject* args)
+{
+    PyObject* payload = nullptr;
+    const char* source_path = nullptr;
+    long long source_mtime_ns = 0;
+    long schema_version = 0;
+    const char* resource_type = nullptr;
+    PyObject* setting_version = Py_None;
+    PyObject* profile_id = Py_None;
+    if (!PyArg_ParseTuple(args, "OsLls|OO:parsed_cache_validate_payload", &payload, &source_path, &source_mtime_ns,
+                          &schema_version, &resource_type, &setting_version, &profile_id))
+    {
+        return nullptr;
+    }
+    if (!PyDict_Check(payload))
+    {
+        Py_RETURN_NONE;
+    }
+    PyObject* metadata = PyDict_GetItemString(payload, "metadata");
+    PyObject* data = PyDict_GetItemString(payload, "data");
+    if (!PyDict_Check(metadata) || !PyDict_Check(data))
+    {
+        Py_RETURN_NONE;
+    }
+
+    PyObject* expected_schema = PyLong_FromLong(schema_version);
+    PyObject* expected_path = PyUnicode_FromString(source_path);
+    PyObject* expected_mtime = PyLong_FromLongLong(source_mtime_ns);
+    PyObject* expected_type = PyUnicode_FromString(resource_type);
+    PyObject* actual_schema = PyDict_GetItemString(metadata, "schema_version");
+    PyObject* actual_path = PyDict_GetItemString(metadata, "source_path");
+    PyObject* actual_mtime = PyDict_GetItemString(metadata, "source_mtime_ns");
+    PyObject* actual_type = PyDict_GetItemString(metadata, "resource_type");
+    const bool has_required_metadata = actual_schema != nullptr && actual_path != nullptr && actual_mtime != nullptr && actual_type != nullptr;
+    const bool valid = has_required_metadata &&
+        PyObject_RichCompareBool(actual_schema, expected_schema, Py_EQ) == 1 &&
+        PyObject_RichCompareBool(actual_path, expected_path, Py_EQ) == 1 &&
+        PyObject_RichCompareBool(actual_mtime, expected_mtime, Py_EQ) == 1 &&
+        PyObject_RichCompareBool(actual_type, expected_type, Py_EQ) == 1 &&
+        PyObject_RichCompareBool(none_for_optional(PyDict_GetItemString(metadata, "setting_version")), setting_version, Py_EQ) == 1 &&
+        PyObject_RichCompareBool(none_for_optional(PyDict_GetItemString(metadata, "profile_id")), profile_id, Py_EQ) == 1;
+    Py_DECREF(expected_schema);
+    Py_DECREF(expected_path);
+    Py_DECREF(expected_mtime);
+    Py_DECREF(expected_type);
+    if (!valid)
+    {
+        if (PyErr_Occurred())
+        {
+            PyErr_Clear();
+        }
+        Py_RETURN_NONE;
+    }
+    Py_INCREF(data);
+    return data;
+}
+
+PyObject* parsed_cache_build_payload(PyObject*, PyObject* args)
+{
+    PyObject* data = nullptr;
+    const char* source_path = nullptr;
+    long long source_mtime_ns = 0;
+    long schema_version = 0;
+    const char* resource_type = nullptr;
+    PyObject* setting_version = Py_None;
+    PyObject* profile_id = Py_None;
+    if (!PyArg_ParseTuple(args, "OsLls|OO:parsed_cache_build_payload", &data, &source_path, &source_mtime_ns,
+                          &schema_version, &resource_type, &setting_version, &profile_id))
+    {
+        return nullptr;
+    }
+    PyObject* metadata = Py_BuildValue("{s:l,s:s,s:L,s:s,s:O,s:O}",
+                                       "schema_version", schema_version,
+                                       "source_path", source_path,
+                                       "source_mtime_ns", source_mtime_ns,
+                                       "resource_type", resource_type,
+                                       "setting_version", setting_version,
+                                       "profile_id", profile_id);
+    if (metadata == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* payload = Py_BuildValue("{s:O,s:O}", "metadata", metadata, "data", data);
+    Py_DECREF(metadata);
+    return payload;
 }
 
 PyObject* mesh_metadata(PyObject*, PyObject* args)
@@ -548,6 +687,9 @@ PyMethodDef methods[] = {
     {"resolve_setting", resolve_setting, METH_VARARGS, "Resolve a setting from fixed Cura stack precedence."},
     {"build_backend_plugin_payload", build_backend_plugin_payload, METH_VARARGS, "Build sorted CuraEngine backend plugin payloads."},
     {"build_slicing_vertices", build_slicing_vertices, METH_VARARGS, "Build transformed and flattened CuraEngine object vertices."},
+    {"parsed_cache_key", parsed_cache_key, METH_VARARGS, "Build the native parsed-data cache key."},
+    {"parsed_cache_validate_payload", parsed_cache_validate_payload, METH_VARARGS, "Validate native parsed-data cache metadata and return cached data."},
+    {"parsed_cache_build_payload", parsed_cache_build_payload, METH_VARARGS, "Build a native parsed-data cache payload."},
     {"sort_visibility_presets", sort_visibility_presets, METH_VARARGS, "Sort UI visibility presets by native model order."},
     {"plugin_api_descriptor", plugin_api_descriptor, METH_NOARGS, "Return the native plugin API descriptor."},
     {"bridge_event", bridge_event, METH_VARARGS, "Bridge a native event to the Python/Qt thread boundary."},
