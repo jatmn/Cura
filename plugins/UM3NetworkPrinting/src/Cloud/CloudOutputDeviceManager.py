@@ -16,6 +16,7 @@ from UM.Util import parseBool
 from cura.API import Account
 from cura.API.Account import SyncState
 from cura.CuraApplication import CuraApplication
+from cura.Native import _cura_native_core
 from cura.Settings.CuraContainerRegistry import CuraContainerRegistry  # To update printer metadata with information received about cloud printers.
 from cura.Settings.CuraStackBuilder import CuraStackBuilder
 from cura.Settings.GlobalStack import GlobalStack
@@ -69,46 +70,23 @@ class CloudOutputDeviceManager:
 
     def start(self):
         """Starts running the cloud output device manager, thus periodically requesting cloud data."""
-
-        if self._running:
-            return
-        if not self._account.isLoggedIn:
-            return
-        self._running = True
-        self._getRemoteClusters()
-
-        self._account.syncRequested.connect(self._getRemoteClusters)
+        _cura_native_core.cloud_output_device_manager_start(self)
 
     def stop(self):
         """Stops running the cloud output device manager."""
-
-        if not self._running:
-            return
-        self._running = False
-        self._onGetRemoteClustersFinished([])  # Make sure we remove all cloud output devices.
+        _cura_native_core.cloud_output_device_manager_stop(self)
 
     def refreshConnections(self) -> None:
         """Force refreshing connections."""
-
-        self._connectToActiveMachine()
+        _cura_native_core.cloud_output_device_manager_refresh_connections(self)
 
     def _onLoginStateChanged(self, is_logged_in: bool) -> None:
         """Called when the uses logs in or out"""
-
-        if is_logged_in:
-            self.start()
-        else:
-            self.stop()
+        _cura_native_core.cloud_output_device_manager_on_login_state_changed(self, is_logged_in)
 
     def _getRemoteClusters(self) -> None:
         """Gets all remote clusters from the API."""
-
-        if self._syncing:
-            return
-
-        self._syncing = True
-        self._account.setSyncState(self.SYNC_SERVICE_NAME, SyncState.SYNCING)
-        self._api.getClusters(self._onGetRemoteClustersFinished, self._onGetRemoteClusterFailed)
+        _cura_native_core.cloud_output_device_manager_get_remote_clusters(self)
 
     def _onGetRemoteClustersFinished(self, clusters: List[CloudClusterResponse]) -> None:
         """Callback for when the request for getting the clusters is successful and finished."""

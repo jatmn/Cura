@@ -1,7 +1,6 @@
 #  Copyright (c) 2022 UltiMaker
 #  Cura is released under the terms of the LGPLv3 or higher.
 
-import argparse #To run the engine in debug mode if the front-end is in debug mode.
 from collections import defaultdict
 import os
 from PyQt6.QtCore import QObject, QTimer, QUrl, pyqtSlot
@@ -15,7 +14,6 @@ from UM.Scene.SceneNode import SceneNode
 from UM.Signal import Signal
 from UM.Logger import Logger
 from UM.Message import Message
-from UM.PluginRegistry import PluginRegistry
 from UM.Platform import Platform
 from UM.Settings.Interfaces import DefinitionContainerInterface
 from UM.Settings.SettingInstance import SettingInstance #For typing.
@@ -23,7 +21,6 @@ from UM.Tool import Tool #For typing.
 
 from cura.CuraApplication import CuraApplication
 from cura.Native import _cura_native_core
-from cura.Settings.ExtruderManager import ExtruderManager
 from cura.Snapshot import Snapshot
 from cura.Utils.Threading import call_on_qt_thread
 from .ProcessSlicedLayersJob import ProcessSlicedLayersJob
@@ -237,34 +234,7 @@ class CuraEngineBackend(QObject, Backend):
         return last_slice_data
 
     def initialize(self) -> None:
-        application = CuraApplication.getInstance()
-        self._multi_build_plate_model = application.getMultiBuildPlateModel()
-
-        application.getController().activeViewChanged.connect(self._onActiveViewChanged)
-
-        if self._multi_build_plate_model:
-            self._multi_build_plate_model.activeBuildPlateChanged.connect(self._onActiveViewChanged)
-
-        application.getMachineManager().globalContainerChanged.connect(self._onGlobalStackChanged)
-        self._onGlobalStackChanged()
-
-        # Extruder enable / disable. Actually wanted to use machine manager here,
-        # but the initialization order causes it to crash
-        ExtruderManager.getInstance().extrudersChanged.connect(self._extruderChanged)
-
-        self.backendQuit.connect(self._onBackendQuit)
-        self.backendConnected.connect(self._onBackendConnected)
-
-        # When a tool operation is in progress, don't slice. So we need to listen for tool operations.
-        application.getController().toolOperationStarted.connect(self._onToolOperationStarted)
-        application.getController().toolOperationStopped.connect(self._onToolOperationStopped)
-
-        self._machine_error_checker = application.getMachineErrorChecker()
-        self._machine_error_checker.errorCheckFinished.connect(self._onStackErrorCheckFinished)
-
-        self._init_done = True
-        if self._immediate_slice_after_init:
-            self.slice()
+        _cura_native_core.backend_initialize(self)
 
     def close(self) -> None:
         """Terminate the engine process.
@@ -273,8 +243,7 @@ class CuraEngineBackend(QObject, Backend):
         Called when closing the application.
         """
 
-        # Terminate CuraEngine if it is still running at this point
-        self._terminate()
+        _cura_native_core.backend_close(self)
 
     def getEngineCommand(self) -> List[str]:
         """Get the command that is used to call the engine.
@@ -282,37 +251,11 @@ class CuraEngineBackend(QObject, Backend):
         This is useful for debugging and used to actually start the engine.
         :return: list of commands and args / parameters.
         """
-        from cura import ApplicationMetadata
-        if ApplicationMetadata.IsEnterpriseVersion:
-            command = [self._default_engine_location]
-        else:
-            command = [CuraApplication.getInstance().getPreferences().getValue("backend/location")]
-        command += ["connect", "127.0.0.1:{0}".format(self._port), ""]
-
-        parser = argparse.ArgumentParser(prog = "cura", add_help = False)
-        parser.add_argument("--debug", action = "store_true", default = False,
-                            help = "Turn on the debug mode by setting this option.")
-        known_args = vars(parser.parse_known_args()[0])
-        if known_args["debug"]:
-            command.append("-vvv")
-
-        return command
+        return _cura_native_core.backend_get_engine_command(self)
 
     @pyqtSlot()
     def stopSlicing(self) -> None:
-        self.setState(BackendState.NotStarted)
-        if self._slicing:  # We were already slicing. Stop the old job.
-            self._terminate()
-            self._createSocket()
-
-        if self._process_layers_job is not None:
-            # We were processing layers. Stop that, the layers are going to change soon.
-            Logger.log("i", "Aborting process layers job...")
-            self._process_layers_job.abort()
-            self._process_layers_job = None
-
-        if self._error_message:
-            self._error_message.hide()
+        _cura_native_core.backend_stop_slicing(self)
 
     @pyqtSlot()
     def forceSlice(self) -> None:
@@ -387,27 +330,7 @@ class CuraEngineBackend(QObject, Backend):
 
         :param error: The exception that occurred.
         """
-
-        if CuraApplication.getInstance().isShuttingDown():
-            return
-
-        super()._onSocketError(error)
-        if error.getErrorCode() == Arcus.ErrorCode.Debug:
-            return
-
-        self._last_socket_error = error
-        self._terminate()
-        self._createSocket()
-
-        if error.getErrorCode() not in [Arcus.ErrorCode.BindFailedError,
-                                        Arcus.ErrorCode.ConnectionResetError,
-                                        Arcus.ErrorCode.Debug]:
-            Logger.log("w", "A socket error caused the connection to be reset")
-
-        # _terminate()' function sets the job status to 'cancel', after reconnecting to another Port the job status
-        # needs to be updated. Otherwise, backendState is "Unable To Slice"
-        if error.getErrorCode() == Arcus.ErrorCode.BindFailedError and self._start_slice_job is not None:
-            self._start_slice_job.setIsCancelled(False)
+        _cura_native_core.backend_on_socket_error(self, error)
 
     # Check if there's any slicable object in the scene.
     def hasSlicableObject(self) -> bool:
@@ -499,18 +422,7 @@ class CuraEngineBackend(QObject, Backend):
 
     def _createSocket(self, protocol_file: str = None) -> None:
         """Creates a new socket connection."""
-
-        if not protocol_file:
-            if not self.getPluginId():
-                Logger.error("Can't create socket before CuraEngineBackend plug-in is registered.")
-                return
-            plugin_path = PluginRegistry.getInstance().getPluginPath(self.getPluginId())
-            if not plugin_path:
-                Logger.error("Could not get plugin path!", self.getPluginId())
-                return
-            protocol_file = os.path.abspath(os.path.join(plugin_path, "Cura.proto"))
-        super()._createSocket(protocol_file)
-        self._engine_is_fresh = True
+        _cura_native_core.backend_create_socket(self, protocol_file)
 
     def _onChanged(self, *args: Any, **kwargs: Any) -> None:
         """Called when anything has changed to the stuff that needs to be sliced.
@@ -539,10 +451,7 @@ class CuraEngineBackend(QObject, Backend):
 
     def _onBackendConnected(self) -> None:
         """Called when the back-end connects to the front-end."""
-
-        if self._restart:
-            self._restart = False
-            self._onChanged()
+        _cura_native_core.backend_on_connected(self)
 
     def _onToolOperationStarted(self, tool: Tool) -> None:
         """Called when the user starts using some tool.

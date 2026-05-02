@@ -9,11 +9,12 @@ from UM.Signal import Signal
 from UM.Version import Version
 
 from cura.CuraApplication import CuraApplication
+from cura.Native import _cura_native_core
 from cura.Settings.CuraStackBuilder import CuraStackBuilder
 from cura.Settings.GlobalStack import GlobalStack
 
-from .ZeroConfClient import ZeroConfClient
 from .ClusterApiClient import ClusterApiClient
+from .ZeroConfClient import ZeroConfClient
 from .LocalClusterOutputDevice import LocalClusterOutputDevice
 from ..UltimakerNetworkedPrinterOutputDevice import UltimakerNetworkedPrinterOutputDevice
 from ..Messages.CloudFlowMessage import CloudFlowMessage
@@ -52,67 +53,35 @@ class LocalClusterOutputDeviceManager:
 
     def start(self) -> None:
         """Start the network discovery."""
-        self._zero_conf_client.start()
-        for address in self._getStoredManualAddresses():
-            self.addManualDevice(address)
+        _cura_native_core.local_cluster_output_device_manager_start(self)
 
     def stop(self) -> None:
         """Stop network discovery and clean up discovered devices."""
-
-        self._zero_conf_client.stop()
-        for instance_name in list(self._discovered_devices):
-            self._onDiscoveredDeviceRemoved(instance_name)
+        _cura_native_core.local_cluster_output_device_manager_stop(self)
 
     def startDiscovery(self):
         """Restart discovery on the local network."""
-
-        self.stop()
-        self.start()
+        _cura_native_core.local_cluster_output_device_manager_start_discovery(self)
 
     def addManualDevice(self, address: str, callback: Optional[Callable[[bool, str], None]] = None) -> None:
         """Add a networked printer manually by address."""
-
-        api_client = ClusterApiClient(address, lambda error: Logger.log("e", str(error)))
-        api_client.getSystem(lambda status: self._onCheckManualDeviceResponse(address, status, callback))
+        _cura_native_core.local_cluster_output_device_manager_add_manual_device(self, address, callback)
 
     def removeManualDevice(self, device_id: str, address: Optional[str] = None) -> None:
         """Remove a manually added networked printer."""
-
-        if device_id not in self._discovered_devices and address is not None:
-            device_id = "manual:{}".format(address)
-
-        if device_id in self._discovered_devices:
-            address = address or self._discovered_devices[device_id].ipAddress
-            self._onDiscoveredDeviceRemoved(device_id)
-
-        if address in self._getStoredManualAddresses():
-            self._removeStoredManualAddress(address)
+        _cura_native_core.local_cluster_output_device_manager_remove_manual_device(self, device_id, address)
 
     def refreshConnections(self) -> None:
         """Force reset all network device connections."""
-
-        self._connectToActiveMachine()
+        _cura_native_core.local_cluster_output_device_manager_refresh_connections(self)
 
     def getDiscoveredDevices(self) -> Dict[str, LocalClusterOutputDevice]:
         """Get the discovered devices."""
-
-        return self._discovered_devices
+        return _cura_native_core.local_cluster_output_device_manager_get_discovered_devices(self)
 
     def associateActiveMachineWithPrinterDevice(self, device: LocalClusterOutputDevice) -> None:
         """Connect the active machine to a given device."""
-
-        active_machine = CuraApplication.getInstance().getGlobalContainerStack()
-        if not active_machine:
-            return
-        self._connectToOutputDevice(device, active_machine)
-        self._connectToActiveMachine()
-
-        # Pre-select the correct machine type of the group host.
-        # We first need to find the correct definition because the machine manager only takes name as input, not ID.
-        definitions = CuraApplication.getInstance().getContainerRegistry().findContainers(id = device.printerType)
-        if not definitions:
-            return
-        CuraApplication.getInstance().getMachineManager().switchPrinterType(definitions[0].getName())
+        _cura_native_core.local_cluster_output_device_manager_associate_active_machine_with_printer_device(self, device)
 
     def _connectToActiveMachine(self) -> None:
         """Callback for when the active machine was changed by the user or a new remote cluster was found."""

@@ -8220,6 +8220,969 @@ PyObject* backend_on_process_layers_finished(PyObject*, PyObject* args)
     Py_RETURN_NONE;
 }
 
+int backend_socket_is_opening(PyObject* socket)
+{
+    PyObject* socket_state = import_attr("pyArcus", "SocketState");
+    PyObject* opening_state = socket_state != nullptr ? PyObject_GetAttrString(socket_state, "Opening") : nullptr;
+    PyObject* current_state = PyObject_CallMethod(socket, "getState", nullptr);
+    int matches = -1;
+    if (opening_state != nullptr && current_state != nullptr)
+    {
+        matches = PyObject_RichCompareBool(current_state, opening_state, Py_EQ);
+    }
+    Py_XDECREF(socket_state);
+    Py_XDECREF(opening_state);
+    Py_XDECREF(current_state);
+    return matches;
+}
+
+int backend_cleanup_existing_socket(PyObject* backend, PyObject* socket)
+{
+    PyObject* on_state_changed = PyObject_GetAttrString(backend, "_onSocketStateChanged");
+    PyObject* on_message_received = PyObject_GetAttrString(backend, "_onMessageReceived");
+    PyObject* on_socket_error = PyObject_GetAttrString(backend, "_onSocketError");
+    PyObject* state_changed = socket != nullptr ? PyObject_GetAttrString(socket, "stateChanged") : nullptr;
+    PyObject* message_received = socket != nullptr ? PyObject_GetAttrString(socket, "messageReceived") : nullptr;
+    PyObject* error_signal = socket != nullptr ? PyObject_GetAttrString(socket, "error") : nullptr;
+    if (on_state_changed == nullptr || on_message_received == nullptr || on_socket_error == nullptr ||
+        state_changed == nullptr || message_received == nullptr || error_signal == nullptr)
+    {
+        Py_XDECREF(on_state_changed);
+        Py_XDECREF(on_message_received);
+        Py_XDECREF(on_socket_error);
+        Py_XDECREF(state_changed);
+        Py_XDECREF(message_received);
+        Py_XDECREF(error_signal);
+        return -1;
+    }
+
+    PyObject* disconnect_state_result = PyObject_CallMethod(state_changed, "disconnect", "O", on_state_changed);
+    PyObject* disconnect_message_result = PyObject_CallMethod(message_received, "disconnect", "O", on_message_received);
+    PyObject* disconnect_error_result = PyObject_CallMethod(error_signal, "disconnect", "O", on_socket_error);
+    Py_DECREF(on_state_changed);
+    Py_DECREF(on_message_received);
+    Py_DECREF(on_socket_error);
+    Py_DECREF(state_changed);
+    Py_DECREF(message_received);
+    Py_DECREF(error_signal);
+    if (disconnect_state_result == nullptr || disconnect_message_result == nullptr || disconnect_error_result == nullptr)
+    {
+        Py_XDECREF(disconnect_state_result);
+        Py_XDECREF(disconnect_message_result);
+        Py_XDECREF(disconnect_error_result);
+        return -1;
+    }
+    Py_DECREF(disconnect_state_result);
+    Py_DECREF(disconnect_message_result);
+    Py_DECREF(disconnect_error_result);
+
+    while (true)
+    {
+        const int opening = backend_socket_is_opening(socket);
+        if (opening < 0)
+        {
+            return -1;
+        }
+        if (opening == 0)
+        {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+
+    PyObject* close_result = PyObject_CallMethod(socket, "close", nullptr);
+    if (close_result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(close_result);
+    return 0;
+}
+
+PyObject* resolve_backend_protocol_file(PyObject* backend, PyObject* protocol_file_object)
+{
+    if (protocol_file_object != nullptr && protocol_file_object != Py_None)
+    {
+        Py_INCREF(protocol_file_object);
+        return protocol_file_object;
+    }
+
+    PyObject* plugin_id = PyObject_CallMethod(backend, "getPluginId", nullptr);
+    const int has_plugin_id = plugin_id != nullptr ? PyObject_IsTrue(plugin_id) : -1;
+    if (plugin_id == nullptr || has_plugin_id <= 0)
+    {
+        Py_XDECREF(plugin_id);
+        if (has_plugin_id < 0)
+        {
+            return nullptr;
+        }
+        if (call_logger_log("e", "Can't create socket before CuraEngineBackend plug-in is registered.") != 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+
+    PyObject* plugin_registry_class = import_attr("UM.PluginRegistry", "PluginRegistry");
+    PyObject* plugin_registry = plugin_registry_class != nullptr ? PyObject_CallMethod(plugin_registry_class, "getInstance", nullptr) : nullptr;
+    PyObject* plugin_path = plugin_registry != nullptr ? PyObject_CallMethod(plugin_registry, "getPluginPath", "O", plugin_id) : nullptr;
+    Py_XDECREF(plugin_registry_class);
+    Py_XDECREF(plugin_registry);
+    if (plugin_path == nullptr)
+    {
+        Py_DECREF(plugin_id);
+        return nullptr;
+    }
+    const int has_plugin_path = PyObject_IsTrue(plugin_path);
+    if (has_plugin_path <= 0)
+    {
+        Py_DECREF(plugin_id);
+        Py_DECREF(plugin_path);
+        if (has_plugin_path < 0)
+        {
+            return nullptr;
+        }
+        if (call_logger_log("e", "Could not get plugin path for plugin %s", plugin_id) != 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+
+    PyObject* os_path = import_attr("os", "path");
+    PyObject* joined_path = os_path != nullptr ? PyObject_CallMethod(os_path, "join", "Os", plugin_path, "Cura.proto") : nullptr;
+    PyObject* absolute_path = joined_path != nullptr ? PyObject_CallMethod(os_path, "abspath", "O", joined_path) : nullptr;
+    Py_XDECREF(os_path);
+    Py_DECREF(plugin_id);
+    Py_DECREF(plugin_path);
+    Py_XDECREF(joined_path);
+    return absolute_path;
+}
+
+PyObject* backend_create_socket(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    PyObject* protocol_file_object = Py_None;
+    if (!PyArg_ParseTuple(args, "O|O:backend_create_socket", &backend, &protocol_file_object))
+    {
+        return nullptr;
+    }
+
+    PyObject* protocol_file = resolve_backend_protocol_file(backend, protocol_file_object);
+    if (protocol_file == nullptr)
+    {
+        return nullptr;
+    }
+    if (protocol_file == Py_None)
+    {
+        return protocol_file;
+    }
+
+    PyObject* socket = PyObject_GetAttrString(backend, "_socket");
+    const int has_socket = socket != nullptr ? PyObject_IsTrue(socket) : -1;
+    if (socket == nullptr || has_socket < 0)
+    {
+        Py_XDECREF(socket);
+        Py_DECREF(protocol_file);
+        return nullptr;
+    }
+    if (has_socket > 0)
+    {
+        if (call_logger_log("d", "Previous socket existed. Closing that first.") != 0 ||
+            backend_cleanup_existing_socket(backend, socket) != 0)
+        {
+            Py_DECREF(socket);
+            Py_DECREF(protocol_file);
+            return nullptr;
+        }
+    }
+    Py_DECREF(socket);
+
+    PyObject* signal_socket_type = import_attr("UM.Backend.SignalSocket", "SignalSocket");
+    PyObject* new_socket = signal_socket_type != nullptr ? PyObject_CallNoArgs(signal_socket_type) : nullptr;
+    Py_XDECREF(signal_socket_type);
+    if (new_socket == nullptr)
+    {
+        Py_DECREF(protocol_file);
+        return nullptr;
+    }
+    if (PyObject_SetAttrString(backend, "_socket", new_socket) != 0)
+    {
+        Py_DECREF(new_socket);
+        Py_DECREF(protocol_file);
+        return nullptr;
+    }
+
+    PyObject* on_state_changed = PyObject_GetAttrString(backend, "_onSocketStateChanged");
+    PyObject* on_message_received = PyObject_GetAttrString(backend, "_onMessageReceived");
+    PyObject* on_socket_error = PyObject_GetAttrString(backend, "_onSocketError");
+    PyObject* state_changed = PyObject_GetAttrString(new_socket, "stateChanged");
+    PyObject* message_received = PyObject_GetAttrString(new_socket, "messageReceived");
+    PyObject* error_signal = PyObject_GetAttrString(new_socket, "error");
+    PyObject* connect_state_result = state_changed != nullptr && on_state_changed != nullptr ? PyObject_CallMethod(state_changed, "connect", "O", on_state_changed) : nullptr;
+    PyObject* connect_message_result = message_received != nullptr && on_message_received != nullptr ? PyObject_CallMethod(message_received, "connect", "O", on_message_received) : nullptr;
+    PyObject* connect_error_result = error_signal != nullptr && on_socket_error != nullptr ? PyObject_CallMethod(error_signal, "connect", "O", on_socket_error) : nullptr;
+    Py_XDECREF(on_state_changed);
+    Py_XDECREF(on_message_received);
+    Py_XDECREF(on_socket_error);
+    Py_XDECREF(state_changed);
+    Py_XDECREF(message_received);
+    Py_XDECREF(error_signal);
+    if (connect_state_result == nullptr || connect_message_result == nullptr || connect_error_result == nullptr)
+    {
+        Py_XDECREF(connect_state_result);
+        Py_XDECREF(connect_message_result);
+        Py_XDECREF(connect_error_result);
+        Py_DECREF(new_socket);
+        Py_DECREF(protocol_file);
+        return nullptr;
+    }
+    Py_DECREF(connect_state_result);
+    Py_DECREF(connect_message_result);
+    Py_DECREF(connect_error_result);
+
+#ifdef _WIN32
+    PyObject* slash = PyUnicode_FromString("\\");
+    PyObject* forward_slash = PyUnicode_FromString("/");
+    PyObject* normalized_protocol_file = (slash != nullptr && forward_slash != nullptr && PyUnicode_Check(protocol_file) != 0)
+        ? PyUnicode_Replace(protocol_file, slash, forward_slash, -1)
+        : nullptr;
+    Py_XDECREF(slash);
+    Py_XDECREF(forward_slash);
+    if (normalized_protocol_file == nullptr)
+    {
+        Py_DECREF(new_socket);
+        Py_DECREF(protocol_file);
+        return nullptr;
+    }
+    PyObject* encoded_protocol_file = PyUnicode_AsEncodedString(normalized_protocol_file, Py_FileSystemDefaultEncoding, nullptr);
+    Py_DECREF(normalized_protocol_file);
+    if (encoded_protocol_file == nullptr)
+    {
+        Py_DECREF(new_socket);
+        Py_DECREF(protocol_file);
+        return nullptr;
+    }
+    Py_DECREF(protocol_file);
+    protocol_file = encoded_protocol_file;
+#endif
+
+    PyObject* register_result = PyObject_CallMethod(new_socket, "registerAllMessageTypes", "O", protocol_file);
+    Py_DECREF(protocol_file);
+    if (register_result == nullptr)
+    {
+        Py_DECREF(new_socket);
+        return nullptr;
+    }
+    const int registered = PyObject_IsTrue(register_result);
+    Py_DECREF(register_result);
+    if (registered < 0)
+    {
+        Py_DECREF(new_socket);
+        return nullptr;
+    }
+    if (registered == 0)
+    {
+        PyObject* last_error = PyObject_CallMethod(new_socket, "getLastError", nullptr);
+        const int logged = last_error != nullptr ? call_logger_log("e", "Could not register Uranium protocol messages: %s", last_error) : -1;
+        Py_XDECREF(last_error);
+        if (logged != 0)
+        {
+            Py_DECREF(new_socket);
+            return nullptr;
+        }
+    }
+
+    PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* app = app_class != nullptr ? PyObject_CallMethod(app_class, "getInstance", nullptr) : nullptr;
+    PyObject* use_external_backend = app != nullptr ? PyObject_CallMethod(app, "getUseExternalBackend", nullptr) : nullptr;
+    const int external_backend = use_external_backend != nullptr ? PyObject_IsTrue(use_external_backend) : -1;
+    Py_XDECREF(app_class);
+    Py_XDECREF(app);
+    Py_XDECREF(use_external_backend);
+    if (external_backend < 0)
+    {
+        Py_DECREF(new_socket);
+        return nullptr;
+    }
+
+    PyObject* port = PyObject_GetAttrString(backend, "_port");
+    if (port == nullptr)
+    {
+        Py_DECREF(new_socket);
+        return nullptr;
+    }
+    if (external_backend != 0 && call_logger_log("i", "Listening for backend connections on %s", port) != 0)
+    {
+        Py_DECREF(port);
+        Py_DECREF(new_socket);
+        return nullptr;
+    }
+    const long port_number = PyLong_AsLong(port);
+    Py_DECREF(port);
+    if (PyErr_Occurred())
+    {
+        Py_DECREF(new_socket);
+        return nullptr;
+    }
+
+    PyObject* listen_result = PyObject_CallMethod(new_socket, "listen", "sl", "127.0.0.1", port_number);
+    if (listen_result == nullptr)
+    {
+        Py_DECREF(new_socket);
+        return nullptr;
+    }
+    Py_DECREF(listen_result);
+
+    if (PyObject_SetAttrString(backend, "_engine_is_fresh", Py_True) != 0)
+    {
+        Py_DECREF(new_socket);
+        return nullptr;
+    }
+
+    Py_DECREF(new_socket);
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_stop_slicing(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_stop_slicing", &backend))
+    {
+        return nullptr;
+    }
+
+    PyObject* backend_state = import_attr("UM.Backend.Backend", "BackendState");
+    PyObject* not_started_state = backend_state != nullptr ? PyObject_GetAttrString(backend_state, "NotStarted") : nullptr;
+    PyObject* set_state_result = not_started_state != nullptr ? PyObject_CallMethod(backend, "setState", "O", not_started_state) : nullptr;
+    Py_XDECREF(backend_state);
+    Py_XDECREF(not_started_state);
+    if (set_state_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(set_state_result);
+
+    PyObject* slicing_object = PyObject_GetAttrString(backend, "_slicing");
+    const int slicing = slicing_object != nullptr ? PyObject_IsTrue(slicing_object) : -1;
+    Py_XDECREF(slicing_object);
+    if (slicing < 0)
+    {
+        return nullptr;
+    }
+    if (slicing != 0)
+    {
+        PyObject* terminate_result = PyObject_CallMethod(backend, "_terminate", nullptr);
+        PyObject* create_socket_result = terminate_result != nullptr ? PyObject_CallMethod(backend, "_createSocket", nullptr) : nullptr;
+        Py_XDECREF(terminate_result);
+        if (create_socket_result == nullptr)
+        {
+            Py_XDECREF(create_socket_result);
+            return nullptr;
+        }
+        Py_DECREF(create_socket_result);
+    }
+
+    PyObject* process_layers_job = PyObject_GetAttrString(backend, "_process_layers_job");
+    if (process_layers_job == nullptr)
+    {
+        return nullptr;
+    }
+    if (process_layers_job != Py_None)
+    {
+        if (call_logger_log("i", "Aborting process layers job...") != 0)
+        {
+            Py_DECREF(process_layers_job);
+            return nullptr;
+        }
+        PyObject* abort_result = PyObject_CallMethod(process_layers_job, "abort", nullptr);
+        Py_DECREF(process_layers_job);
+        if (abort_result == nullptr)
+        {
+            return nullptr;
+        }
+        Py_DECREF(abort_result);
+        if (PyObject_SetAttrString(backend, "_process_layers_job", Py_None) != 0)
+        {
+            return nullptr;
+        }
+    }
+    else
+    {
+        Py_DECREF(process_layers_job);
+    }
+
+    PyObject* error_message = PyObject_GetAttrString(backend, "_error_message");
+    const int has_error_message = error_message != nullptr ? PyObject_IsTrue(error_message) : -1;
+    if (error_message == nullptr || has_error_message < 0)
+    {
+        Py_XDECREF(error_message);
+        return nullptr;
+    }
+    if (has_error_message != 0)
+    {
+        PyObject* hide_result = PyObject_CallMethod(error_message, "hide", nullptr);
+        Py_DECREF(error_message);
+        if (hide_result == nullptr)
+        {
+            return nullptr;
+        }
+        Py_DECREF(hide_result);
+    }
+    else
+    {
+        Py_DECREF(error_message);
+    }
+
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_on_socket_error(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    PyObject* error = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:backend_on_socket_error", &backend, &error))
+    {
+        return nullptr;
+    }
+
+    PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* app = app_class != nullptr ? PyObject_CallMethod(app_class, "getInstance", nullptr) : nullptr;
+    PyObject* shutting_down = app != nullptr ? PyObject_CallMethod(app, "isShuttingDown", nullptr) : nullptr;
+    const int is_shutting_down = shutting_down != nullptr ? PyObject_IsTrue(shutting_down) : -1;
+    Py_XDECREF(app_class);
+    Py_XDECREF(app);
+    Py_XDECREF(shutting_down);
+    if (is_shutting_down < 0)
+    {
+        return nullptr;
+    }
+    if (is_shutting_down != 0)
+    {
+        Py_RETURN_NONE;
+    }
+
+    PyObject* error_code = PyObject_CallMethod(error, "getErrorCode", nullptr);
+    PyObject* error_code_type = import_attr("pyArcus", "ErrorCode");
+    PyObject* bind_failed = error_code_type != nullptr ? PyObject_GetAttrString(error_code_type, "BindFailedError") : nullptr;
+    PyObject* connection_reset = error_code_type != nullptr ? PyObject_GetAttrString(error_code_type, "ConnectionResetError") : nullptr;
+    PyObject* debug_error = error_code_type != nullptr ? PyObject_GetAttrString(error_code_type, "Debug") : nullptr;
+    PyObject* message_too_big = error_code_type != nullptr ? PyObject_GetAttrString(error_code_type, "MessageTooBigError") : nullptr;
+    if (error_code == nullptr || error_code_type == nullptr || bind_failed == nullptr ||
+        connection_reset == nullptr || debug_error == nullptr || message_too_big == nullptr)
+    {
+        Py_XDECREF(error_code);
+        Py_XDECREF(error_code_type);
+        Py_XDECREF(bind_failed);
+        Py_XDECREF(connection_reset);
+        Py_XDECREF(debug_error);
+        Py_XDECREF(message_too_big);
+        return nullptr;
+    }
+
+    const int is_bind_failed = PyObject_RichCompareBool(error_code, bind_failed, Py_EQ);
+    const int is_connection_reset = PyObject_RichCompareBool(error_code, connection_reset, Py_EQ);
+    const int is_debug = PyObject_RichCompareBool(error_code, debug_error, Py_EQ);
+    const int is_message_too_big = PyObject_RichCompareBool(error_code, message_too_big, Py_EQ);
+    Py_DECREF(error_code_type);
+    Py_DECREF(bind_failed);
+    Py_DECREF(connection_reset);
+    Py_DECREF(debug_error);
+    Py_DECREF(message_too_big);
+    if (is_bind_failed < 0 || is_connection_reset < 0 || is_debug < 0 || is_message_too_big < 0)
+    {
+        Py_DECREF(error_code);
+        return nullptr;
+    }
+
+    if (is_bind_failed != 0)
+    {
+        PyObject* port = PyObject_GetAttrString(backend, "_port");
+        const long current_port = port != nullptr ? PyLong_AsLong(port) : -1;
+        Py_XDECREF(port);
+        if (current_port < 0 && PyErr_Occurred())
+        {
+            Py_DECREF(error_code);
+            return nullptr;
+        }
+        PyObject* new_port = PyLong_FromLong(current_port + 1);
+        if (new_port == nullptr || PyObject_SetAttrString(backend, "_port", new_port) != 0 ||
+            call_logger_log("d", "Socket was unable to bind to port, increasing port number to %s", new_port) != 0)
+        {
+            Py_XDECREF(new_port);
+            Py_DECREF(error_code);
+            return nullptr;
+        }
+        Py_DECREF(new_port);
+    }
+    else if (is_connection_reset != 0)
+    {
+        if (call_logger_log("i", "Backend crashed or closed.") != 0)
+        {
+            Py_DECREF(error_code);
+            return nullptr;
+        }
+    }
+    else if (is_debug != 0)
+    {
+        const int log_result = call_logger_log("d", "Socket debug: %s", error);
+        Py_DECREF(error_code);
+        if (log_result != 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+    else if (is_message_too_big != 0)
+    {
+        if (call_logger_log("w", "Message was too big to be sent: %s", error) != 0)
+        {
+            Py_DECREF(error_code);
+            return nullptr;
+        }
+    }
+    else if (call_logger_log("w", "Unhandled socket error %s", error_code) != 0)
+    {
+        Py_DECREF(error_code);
+        return nullptr;
+    }
+
+    if (PyObject_SetAttrString(backend, "_last_socket_error", error) != 0)
+    {
+        Py_DECREF(error_code);
+        return nullptr;
+    }
+
+    PyObject* terminate_result = PyObject_CallMethod(backend, "_terminate", nullptr);
+    PyObject* create_socket_result = terminate_result != nullptr ? PyObject_CallMethod(backend, "_createSocket", nullptr) : nullptr;
+    Py_XDECREF(terminate_result);
+    if (create_socket_result == nullptr)
+    {
+        Py_XDECREF(create_socket_result);
+        Py_DECREF(error_code);
+        return nullptr;
+    }
+    Py_DECREF(create_socket_result);
+
+    if (is_bind_failed == 0 && is_connection_reset == 0 && is_debug == 0 &&
+        call_logger_log("w", "A socket error caused the connection to be reset") != 0)
+    {
+        Py_DECREF(error_code);
+        return nullptr;
+    }
+
+    if (is_bind_failed != 0)
+    {
+        PyObject* start_slice_job = PyObject_GetAttrString(backend, "_start_slice_job");
+        if (start_slice_job == nullptr)
+        {
+            Py_DECREF(error_code);
+            return nullptr;
+        }
+        if (start_slice_job != Py_None)
+        {
+            PyObject* set_cancelled_result = PyObject_CallMethod(start_slice_job, "setIsCancelled", "O", Py_False);
+            Py_DECREF(start_slice_job);
+            if (set_cancelled_result == nullptr)
+            {
+                Py_DECREF(error_code);
+                return nullptr;
+            }
+            Py_DECREF(set_cancelled_result);
+        }
+        else
+        {
+            Py_DECREF(start_slice_job);
+        }
+    }
+
+    Py_DECREF(error_code);
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_on_connected(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_on_connected", &backend))
+    {
+        return nullptr;
+    }
+
+    PyObject* restart_object = PyObject_GetAttrString(backend, "_restart");
+    const int restart = restart_object != nullptr ? PyObject_IsTrue(restart_object) : -1;
+    Py_XDECREF(restart_object);
+    if (restart < 0)
+    {
+        return nullptr;
+    }
+    if (restart != 0)
+    {
+        if (PyObject_SetAttrString(backend, "_restart", Py_False) != 0)
+        {
+            return nullptr;
+        }
+        PyObject* changed_result = PyObject_CallMethod(backend, "_onChanged", nullptr);
+        if (changed_result == nullptr)
+        {
+            return nullptr;
+        }
+        Py_DECREF(changed_result);
+    }
+
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_initialize(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_initialize", &backend))
+    {
+        return nullptr;
+    }
+
+    PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* application = app_class != nullptr ? PyObject_CallMethod(app_class, "getInstance", nullptr) : nullptr;
+    Py_XDECREF(app_class);
+    if (application == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* multi_build_plate_model = PyObject_CallMethod(application, "getMultiBuildPlateModel", nullptr);
+    if (multi_build_plate_model == nullptr || PyObject_SetAttrString(backend, "_multi_build_plate_model", multi_build_plate_model) != 0)
+    {
+        Py_XDECREF(multi_build_plate_model);
+        Py_DECREF(application);
+        return nullptr;
+    }
+
+    PyObject* controller = PyObject_CallMethod(application, "getController", nullptr);
+    PyObject* active_view_changed = controller != nullptr ? PyObject_GetAttrString(controller, "activeViewChanged") : nullptr;
+    PyObject* on_active_view_changed = PyObject_GetAttrString(backend, "_onActiveViewChanged");
+    PyObject* connect_active_view = (active_view_changed != nullptr && on_active_view_changed != nullptr)
+        ? PyObject_CallMethod(active_view_changed, "connect", "O", on_active_view_changed)
+        : nullptr;
+    Py_XDECREF(active_view_changed);
+    Py_XDECREF(on_active_view_changed);
+    if (controller == nullptr || connect_active_view == nullptr)
+    {
+        Py_XDECREF(connect_active_view);
+        Py_DECREF(controller);
+        Py_DECREF(multi_build_plate_model);
+        Py_DECREF(application);
+        return nullptr;
+    }
+    Py_DECREF(connect_active_view);
+
+    const int has_multi_build_plate_model = PyObject_IsTrue(multi_build_plate_model);
+    if (has_multi_build_plate_model < 0)
+    {
+        Py_DECREF(controller);
+        Py_DECREF(multi_build_plate_model);
+        Py_DECREF(application);
+        return nullptr;
+    }
+    if (has_multi_build_plate_model != 0)
+    {
+        PyObject* active_build_plate_changed = PyObject_GetAttrString(multi_build_plate_model, "activeBuildPlateChanged");
+        PyObject* active_build_plate_handler = PyObject_GetAttrString(backend, "_onActiveViewChanged");
+        PyObject* connect_build_plate = (active_build_plate_changed != nullptr && active_build_plate_handler != nullptr)
+            ? PyObject_CallMethod(active_build_plate_changed, "connect", "O", active_build_plate_handler)
+            : nullptr;
+        Py_XDECREF(active_build_plate_changed);
+        Py_XDECREF(active_build_plate_handler);
+        if (connect_build_plate == nullptr)
+        {
+            Py_DECREF(controller);
+            Py_DECREF(multi_build_plate_model);
+            Py_DECREF(application);
+            return nullptr;
+        }
+        Py_DECREF(connect_build_plate);
+    }
+
+    PyObject* machine_manager = PyObject_CallMethod(application, "getMachineManager", nullptr);
+    PyObject* global_container_changed = machine_manager != nullptr ? PyObject_GetAttrString(machine_manager, "globalContainerChanged") : nullptr;
+    PyObject* on_global_stack_changed = PyObject_GetAttrString(backend, "_onGlobalStackChanged");
+    PyObject* connect_global_stack = (global_container_changed != nullptr && on_global_stack_changed != nullptr)
+        ? PyObject_CallMethod(global_container_changed, "connect", "O", on_global_stack_changed)
+        : nullptr;
+    Py_XDECREF(global_container_changed);
+    Py_XDECREF(on_global_stack_changed);
+    if (machine_manager == nullptr || connect_global_stack == nullptr)
+    {
+        Py_XDECREF(connect_global_stack);
+        Py_DECREF(machine_manager);
+        Py_DECREF(controller);
+        Py_DECREF(multi_build_plate_model);
+        Py_DECREF(application);
+        return nullptr;
+    }
+    Py_DECREF(connect_global_stack);
+    Py_DECREF(machine_manager);
+
+    PyObject* global_stack_result = PyObject_CallMethod(backend, "_onGlobalStackChanged", nullptr);
+    if (global_stack_result == nullptr)
+    {
+        Py_DECREF(controller);
+        Py_DECREF(multi_build_plate_model);
+        Py_DECREF(application);
+        return nullptr;
+    }
+    Py_DECREF(global_stack_result);
+
+    PyObject* extruder_manager_class = import_attr("cura.Settings.ExtruderManager", "ExtruderManager");
+    PyObject* extruder_manager = extruder_manager_class != nullptr ? PyObject_CallMethod(extruder_manager_class, "getInstance", nullptr) : nullptr;
+    PyObject* extruders_changed = extruder_manager != nullptr ? PyObject_GetAttrString(extruder_manager, "extrudersChanged") : nullptr;
+    PyObject* on_extruder_changed = PyObject_GetAttrString(backend, "_extruderChanged");
+    PyObject* connect_extruders = (extruders_changed != nullptr && on_extruder_changed != nullptr)
+        ? PyObject_CallMethod(extruders_changed, "connect", "O", on_extruder_changed)
+        : nullptr;
+    Py_XDECREF(extruder_manager_class);
+    Py_XDECREF(extruder_manager);
+    Py_XDECREF(extruders_changed);
+    Py_XDECREF(on_extruder_changed);
+    if (connect_extruders == nullptr)
+    {
+        Py_DECREF(controller);
+        Py_DECREF(multi_build_plate_model);
+        Py_DECREF(application);
+        return nullptr;
+    }
+    Py_DECREF(connect_extruders);
+
+    PyObject* backend_quit = PyObject_GetAttrString(backend, "backendQuit");
+    PyObject* on_backend_quit = PyObject_GetAttrString(backend, "_onBackendQuit");
+    PyObject* connect_backend_quit = (backend_quit != nullptr && on_backend_quit != nullptr)
+        ? PyObject_CallMethod(backend_quit, "connect", "O", on_backend_quit)
+        : nullptr;
+    Py_XDECREF(backend_quit);
+    Py_XDECREF(on_backend_quit);
+    if (connect_backend_quit == nullptr)
+    {
+        Py_DECREF(controller);
+        Py_DECREF(multi_build_plate_model);
+        Py_DECREF(application);
+        return nullptr;
+    }
+    Py_DECREF(connect_backend_quit);
+
+    PyObject* backend_connected = PyObject_GetAttrString(backend, "backendConnected");
+    PyObject* on_backend_connected = PyObject_GetAttrString(backend, "_onBackendConnected");
+    PyObject* connect_backend_connected = (backend_connected != nullptr && on_backend_connected != nullptr)
+        ? PyObject_CallMethod(backend_connected, "connect", "O", on_backend_connected)
+        : nullptr;
+    Py_XDECREF(backend_connected);
+    Py_XDECREF(on_backend_connected);
+    if (connect_backend_connected == nullptr)
+    {
+        Py_DECREF(controller);
+        Py_DECREF(multi_build_plate_model);
+        Py_DECREF(application);
+        return nullptr;
+    }
+    Py_DECREF(connect_backend_connected);
+
+    PyObject* tool_operation_started = PyObject_GetAttrString(controller, "toolOperationStarted");
+    PyObject* on_tool_started = PyObject_GetAttrString(backend, "_onToolOperationStarted");
+    PyObject* connect_tool_started = (tool_operation_started != nullptr && on_tool_started != nullptr)
+        ? PyObject_CallMethod(tool_operation_started, "connect", "O", on_tool_started)
+        : nullptr;
+    Py_XDECREF(tool_operation_started);
+    Py_XDECREF(on_tool_started);
+    if (connect_tool_started == nullptr)
+    {
+        Py_DECREF(controller);
+        Py_DECREF(multi_build_plate_model);
+        Py_DECREF(application);
+        return nullptr;
+    }
+    Py_DECREF(connect_tool_started);
+
+    PyObject* tool_operation_stopped = PyObject_GetAttrString(controller, "toolOperationStopped");
+    PyObject* on_tool_stopped = PyObject_GetAttrString(backend, "_onToolOperationStopped");
+    PyObject* connect_tool_stopped = (tool_operation_stopped != nullptr && on_tool_stopped != nullptr)
+        ? PyObject_CallMethod(tool_operation_stopped, "connect", "O", on_tool_stopped)
+        : nullptr;
+    Py_XDECREF(tool_operation_stopped);
+    Py_XDECREF(on_tool_stopped);
+    Py_DECREF(controller);
+    if (connect_tool_stopped == nullptr)
+    {
+        Py_DECREF(multi_build_plate_model);
+        Py_DECREF(application);
+        return nullptr;
+    }
+    Py_DECREF(connect_tool_stopped);
+
+    PyObject* machine_error_checker = PyObject_CallMethod(application, "getMachineErrorChecker", nullptr);
+    PyObject* error_check_finished = machine_error_checker != nullptr ? PyObject_GetAttrString(machine_error_checker, "errorCheckFinished") : nullptr;
+    PyObject* on_stack_error_check_finished = PyObject_GetAttrString(backend, "_onStackErrorCheckFinished");
+    PyObject* connect_error_check = (error_check_finished != nullptr && on_stack_error_check_finished != nullptr)
+        ? PyObject_CallMethod(error_check_finished, "connect", "O", on_stack_error_check_finished)
+        : nullptr;
+    Py_XDECREF(error_check_finished);
+    Py_XDECREF(on_stack_error_check_finished);
+    if (machine_error_checker == nullptr || connect_error_check == nullptr ||
+        PyObject_SetAttrString(backend, "_machine_error_checker", machine_error_checker) != 0)
+    {
+        Py_XDECREF(connect_error_check);
+        Py_XDECREF(machine_error_checker);
+        Py_DECREF(multi_build_plate_model);
+        Py_DECREF(application);
+        return nullptr;
+    }
+    Py_DECREF(connect_error_check);
+    Py_DECREF(machine_error_checker);
+    Py_DECREF(multi_build_plate_model);
+    Py_DECREF(application);
+
+    if (PyObject_SetAttrString(backend, "_init_done", Py_True) != 0)
+    {
+        return nullptr;
+    }
+
+    PyObject* immediate_slice_after_init = PyObject_GetAttrString(backend, "_immediate_slice_after_init");
+    const int slice_immediately = immediate_slice_after_init != nullptr ? PyObject_IsTrue(immediate_slice_after_init) : -1;
+    Py_XDECREF(immediate_slice_after_init);
+    if (slice_immediately < 0)
+    {
+        return nullptr;
+    }
+    if (slice_immediately != 0)
+    {
+        PyObject* slice_result = PyObject_CallMethod(backend, "slice", nullptr);
+        if (slice_result == nullptr)
+        {
+            return nullptr;
+        }
+        Py_DECREF(slice_result);
+    }
+
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_close(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_close", &backend))
+    {
+        return nullptr;
+    }
+
+    PyObject* terminate_result = PyObject_CallMethod(backend, "_terminate", nullptr);
+    if (terminate_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(terminate_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_get_engine_command(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_get_engine_command", &backend))
+    {
+        return nullptr;
+    }
+
+    PyObject* application_metadata = PyImport_ImportModule("cura.ApplicationMetadata");
+    PyObject* is_enterprise_version = application_metadata != nullptr ? PyObject_GetAttrString(application_metadata, "IsEnterpriseVersion") : nullptr;
+    const int enterprise_version = is_enterprise_version != nullptr ? PyObject_IsTrue(is_enterprise_version) : -1;
+    Py_XDECREF(application_metadata);
+    Py_XDECREF(is_enterprise_version);
+    if (enterprise_version < 0)
+    {
+        return nullptr;
+    }
+
+    PyObject* command = PyList_New(0);
+    if (command == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* first_command = nullptr;
+    if (enterprise_version != 0)
+    {
+        first_command = PyObject_GetAttrString(backend, "_default_engine_location");
+    }
+    else
+    {
+        PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
+        PyObject* application = app_class != nullptr ? PyObject_CallMethod(app_class, "getInstance", nullptr) : nullptr;
+        PyObject* preferences = application != nullptr ? PyObject_CallMethod(application, "getPreferences", nullptr) : nullptr;
+        first_command = preferences != nullptr ? PyObject_CallMethod(preferences, "getValue", "s", "backend/location") : nullptr;
+        Py_XDECREF(app_class);
+        Py_XDECREF(application);
+        Py_XDECREF(preferences);
+    }
+    if (first_command == nullptr || PyList_Append(command, first_command) != 0)
+    {
+        Py_XDECREF(first_command);
+        Py_DECREF(command);
+        return nullptr;
+    }
+    Py_DECREF(first_command);
+
+    PyObject* connect_literal = PyUnicode_FromString("connect");
+    if (connect_literal == nullptr || PyList_Append(command, connect_literal) != 0)
+    {
+        Py_XDECREF(connect_literal);
+        Py_DECREF(command);
+        return nullptr;
+    }
+    Py_DECREF(connect_literal);
+
+    PyObject* port_object = PyObject_GetAttrString(backend, "_port");
+    const long port = port_object != nullptr ? PyLong_AsLong(port_object) : -1;
+    Py_XDECREF(port_object);
+    if (port < 0 && PyErr_Occurred())
+    {
+        Py_DECREF(command);
+        return nullptr;
+    }
+    PyObject* connect_target = PyUnicode_FromFormat("127.0.0.1:%ld", port);
+    PyObject* empty_literal = PyUnicode_FromString("");
+    if (connect_target == nullptr || empty_literal == nullptr ||
+        PyList_Append(command, connect_target) != 0 || PyList_Append(command, empty_literal) != 0)
+    {
+        Py_XDECREF(connect_target);
+        Py_XDECREF(empty_literal);
+        Py_DECREF(command);
+        return nullptr;
+    }
+    Py_DECREF(connect_target);
+    Py_DECREF(empty_literal);
+
+    PyObject* sys_module = PyImport_ImportModule("sys");
+    PyObject* argv = sys_module != nullptr ? PyObject_GetAttrString(sys_module, "argv") : nullptr;
+    PyObject* debug_flag = PyUnicode_FromString("--debug");
+    const int has_debug_flag = (argv != nullptr && debug_flag != nullptr) ? PySequence_Contains(argv, debug_flag) : -1;
+    Py_XDECREF(sys_module);
+    Py_XDECREF(argv);
+    Py_XDECREF(debug_flag);
+    if (has_debug_flag < 0)
+    {
+        Py_DECREF(command);
+        return nullptr;
+    }
+    if (has_debug_flag != 0)
+    {
+        PyObject* verbose_literal = PyUnicode_FromString("-vvv");
+        if (verbose_literal == nullptr || PyList_Append(command, verbose_literal) != 0)
+        {
+            Py_XDECREF(verbose_literal);
+            Py_DECREF(command);
+            return nullptr;
+        }
+        Py_DECREF(verbose_literal);
+    }
+
+    return command;
+}
+
 PyObject* backend_start_plugins(PyObject*, PyObject* args)
 {
     PyObject* backend = nullptr;
@@ -13470,6 +14433,646 @@ PyObject* start_network_discovery_now(PyObject*, PyObject* args)
     Py_RETURN_TRUE;
 }
 
+PyObject* local_cluster_output_device_manager_start(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    if (!PyArg_ParseTuple(args, "O:local_cluster_output_device_manager_start", &manager))
+    {
+        return nullptr;
+    }
+
+    PyObject* zero_conf_client = PyObject_GetAttrString(manager, "_zero_conf_client");
+    PyObject* start_result = zero_conf_client != nullptr ? PyObject_CallMethod(zero_conf_client, "start", nullptr) : nullptr;
+    Py_XDECREF(zero_conf_client);
+    if (start_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(start_result);
+
+    PyObject* stored_addresses = PyObject_CallMethod(manager, "_getStoredManualAddresses", nullptr);
+    PyObject* address_sequence = stored_addresses != nullptr ? PySequence_Fast(stored_addresses, "stored manual addresses must be a sequence") : nullptr;
+    Py_XDECREF(stored_addresses);
+    if (address_sequence == nullptr)
+    {
+        return nullptr;
+    }
+
+    const Py_ssize_t address_count = PySequence_Fast_GET_SIZE(address_sequence);
+    for (Py_ssize_t index = 0; index < address_count; ++index)
+    {
+        PyObject* address = PySequence_Fast_GET_ITEM(address_sequence, index);
+        PyObject* add_result = PyObject_CallMethod(manager, "addManualDevice", "O", address);
+        if (add_result == nullptr)
+        {
+            Py_DECREF(address_sequence);
+            return nullptr;
+        }
+        Py_DECREF(add_result);
+    }
+    Py_DECREF(address_sequence);
+    Py_RETURN_NONE;
+}
+
+PyObject* local_cluster_output_device_manager_stop(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    if (!PyArg_ParseTuple(args, "O:local_cluster_output_device_manager_stop", &manager))
+    {
+        return nullptr;
+    }
+
+    PyObject* zero_conf_client = PyObject_GetAttrString(manager, "_zero_conf_client");
+    PyObject* stop_result = zero_conf_client != nullptr ? PyObject_CallMethod(zero_conf_client, "stop", nullptr) : nullptr;
+    Py_XDECREF(zero_conf_client);
+    if (stop_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(stop_result);
+
+    PyObject* discovered_devices = PyObject_GetAttrString(manager, "_discovered_devices");
+    PyObject* keys = discovered_devices != nullptr ? PyObject_CallMethod(discovered_devices, "keys", nullptr) : nullptr;
+    PyObject* key_list = keys != nullptr ? PySequence_List(keys) : nullptr;
+    Py_XDECREF(keys);
+    Py_XDECREF(discovered_devices);
+    if (key_list == nullptr)
+    {
+        return nullptr;
+    }
+
+    const Py_ssize_t key_count = PyList_GET_SIZE(key_list);
+    for (Py_ssize_t index = 0; index < key_count; ++index)
+    {
+        PyObject* instance_name = PyList_GET_ITEM(key_list, index);
+        PyObject* remove_result = PyObject_CallMethod(manager, "_onDiscoveredDeviceRemoved", "O", instance_name);
+        if (remove_result == nullptr)
+        {
+            Py_DECREF(key_list);
+            return nullptr;
+        }
+        Py_DECREF(remove_result);
+    }
+    Py_DECREF(key_list);
+    Py_RETURN_NONE;
+}
+
+PyObject* local_cluster_output_device_manager_start_discovery(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    if (!PyArg_ParseTuple(args, "O:local_cluster_output_device_manager_start_discovery", &manager))
+    {
+        return nullptr;
+    }
+
+    PyObject* stop_result = PyObject_CallMethod(manager, "stop", nullptr);
+    PyObject* start_result = stop_result != nullptr ? PyObject_CallMethod(manager, "start", nullptr) : nullptr;
+    Py_XDECREF(stop_result);
+    if (start_result == nullptr)
+    {
+        Py_XDECREF(start_result);
+        return nullptr;
+    }
+    Py_DECREF(start_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* local_cluster_output_device_manager_add_manual_device(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    PyObject* address = nullptr;
+    PyObject* callback = Py_None;
+    if (!PyArg_ParseTuple(args, "OO|O:local_cluster_output_device_manager_add_manual_device", &manager, &address, &callback))
+    {
+        return nullptr;
+    }
+
+    PyObject* cluster_api_client_class = import_attr("plugins.UM3NetworkPrinting.src.Network.LocalClusterOutputDeviceManager", "ClusterApiClient");
+    PyObject* partial = import_attr("functools", "partial");
+    PyObject* logger_class = import_attr("UM.Logger", "Logger");
+    PyObject* logger_log = logger_class != nullptr ? PyObject_GetAttrString(logger_class, "log") : nullptr;
+    PyObject* error_level = PyUnicode_FromString("e");
+    PyObject* error_format = PyUnicode_FromString("%s");
+    PyObject* error_handler = (partial != nullptr && logger_log != nullptr && error_level != nullptr && error_format != nullptr)
+        ? PyObject_CallFunctionObjArgs(partial, logger_log, error_level, error_format, nullptr)
+        : nullptr;
+    Py_XDECREF(logger_class);
+    Py_XDECREF(logger_log);
+    Py_XDECREF(error_level);
+    Py_XDECREF(error_format);
+    if (cluster_api_client_class == nullptr || partial == nullptr || error_handler == nullptr)
+    {
+        Py_XDECREF(cluster_api_client_class);
+        Py_XDECREF(partial);
+        Py_XDECREF(error_handler);
+        return nullptr;
+    }
+
+    PyObject* api_client = PyObject_CallFunctionObjArgs(cluster_api_client_class, address, error_handler, nullptr);
+    Py_DECREF(cluster_api_client_class);
+    Py_DECREF(error_handler);
+    if (api_client == nullptr)
+    {
+        Py_DECREF(partial);
+        return nullptr;
+    }
+
+    PyObject* response_handler_method = PyObject_GetAttrString(manager, "_onCheckManualDeviceResponse");
+    PyObject* partial_args = (response_handler_method != nullptr) ? PyTuple_Pack(2, response_handler_method, address) : nullptr;
+    PyObject* partial_kwargs = PyDict_New();
+    if (partial_kwargs == nullptr || (callback != Py_None && PyDict_SetItemString(partial_kwargs, "callback", callback) != 0) ||
+        (callback == Py_None && PyDict_SetItemString(partial_kwargs, "callback", Py_None) != 0))
+    {
+        Py_XDECREF(response_handler_method);
+        Py_XDECREF(partial_args);
+        Py_XDECREF(partial_kwargs);
+        Py_DECREF(api_client);
+        Py_DECREF(partial);
+        return nullptr;
+    }
+    PyObject* response_handler = partial_args != nullptr ? PyObject_Call(partial, partial_args, partial_kwargs) : nullptr;
+    Py_DECREF(partial);
+    Py_XDECREF(response_handler_method);
+    Py_XDECREF(partial_args);
+    Py_XDECREF(partial_kwargs);
+    if (response_handler == nullptr)
+    {
+        Py_DECREF(api_client);
+        return nullptr;
+    }
+
+    PyObject* get_system_result = PyObject_CallMethod(api_client, "getSystem", "O", response_handler);
+    Py_DECREF(api_client);
+    Py_DECREF(response_handler);
+    if (get_system_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(get_system_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* local_cluster_output_device_manager_remove_manual_device(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    PyObject* device_id = nullptr;
+    PyObject* address = Py_None;
+    if (!PyArg_ParseTuple(args, "OO|O:local_cluster_output_device_manager_remove_manual_device", &manager, &device_id, &address))
+    {
+        return nullptr;
+    }
+
+    PyObject* discovered_devices = PyObject_GetAttrString(manager, "_discovered_devices");
+    if (discovered_devices == nullptr)
+    {
+        return nullptr;
+    }
+
+    int contains_device = PyDict_Check(discovered_devices) != 0 ? PyDict_Contains(discovered_devices, device_id) : PySequence_Contains(discovered_devices, device_id);
+    if (contains_device < 0)
+    {
+        Py_DECREF(discovered_devices);
+        return nullptr;
+    }
+
+    if (contains_device == 0 && address != Py_None)
+    {
+        PyObject* manual_device_id = PyUnicode_FromFormat("manual:%S", address);
+        if (manual_device_id == nullptr)
+        {
+            Py_DECREF(discovered_devices);
+            return nullptr;
+        }
+        device_id = manual_device_id;
+        contains_device = PyDict_Check(discovered_devices) != 0 ? PyDict_Contains(discovered_devices, device_id) : PySequence_Contains(discovered_devices, device_id);
+        if (contains_device < 0)
+        {
+            Py_DECREF(device_id);
+            Py_DECREF(discovered_devices);
+            return nullptr;
+        }
+    }
+    else
+    {
+        Py_INCREF(device_id);
+    }
+
+    if (contains_device != 0)
+    {
+        if (address == Py_None)
+        {
+            PyObject* device = PyObject_GetItem(discovered_devices, device_id);
+            PyObject* ip_address = device != nullptr ? PyObject_GetAttrString(device, "ipAddress") : nullptr;
+            Py_XDECREF(device);
+            if (ip_address == nullptr)
+            {
+                Py_DECREF(device_id);
+                Py_DECREF(discovered_devices);
+                return nullptr;
+            }
+            address = ip_address;
+        }
+        else
+        {
+            Py_INCREF(address);
+        }
+
+        PyObject* remove_result = PyObject_CallMethod(manager, "_onDiscoveredDeviceRemoved", "O", device_id);
+        if (remove_result == nullptr)
+        {
+            Py_DECREF(address);
+            Py_DECREF(device_id);
+            Py_DECREF(discovered_devices);
+            return nullptr;
+        }
+        Py_DECREF(remove_result);
+    }
+    else if (address != Py_None)
+    {
+        Py_INCREF(address);
+    }
+
+    Py_DECREF(device_id);
+    Py_DECREF(discovered_devices);
+
+    if (address != Py_None)
+    {
+        PyObject* stored_addresses = PyObject_CallMethod(manager, "_getStoredManualAddresses", nullptr);
+        if (stored_addresses == nullptr)
+        {
+            Py_DECREF(address);
+            return nullptr;
+        }
+        const int has_stored_address = PySequence_Contains(stored_addresses, address);
+        Py_DECREF(stored_addresses);
+        if (has_stored_address < 0)
+        {
+            Py_DECREF(address);
+            return nullptr;
+        }
+        if (has_stored_address != 0)
+        {
+            PyObject* remove_address_result = PyObject_CallMethod(manager, "_removeStoredManualAddress", "O", address);
+            Py_DECREF(address);
+            if (remove_address_result == nullptr)
+            {
+                return nullptr;
+            }
+            Py_DECREF(remove_address_result);
+        }
+        else
+        {
+            Py_DECREF(address);
+        }
+    }
+
+    Py_RETURN_NONE;
+}
+
+PyObject* local_cluster_output_device_manager_refresh_connections(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    if (!PyArg_ParseTuple(args, "O:local_cluster_output_device_manager_refresh_connections", &manager))
+    {
+        return nullptr;
+    }
+
+    PyObject* refresh_result = PyObject_CallMethod(manager, "_connectToActiveMachine", nullptr);
+    if (refresh_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(refresh_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* local_cluster_output_device_manager_get_discovered_devices(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    if (!PyArg_ParseTuple(args, "O:local_cluster_output_device_manager_get_discovered_devices", &manager))
+    {
+        return nullptr;
+    }
+
+    return PyObject_GetAttrString(manager, "_discovered_devices");
+}
+
+PyObject* local_cluster_output_device_manager_associate_active_machine_with_printer_device(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    PyObject* device = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:local_cluster_output_device_manager_associate_active_machine_with_printer_device", &manager, &device))
+    {
+        return nullptr;
+    }
+
+    PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* application = app_class != nullptr ? PyObject_CallMethod(app_class, "getInstance", nullptr) : nullptr;
+    Py_XDECREF(app_class);
+    if (application == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* active_machine = PyObject_CallMethod(application, "getGlobalContainerStack", nullptr);
+    const int has_active_machine = active_machine != nullptr ? PyObject_IsTrue(active_machine) : -1;
+    if (active_machine == nullptr || has_active_machine < 0)
+    {
+        Py_XDECREF(active_machine);
+        Py_DECREF(application);
+        return nullptr;
+    }
+    if (has_active_machine == 0)
+    {
+        Py_DECREF(active_machine);
+        Py_DECREF(application);
+        Py_RETURN_NONE;
+    }
+
+    PyObject* connect_device_result = PyObject_CallMethod(manager, "_connectToOutputDevice", "OO", device, active_machine);
+    Py_DECREF(active_machine);
+    if (connect_device_result == nullptr)
+    {
+        Py_DECREF(application);
+        return nullptr;
+    }
+    Py_DECREF(connect_device_result);
+
+    PyObject* reconnect_result = PyObject_CallMethod(manager, "_connectToActiveMachine", nullptr);
+    if (reconnect_result == nullptr)
+    {
+        Py_DECREF(application);
+        return nullptr;
+    }
+    Py_DECREF(reconnect_result);
+
+    PyObject* container_registry = PyObject_CallMethod(application, "getContainerRegistry", nullptr);
+    PyObject* printer_type = PyObject_GetAttrString(device, "printerType");
+    PyObject* definitions = nullptr;
+    if (container_registry != nullptr && printer_type != nullptr)
+    {
+        PyObject* empty_args = PyTuple_New(0);
+        PyObject* kwargs = PyDict_New();
+        PyObject* find_containers = PyObject_GetAttrString(container_registry, "findContainers");
+        if (empty_args == nullptr || kwargs == nullptr || PyDict_SetItemString(kwargs, "id", printer_type) != 0)
+        {
+            Py_XDECREF(empty_args);
+            Py_XDECREF(kwargs);
+            Py_XDECREF(find_containers);
+            Py_XDECREF(container_registry);
+            Py_XDECREF(printer_type);
+            Py_DECREF(application);
+            return nullptr;
+        }
+        definitions = find_containers != nullptr ? PyObject_Call(find_containers, empty_args, kwargs) : nullptr;
+        Py_XDECREF(find_containers);
+        Py_DECREF(empty_args);
+        Py_DECREF(kwargs);
+    }
+    Py_XDECREF(container_registry);
+    Py_XDECREF(printer_type);
+    if (definitions == nullptr)
+    {
+        Py_DECREF(application);
+        return nullptr;
+    }
+
+    const int has_definitions = PyObject_IsTrue(definitions);
+    if (has_definitions < 0)
+    {
+        Py_DECREF(definitions);
+        Py_DECREF(application);
+        return nullptr;
+    }
+    if (has_definitions == 0)
+    {
+        Py_DECREF(definitions);
+        Py_DECREF(application);
+        Py_RETURN_NONE;
+    }
+
+    PyObject* first_definition = PySequence_GetItem(definitions, 0);
+    Py_DECREF(definitions);
+    PyObject* definition_name = first_definition != nullptr ? PyObject_CallMethod(first_definition, "getName", nullptr) : nullptr;
+    Py_XDECREF(first_definition);
+    PyObject* machine_manager = PyObject_CallMethod(application, "getMachineManager", nullptr);
+    PyObject* switch_result = (machine_manager != nullptr && definition_name != nullptr)
+        ? PyObject_CallMethod(machine_manager, "switchPrinterType", "O", definition_name)
+        : nullptr;
+    Py_XDECREF(machine_manager);
+    Py_XDECREF(definition_name);
+    Py_DECREF(application);
+    if (switch_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(switch_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* cloud_output_device_manager_start(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    if (!PyArg_ParseTuple(args, "O:cloud_output_device_manager_start", &manager))
+    {
+        return nullptr;
+    }
+
+    PyObject* running = PyObject_GetAttrString(manager, "_running");
+    const int is_running = running != nullptr ? PyObject_IsTrue(running) : -1;
+    Py_XDECREF(running);
+    if (is_running < 0)
+    {
+        return nullptr;
+    }
+    if (is_running != 0)
+    {
+        Py_RETURN_NONE;
+    }
+
+    PyObject* account = PyObject_GetAttrString(manager, "_account");
+    PyObject* is_logged_in = account != nullptr ? PyObject_GetAttrString(account, "isLoggedIn") : nullptr;
+    const int logged_in = is_logged_in != nullptr ? PyObject_IsTrue(is_logged_in) : -1;
+    Py_XDECREF(is_logged_in);
+    if (account == nullptr || logged_in < 0)
+    {
+        Py_XDECREF(account);
+        return nullptr;
+    }
+    if (logged_in == 0)
+    {
+        Py_DECREF(account);
+        Py_RETURN_NONE;
+    }
+
+    if (PyObject_SetAttrString(manager, "_running", Py_True) != 0)
+    {
+        Py_DECREF(account);
+        return nullptr;
+    }
+
+    PyObject* get_clusters_result = PyObject_CallMethod(manager, "_getRemoteClusters", nullptr);
+    if (get_clusters_result == nullptr)
+    {
+        Py_DECREF(account);
+        return nullptr;
+    }
+    Py_DECREF(get_clusters_result);
+
+    PyObject* sync_requested = PyObject_GetAttrString(account, "syncRequested");
+    PyObject* get_remote_clusters = PyObject_GetAttrString(manager, "_getRemoteClusters");
+    PyObject* connect_result = (sync_requested != nullptr && get_remote_clusters != nullptr)
+        ? PyObject_CallMethod(sync_requested, "connect", "O", get_remote_clusters)
+        : nullptr;
+    Py_XDECREF(sync_requested);
+    Py_XDECREF(get_remote_clusters);
+    Py_DECREF(account);
+    if (connect_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(connect_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* cloud_output_device_manager_stop(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    if (!PyArg_ParseTuple(args, "O:cloud_output_device_manager_stop", &manager))
+    {
+        return nullptr;
+    }
+
+    PyObject* running = PyObject_GetAttrString(manager, "_running");
+    const int is_running = running != nullptr ? PyObject_IsTrue(running) : -1;
+    Py_XDECREF(running);
+    if (is_running < 0)
+    {
+        return nullptr;
+    }
+    if (is_running == 0)
+    {
+        Py_RETURN_NONE;
+    }
+
+    if (PyObject_SetAttrString(manager, "_running", Py_False) != 0)
+    {
+        return nullptr;
+    }
+    PyObject* empty_clusters = PyList_New(0);
+    PyObject* finish_result = empty_clusters != nullptr ? PyObject_CallMethod(manager, "_onGetRemoteClustersFinished", "O", empty_clusters) : nullptr;
+    Py_XDECREF(empty_clusters);
+    if (finish_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(finish_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* cloud_output_device_manager_refresh_connections(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    if (!PyArg_ParseTuple(args, "O:cloud_output_device_manager_refresh_connections", &manager))
+    {
+        return nullptr;
+    }
+
+    PyObject* refresh_result = PyObject_CallMethod(manager, "_connectToActiveMachine", nullptr);
+    if (refresh_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(refresh_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* cloud_output_device_manager_on_login_state_changed(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    PyObject* is_logged_in = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:cloud_output_device_manager_on_login_state_changed", &manager, &is_logged_in))
+    {
+        return nullptr;
+    }
+
+    const int logged_in = PyObject_IsTrue(is_logged_in);
+    if (logged_in < 0)
+    {
+        return nullptr;
+    }
+
+    PyObject* result = PyObject_CallMethod(manager, logged_in != 0 ? "start" : "stop", nullptr);
+    if (result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(result);
+    Py_RETURN_NONE;
+}
+
+PyObject* cloud_output_device_manager_get_remote_clusters(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    if (!PyArg_ParseTuple(args, "O:cloud_output_device_manager_get_remote_clusters", &manager))
+    {
+        return nullptr;
+    }
+
+    PyObject* syncing = PyObject_GetAttrString(manager, "_syncing");
+    const int is_syncing = syncing != nullptr ? PyObject_IsTrue(syncing) : -1;
+    Py_XDECREF(syncing);
+    if (is_syncing < 0)
+    {
+        return nullptr;
+    }
+    if (is_syncing != 0)
+    {
+        Py_RETURN_NONE;
+    }
+
+    if (PyObject_SetAttrString(manager, "_syncing", Py_True) != 0)
+    {
+        return nullptr;
+    }
+
+    PyObject* account = PyObject_GetAttrString(manager, "_account");
+    PyObject* api = PyObject_GetAttrString(manager, "_api");
+    PyObject* sync_service_name = PyObject_GetAttrString(manager, "SYNC_SERVICE_NAME");
+    PyObject* sync_state_class = import_attr("cura.API.Account", "SyncState");
+    PyObject* syncing_state = sync_state_class != nullptr ? PyObject_GetAttrString(sync_state_class, "SYNCING") : nullptr;
+    PyObject* set_sync_state_result = (account != nullptr && sync_service_name != nullptr && syncing_state != nullptr)
+        ? PyObject_CallMethod(account, "setSyncState", "OO", sync_service_name, syncing_state)
+        : nullptr;
+    Py_XDECREF(sync_state_class);
+    Py_XDECREF(syncing_state);
+    Py_XDECREF(sync_service_name);
+    if (account == nullptr || api == nullptr || set_sync_state_result == nullptr)
+    {
+        Py_XDECREF(account);
+        Py_XDECREF(api);
+        Py_XDECREF(set_sync_state_result);
+        return nullptr;
+    }
+    Py_DECREF(set_sync_state_result);
+
+    PyObject* on_finished = PyObject_GetAttrString(manager, "_onGetRemoteClustersFinished");
+    PyObject* on_failed = PyObject_GetAttrString(manager, "_onGetRemoteClusterFailed");
+    PyObject* get_clusters_result = (on_finished != nullptr && on_failed != nullptr)
+        ? PyObject_CallMethod(api, "getClusters", "OO", on_finished, on_failed)
+        : nullptr;
+    Py_XDECREF(account);
+    Py_XDECREF(api);
+    Py_XDECREF(on_finished);
+    Py_XDECREF(on_failed);
+    if (get_clusters_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(get_clusters_result);
+    Py_RETURN_NONE;
+}
+
 PyObject* plugin_api_descriptor(PyObject*, PyObject*)
 {
     return Py_BuildValue("{s:s,s:O,s:O,s:s}",
@@ -14749,9 +16352,16 @@ PyMethodDef methods[] = {
     {"start_backend_process_sliced_layers_job", start_backend_process_sliced_layers_job, METH_VARARGS, "Start backend sliced-layer processing jobs in native code."},
     {"backend_on_active_view_changed", backend_on_active_view_changed, METH_VARARGS, "Handle backend active-view changes in native code."},
     {"backend_on_process_layers_finished", backend_on_process_layers_finished, METH_VARARGS, "Handle backend sliced-layer job completion in native code."},
+    {"backend_initialize", backend_initialize, METH_VARARGS, "Initialize CuraEngine backend signal wiring in native code."},
+    {"backend_close", backend_close, METH_VARARGS, "Close CuraEngine backend state in native code."},
+    {"backend_get_engine_command", backend_get_engine_command, METH_VARARGS, "Build the CuraEngine backend command line in native code."},
+    {"backend_create_socket", backend_create_socket, METH_VARARGS, "Create or recreate the CuraEngine backend socket in native code."},
+    {"backend_stop_slicing", backend_stop_slicing, METH_VARARGS, "Stop slicing and reset backend socket state in native code."},
     {"backend_start_plugins", backend_start_plugins, METH_VARARGS, "Start backend plugins in native code."},
     {"backend_stop_plugins", backend_stop_plugins, METH_VARARGS, "Stop backend plugins in native code."},
     {"backend_terminate", backend_terminate, METH_VARARGS, "Terminate backend lifecycle state in native code."},
+    {"backend_on_socket_error", backend_on_socket_error, METH_VARARGS, "Handle backend socket errors and reconnect in native code."},
+    {"backend_on_connected", backend_on_connected, METH_VARARGS, "Handle backend connected-state transitions in native code."},
     {"backend_on_tool_operation_started", backend_on_tool_operation_started, METH_VARARGS, "Handle backend tool-operation start in native code."},
     {"backend_on_tool_operation_stopped", backend_on_tool_operation_stopped, METH_VARARGS, "Handle backend tool-operation stop in native code."},
     {"backend_on_quit", backend_on_quit, METH_VARARGS, "Handle backend quit cleanup in native code."},
@@ -14793,6 +16403,19 @@ PyMethodDef methods[] = {
     {"run_network_discovery_deferred_start", run_network_discovery_deferred_start, METH_VARARGS, "Run deferred UM3 network discovery startup once with native state tracking."},
     {"stop_network_discovery", stop_network_discovery, METH_VARARGS, "Stop UM3 network discovery and clear native startup state."},
     {"start_network_discovery_now", start_network_discovery_now, METH_VARARGS, "Start or restart UM3 network discovery immediately using native startup state."},
+    {"local_cluster_output_device_manager_start", local_cluster_output_device_manager_start, METH_VARARGS, "Start local UM3 cluster discovery orchestration in native code."},
+    {"local_cluster_output_device_manager_stop", local_cluster_output_device_manager_stop, METH_VARARGS, "Stop local UM3 cluster discovery orchestration in native code."},
+    {"local_cluster_output_device_manager_start_discovery", local_cluster_output_device_manager_start_discovery, METH_VARARGS, "Restart local UM3 cluster discovery orchestration in native code."},
+    {"local_cluster_output_device_manager_add_manual_device", local_cluster_output_device_manager_add_manual_device, METH_VARARGS, "Add a manual local UM3 cluster in native code."},
+    {"local_cluster_output_device_manager_remove_manual_device", local_cluster_output_device_manager_remove_manual_device, METH_VARARGS, "Remove a manual local UM3 cluster in native code."},
+    {"local_cluster_output_device_manager_refresh_connections", local_cluster_output_device_manager_refresh_connections, METH_VARARGS, "Refresh local UM3 cluster connections in native code."},
+    {"local_cluster_output_device_manager_get_discovered_devices", local_cluster_output_device_manager_get_discovered_devices, METH_VARARGS, "Return the current local UM3 discovered-device mapping in native code."},
+    {"local_cluster_output_device_manager_associate_active_machine_with_printer_device", local_cluster_output_device_manager_associate_active_machine_with_printer_device, METH_VARARGS, "Associate the active machine with a local UM3 cluster in native code."},
+    {"cloud_output_device_manager_start", cloud_output_device_manager_start, METH_VARARGS, "Start cloud UM3 discovery orchestration in native code."},
+    {"cloud_output_device_manager_stop", cloud_output_device_manager_stop, METH_VARARGS, "Stop cloud UM3 discovery orchestration in native code."},
+    {"cloud_output_device_manager_refresh_connections", cloud_output_device_manager_refresh_connections, METH_VARARGS, "Refresh cloud UM3 connections in native code."},
+    {"cloud_output_device_manager_on_login_state_changed", cloud_output_device_manager_on_login_state_changed, METH_VARARGS, "Handle cloud UM3 login-state transitions in native code."},
+    {"cloud_output_device_manager_get_remote_clusters", cloud_output_device_manager_get_remote_clusters, METH_VARARGS, "Request remote UM3 cloud clusters in native code."},
     {"plugin_api_descriptor", plugin_api_descriptor, METH_NOARGS, "Return the native plugin API descriptor."},
     {"bridge_event", bridge_event, METH_VARARGS, "Bridge a native event to the Python/Qt thread boundary."},
     {"wrap_native_handle", wrap_native_handle, METH_VARARGS, "Return a native-backed compatibility wrapper handle."},

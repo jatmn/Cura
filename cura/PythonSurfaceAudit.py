@@ -28,9 +28,9 @@ PRODUCTION_PYTHON_SURFACES: Dict[str, PythonSurface] = {
         path = "plugins/UM3NetworkPrinting/src/UM3OutputDevicePlugin.py",
         classification = "migration_candidate",
         owner = "output_device",
-        python_work = ("output-device adapter calls", "local discovery startup", "cloud sync startup"),
+        python_work = ("output-device adapter calls", "manual/local discovery internals", "cloud sync internals"),
         native_task = "native.network_discovery",
-        completion_gate = "C++ owns discovery startup and scheduling; Python only adapts output-device plugin calls while discovery managers move native"
+        completion_gate = "C++ owns deferred startup, restart/idempotence, and public manager lifecycle/orchestration; Python only adapts output-device plugin calls while ZeroConf/manual/cloud discovery internals move native"
     ),
     "convex_hull_scene_entry": PythonSurface(
         path = "cura/Scene/ConvexHullDecorator.py",
@@ -52,9 +52,9 @@ PRODUCTION_PYTHON_SURFACES: Dict[str, PythonSurface] = {
         path = "plugins/CuraEngineBackend/CuraEngineBackend.py",
         classification = "migration_candidate",
         owner = "slicing",
-        python_work = ("backend connection shell", "initialization signal wiring", "socket/protocol bootstrap"),
+        python_work = ("engine path bootstrap", "backend process launch/log threads"),
         native_task = "native.slice_backend_flow",
-        completion_gate = "C++ owns slice scheduling, slice-job completion handling, engine send pipeline, gcode/UUID bookkeeping, slicing-finished post-processing, process lifecycle, backend plugin lifecycle, timer control, and stack rewiring end to end"
+        completion_gate = "C++ owns slice scheduling, initialization signal wiring, engine command construction, slice-job completion handling, engine send pipeline, socket/protocol bootstrap, reconnect handling, gcode/UUID bookkeeping, slicing-finished post-processing, backend lifecycle control, backend plugin lifecycle, timer control, and stack rewiring end to end"
     ),
     "process_sliced_layers_job": PythonSurface(
         path = "plugins/CuraEngineBackend/ProcessSlicedLayersJob.py",

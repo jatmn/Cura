@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import numpy
 
@@ -18,6 +18,8 @@ from cura import LayerPolygon as LayerPolygonModule
 from cura.Scene.ConvexHullDecorator import ConvexHullDecorator
 from plugins.CuraEngineBackend import CuraEngineBackend as CuraEngineBackendModule
 from plugins.CuraEngineBackend import ProcessSlicedLayersJob as ProcessSlicedLayersJobModule
+from plugins.UM3NetworkPrinting.src.Cloud import CloudOutputDeviceManager as CloudOutputDeviceManagerModule
+from plugins.UM3NetworkPrinting.src.Network import LocalClusterOutputDeviceManager as LocalClusterOutputDeviceManagerModule
 from plugins.CuraEngineBackend.StartSliceJob import StartJobResult, StartSliceJob
 
 
@@ -385,9 +387,16 @@ def test_layer_polygon_preview_helpers_are_native_handoffs():
 def test_cura_engine_backend_lifecycle_helpers_are_native_handoffs():
     backend = type("BackendShell", (), {})()
 
-    with patch.object(CuraEngineBackendModule._cura_native_core, "backend_start_plugins") as native_start_plugins, \
+    with patch.object(CuraEngineBackendModule._cura_native_core, "backend_initialize") as native_initialize, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_close") as native_close, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_get_engine_command", return_value = ["engine"]) as native_get_command, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_start_plugins") as native_start_plugins, \
             patch.object(CuraEngineBackendModule._cura_native_core, "backend_stop_plugins") as native_stop_plugins, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_stop_slicing") as native_stop_slicing, \
             patch.object(CuraEngineBackendModule._cura_native_core, "backend_terminate") as native_terminate, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_create_socket") as native_create_socket, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_socket_error") as native_socket_error, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_connected") as native_connected, \
             patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_tool_operation_started") as native_tool_start, \
             patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_tool_operation_stopped") as native_tool_stop, \
             patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_quit") as native_quit, \
@@ -396,9 +405,16 @@ def test_cura_engine_backend_lifecycle_helpers_are_native_handoffs():
             patch.object(CuraEngineBackendModule._cura_native_core, "backend_disable_timer") as native_disable_timer, \
             patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_preferences_changed") as native_preferences, \
             patch.object(CuraEngineBackendModule._cura_native_core, "backend_tickle") as native_tickle:
+        CuraEngineBackendModule.CuraEngineBackend.initialize(backend)
+        CuraEngineBackendModule.CuraEngineBackend.close(backend)
+        assert CuraEngineBackendModule.CuraEngineBackend.getEngineCommand(backend) == ["engine"]
         CuraEngineBackendModule.CuraEngineBackend.startPlugins(backend)
         CuraEngineBackendModule.CuraEngineBackend.stopPlugins(backend)
+        CuraEngineBackendModule.CuraEngineBackend.stopSlicing(backend)
         CuraEngineBackendModule.CuraEngineBackend._terminate(backend)
+        CuraEngineBackendModule.CuraEngineBackend._createSocket(backend)
+        CuraEngineBackendModule.CuraEngineBackend._onSocketError(backend, object())
+        CuraEngineBackendModule.CuraEngineBackend._onBackendConnected(backend)
         CuraEngineBackendModule.CuraEngineBackend._onToolOperationStarted(backend, object())
         CuraEngineBackendModule.CuraEngineBackend._onToolOperationStopped(backend, object())
         CuraEngineBackendModule.CuraEngineBackend._onBackendQuit(backend)
@@ -408,9 +424,16 @@ def test_cura_engine_backend_lifecycle_helpers_are_native_handoffs():
         CuraEngineBackendModule.CuraEngineBackend._onPreferencesChanged(backend, "general/auto_slice")
         CuraEngineBackendModule.CuraEngineBackend.tickle(backend)
 
+    native_initialize.assert_called_once_with(backend)
+    native_close.assert_called_once_with(backend)
+    native_get_command.assert_called_once_with(backend)
     native_start_plugins.assert_called_once_with(backend)
     native_stop_plugins.assert_called_once_with(backend)
+    native_stop_slicing.assert_called_once_with(backend)
     native_terminate.assert_called_once_with(backend)
+    native_create_socket.assert_called_once_with(backend, None)
+    native_socket_error.assert_called_once_with(backend, ANY)
+    native_connected.assert_called_once_with(backend)
     native_tool_start.assert_called_once_with(backend)
     native_tool_stop.assert_called_once_with(backend)
     native_quit.assert_called_once_with(backend)
@@ -419,6 +442,55 @@ def test_cura_engine_backend_lifecycle_helpers_are_native_handoffs():
     native_disable_timer.assert_called_once_with(backend)
     native_preferences.assert_called_once_with(backend, "general/auto_slice")
     native_tickle.assert_called_once_with(backend)
+
+
+def test_um3_manager_public_entrypoints_are_native_handoffs():
+    local_manager = object.__new__(LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager)
+    cloud_manager = object.__new__(CloudOutputDeviceManagerModule.CloudOutputDeviceManager)
+    callback = MagicMock()
+    device = MagicMock()
+
+    with patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_start") as native_local_start, \
+            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_stop") as native_local_stop, \
+            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_start_discovery") as native_local_restart, \
+            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_add_manual_device") as native_local_add, \
+            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_remove_manual_device") as native_local_remove, \
+            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_refresh_connections") as native_local_refresh, \
+            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_get_discovered_devices", return_value = {"device": object()}) as native_local_get, \
+            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_associate_active_machine_with_printer_device") as native_local_associate, \
+            patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_start") as native_cloud_start, \
+            patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_stop") as native_cloud_stop, \
+            patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_refresh_connections") as native_cloud_refresh, \
+            patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_on_login_state_changed") as native_cloud_login, \
+            patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_get_remote_clusters") as native_cloud_clusters:
+        LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager.start(local_manager)
+        LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager.stop(local_manager)
+        LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager.startDiscovery(local_manager)
+        LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager.addManualDevice(local_manager, "10.0.0.8", callback)
+        LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager.removeManualDevice(local_manager, "device-id", "10.0.0.8")
+        LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager.refreshConnections(local_manager)
+        assert LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager.getDiscoveredDevices(local_manager) == {"device": ANY}
+        LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager.associateActiveMachineWithPrinterDevice(local_manager, device)
+
+        CloudOutputDeviceManagerModule.CloudOutputDeviceManager.start(cloud_manager)
+        CloudOutputDeviceManagerModule.CloudOutputDeviceManager.stop(cloud_manager)
+        CloudOutputDeviceManagerModule.CloudOutputDeviceManager.refreshConnections(cloud_manager)
+        CloudOutputDeviceManagerModule.CloudOutputDeviceManager._onLoginStateChanged(cloud_manager, True)
+        CloudOutputDeviceManagerModule.CloudOutputDeviceManager._getRemoteClusters(cloud_manager)
+
+    native_local_start.assert_called_once_with(local_manager)
+    native_local_stop.assert_called_once_with(local_manager)
+    native_local_restart.assert_called_once_with(local_manager)
+    native_local_add.assert_called_once_with(local_manager, "10.0.0.8", callback)
+    native_local_remove.assert_called_once_with(local_manager, "device-id", "10.0.0.8")
+    native_local_refresh.assert_called_once_with(local_manager)
+    native_local_get.assert_called_once_with(local_manager)
+    native_local_associate.assert_called_once_with(local_manager, device)
+    native_cloud_start.assert_called_once_with(cloud_manager)
+    native_cloud_stop.assert_called_once_with(cloud_manager)
+    native_cloud_refresh.assert_called_once_with(cloud_manager)
+    native_cloud_login.assert_called_once_with(cloud_manager, True)
+    native_cloud_clusters.assert_called_once_with(cloud_manager)
 
 
 def test_qt_thread_affinity_stays_out_of_native_helper_contract():

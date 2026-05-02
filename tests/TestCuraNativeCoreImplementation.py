@@ -1,6 +1,7 @@
 import numpy
 import pytest
 from unittest.mock import MagicMock, patch
+import pyArcus as Arcus
 
 from UM.Job import Job
 
@@ -9,6 +10,8 @@ from cura.Settings.SettingVisibilityPreset import SettingVisibilityPreset
 from plugins.CuraEngineBackend import CuraEngineBackend as CuraEngineBackendModule
 from plugins.CuraEngineBackend import ProcessSlicedLayersJob as ProcessSlicedLayersJobModule
 from plugins.CuraEngineBackend.StartSliceJob import StartJobResult, StartSliceJob
+from plugins.UM3NetworkPrinting.src.Cloud import CloudOutputDeviceManager as CloudOutputDeviceManagerModule
+from plugins.UM3NetworkPrinting.src.Network import LocalClusterOutputDeviceManager as LocalClusterOutputDeviceManagerModule
 
 
 def test_cura_native_core_module_is_built_and_loaded():
@@ -2202,6 +2205,182 @@ def test_native_backend_lifecycle_helpers_manage_plugins_timer_and_stack_wiring(
     assert backend._global_container_stack is new_stack
 
 
+def test_native_backend_create_socket_resolves_protocol_and_listens():
+    class FakeSignal:
+        def __init__(self):
+            self.connect = MagicMock()
+            self.disconnect = MagicMock()
+
+    class FakeSocket:
+        def __init__(self):
+            self.stateChanged = FakeSignal()
+            self.messageReceived = FakeSignal()
+            self.error = FakeSignal()
+            self.registered_protocol = None
+            self.listen_calls = []
+
+        def registerAllMessageTypes(self, protocol_file):
+            self.registered_protocol = protocol_file
+            return True
+
+        def getLastError(self):
+            return "no-error"
+
+        def listen(self, host, port):
+            self.listen_calls.append((host, port))
+
+        def getState(self):
+            return Arcus.SocketState.Closed
+
+        def close(self):
+            pass
+
+    backend = type("BackendShell", (), {})()
+    backend._socket = None
+    backend._port = 49674
+    backend._engine_is_fresh = False
+    backend._onSocketStateChanged = MagicMock()
+    backend._onMessageReceived = MagicMock()
+    backend._onSocketError = MagicMock()
+    backend.getPluginId = MagicMock(return_value = "CuraEngineBackend")
+
+    application = MagicMock()
+    application.getUseExternalBackend.return_value = False
+    plugin_registry = MagicMock()
+    plugin_registry.getPluginPath.return_value = "C:/plugins/CuraEngineBackend"
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application), \
+            patch("UM.PluginRegistry.PluginRegistry.getInstance", return_value = plugin_registry), \
+            patch("UM.Backend.SignalSocket.SignalSocket", FakeSocket):
+        _cura_native_core.backend_create_socket(backend)
+
+    assert isinstance(backend._socket, FakeSocket)
+    backend._socket.stateChanged.connect.assert_called_once_with(backend._onSocketStateChanged)
+    backend._socket.messageReceived.connect.assert_called_once_with(backend._onMessageReceived)
+    backend._socket.error.connect.assert_called_once_with(backend._onSocketError)
+    assert backend._socket.listen_calls == [("127.0.0.1", 49674)]
+    assert backend._engine_is_fresh is True
+
+
+def test_native_backend_stop_slicing_resets_socket_and_aborts_layer_job():
+    backend = type("BackendShell", (), {})()
+    backend._slicing = True
+    process_layers_job = MagicMock()
+    backend._process_layers_job = process_layers_job
+    backend._error_message = MagicMock()
+    backend._terminate = MagicMock()
+    backend._createSocket = MagicMock()
+    backend.setState = MagicMock()
+
+    from UM.Backend.Backend import BackendState
+
+    _cura_native_core.backend_stop_slicing(backend)
+
+    backend.setState.assert_called_once_with(BackendState.NotStarted)
+    backend._terminate.assert_called_once_with()
+    backend._createSocket.assert_called_once_with()
+    process_layers_job.abort.assert_called_once_with()
+    assert backend._process_layers_job is None
+    backend._error_message.hide.assert_called_once_with()
+
+
+def test_native_backend_socket_error_restarts_and_clears_bind_failed_cancel():
+    backend = type("BackendShell", (), {})()
+    backend._port = 49674
+    backend._start_slice_job = MagicMock()
+    backend._terminate = MagicMock()
+    backend._createSocket = MagicMock()
+    backend._last_socket_error = None
+
+    application = MagicMock()
+    application.isShuttingDown.return_value = False
+    error = MagicMock()
+    error.getErrorCode.return_value = Arcus.ErrorCode.BindFailedError
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application):
+        _cura_native_core.backend_on_socket_error(backend, error)
+
+    assert backend._port == 49675
+    assert backend._last_socket_error is error
+    backend._terminate.assert_called_once_with()
+    backend._createSocket.assert_called_once_with()
+    backend._start_slice_job.setIsCancelled.assert_called_once_with(False)
+
+
+def test_native_backend_connected_replays_changed_after_restart():
+    backend = type("BackendShell", (), {})()
+    backend._restart = True
+    backend._onChanged = MagicMock()
+
+    _cura_native_core.backend_on_connected(backend)
+
+    assert backend._restart is False
+    backend._onChanged.assert_called_once_with()
+
+
+def test_native_backend_initialize_and_engine_command_move_startup_shell_native():
+    class FakeSignal:
+        def __init__(self):
+            self.connect = MagicMock()
+
+    controller = type("Controller", (), {
+        "activeViewChanged": FakeSignal(),
+        "toolOperationStarted": FakeSignal(),
+        "toolOperationStopped": FakeSignal(),
+    })()
+    multi_build_plate_model = type("BuildPlateModel", (), {"activeBuildPlateChanged": FakeSignal()})()
+    machine_manager = type("MachineManager", (), {"globalContainerChanged": FakeSignal()})()
+    machine_error_checker = type("MachineErrorChecker", (), {"errorCheckFinished": FakeSignal()})()
+    extruder_manager = type("ExtruderManagerShell", (), {"extrudersChanged": FakeSignal()})()
+
+    backend = type("BackendShell", (), {})()
+    backend._onActiveViewChanged = MagicMock()
+    backend._onGlobalStackChanged = MagicMock()
+    backend._extruderChanged = MagicMock()
+    backend._onBackendQuit = MagicMock()
+    backend._onBackendConnected = MagicMock()
+    backend._onToolOperationStarted = MagicMock()
+    backend._onToolOperationStopped = MagicMock()
+    backend._onStackErrorCheckFinished = MagicMock()
+    backend.backendQuit = FakeSignal()
+    backend.backendConnected = FakeSignal()
+    backend.slice = MagicMock()
+    backend._immediate_slice_after_init = True
+    backend._init_done = False
+    backend._default_engine_location = "CuraEngine.exe"
+    backend._port = 49674
+
+    application = MagicMock()
+    application.getMultiBuildPlateModel.return_value = multi_build_plate_model
+    application.getController.return_value = controller
+    application.getMachineManager.return_value = machine_manager
+    application.getMachineErrorChecker.return_value = machine_error_checker
+    application.getPreferences.return_value.getValue.return_value = "C:/custom/CuraEngine.exe"
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application), \
+            patch("cura.Settings.ExtruderManager.ExtruderManager.getInstance", return_value = extruder_manager), \
+            patch("cura.ApplicationMetadata.IsEnterpriseVersion", False), \
+            patch.object(__import__("sys"), "argv", ["cura", "--debug"]):
+        _cura_native_core.backend_initialize(backend)
+        command = _cura_native_core.backend_get_engine_command(backend)
+
+    controller.activeViewChanged.connect.assert_called_once_with(backend._onActiveViewChanged)
+    multi_build_plate_model.activeBuildPlateChanged.connect.assert_called_once_with(backend._onActiveViewChanged)
+    machine_manager.globalContainerChanged.connect.assert_called_once_with(backend._onGlobalStackChanged)
+    extruder_manager.extrudersChanged.connect.assert_called_once_with(backend._extruderChanged)
+    backend.backendQuit.connect.assert_called_once_with(backend._onBackendQuit)
+    backend.backendConnected.connect.assert_called_once_with(backend._onBackendConnected)
+    controller.toolOperationStarted.connect.assert_called_once_with(backend._onToolOperationStarted)
+    controller.toolOperationStopped.connect.assert_called_once_with(backend._onToolOperationStopped)
+    machine_error_checker.errorCheckFinished.connect.assert_called_once_with(backend._onStackErrorCheckFinished)
+    backend._onGlobalStackChanged.assert_called_once_with()
+    backend.slice.assert_called_once_with()
+    assert backend._multi_build_plate_model is multi_build_plate_model
+    assert backend._machine_error_checker is machine_error_checker
+    assert backend._init_done is True
+    assert command == ["C:/custom/CuraEngine.exe", "connect", "127.0.0.1:49674", "", "-vvv"]
+
+
 def test_native_backend_terminate_and_quit_cleanup_process_state():
     class FakeSignal:
         def __init__(self):
@@ -2278,6 +2457,150 @@ def test_native_backend_terminate_ignores_wait_race_during_shutdown():
 
     backend._process.terminate.assert_called_once_with()
     backend._process.wait.assert_called_once_with()
+
+
+def test_native_local_cluster_manager_helpers_drive_discovery_and_manual_device_flow():
+    local_manager = type("LocalManagerShell", (), {})()
+    zero_conf_client = MagicMock()
+    local_manager._zero_conf_client = zero_conf_client
+    local_manager._getStoredManualAddresses = MagicMock(return_value = ["10.0.0.8", "10.0.0.9"])
+    local_manager.addManualDevice = MagicMock()
+    local_manager._discovered_devices = {
+        "one": MagicMock(ipAddress = "10.0.0.8"),
+        "two": MagicMock(ipAddress = "10.0.0.9"),
+    }
+    local_manager._onDiscoveredDeviceRemoved = MagicMock()
+    local_manager.stop = MagicMock()
+    local_manager.start = MagicMock()
+    local_manager._connectToActiveMachine = MagicMock()
+
+    _cura_native_core.local_cluster_output_device_manager_start(local_manager)
+    _cura_native_core.local_cluster_output_device_manager_stop(local_manager)
+    _cura_native_core.local_cluster_output_device_manager_start_discovery(local_manager)
+    _cura_native_core.local_cluster_output_device_manager_refresh_connections(local_manager)
+
+    zero_conf_client.start.assert_called_once_with()
+    local_manager.addManualDevice.assert_any_call("10.0.0.8")
+    local_manager.addManualDevice.assert_any_call("10.0.0.9")
+    zero_conf_client.stop.assert_called_once_with()
+    local_manager._onDiscoveredDeviceRemoved.assert_any_call("one")
+    local_manager._onDiscoveredDeviceRemoved.assert_any_call("two")
+    local_manager.stop.assert_called_once_with()
+    local_manager.start.assert_called_once_with()
+    local_manager._connectToActiveMachine.assert_called_once_with()
+    assert _cura_native_core.local_cluster_output_device_manager_get_discovered_devices(local_manager) is local_manager._discovered_devices
+
+
+def test_native_local_cluster_manager_add_remove_and_associate_helpers():
+    local_manager = type("LocalManagerShell", (), {})()
+    local_manager._onCheckManualDeviceResponse = MagicMock()
+    callback = MagicMock()
+    status = MagicMock()
+
+    class FakeClusterApiClient:
+        last_instance = None
+
+        def __init__(self, address, on_error):
+            self.address = address
+            self.on_error = on_error
+            self.system_callback = None
+            FakeClusterApiClient.last_instance = self
+
+        def getSystem(self, callback_fn):
+            self.system_callback = callback_fn
+
+    with patch.object(LocalClusterOutputDeviceManagerModule, "ClusterApiClient", FakeClusterApiClient):
+        _cura_native_core.local_cluster_output_device_manager_add_manual_device(local_manager, "10.0.0.8", callback)
+
+    assert FakeClusterApiClient.last_instance.address == "10.0.0.8"
+    FakeClusterApiClient.last_instance.system_callback(status)
+    assert local_manager._onCheckManualDeviceResponse.call_args.args[:2] == ("10.0.0.8", status)
+    assert local_manager._onCheckManualDeviceResponse.call_args.kwargs["callback"] is callback
+
+    discovered_device = MagicMock()
+    discovered_device.ipAddress = "10.0.0.8"
+    local_manager._discovered_devices = {"manual:10.0.0.8": discovered_device}
+    local_manager._onDiscoveredDeviceRemoved = MagicMock()
+    local_manager._getStoredManualAddresses = MagicMock(return_value = ["10.0.0.8"])
+    local_manager._removeStoredManualAddress = MagicMock()
+    _cura_native_core.local_cluster_output_device_manager_remove_manual_device(local_manager, "missing", "10.0.0.8")
+    local_manager._onDiscoveredDeviceRemoved.assert_called_once_with("manual:10.0.0.8")
+    local_manager._removeStoredManualAddress.assert_called_once_with("10.0.0.8")
+
+    active_machine = MagicMock()
+    definition = MagicMock()
+    definition.getName.return_value = "UltiMaker S5"
+    class FakeContainerRegistry:
+        def __init__(self):
+            self.called_with_id = None
+
+        def findContainers(self, *, id):
+            self.called_with_id = id
+            return [definition]
+
+    container_registry = FakeContainerRegistry()
+    application = MagicMock()
+    application.getGlobalContainerStack.return_value = active_machine
+    application.getContainerRegistry.return_value = container_registry
+    device = MagicMock()
+    device.printerType = "ultimaker_s5"
+    local_manager._connectToOutputDevice = MagicMock()
+    local_manager._connectToActiveMachine = MagicMock()
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application):
+        _cura_native_core.local_cluster_output_device_manager_associate_active_machine_with_printer_device(local_manager, device)
+
+    local_manager._connectToOutputDevice.assert_called_once_with(device, active_machine)
+    local_manager._connectToActiveMachine.assert_called_once_with()
+    assert container_registry.called_with_id == "ultimaker_s5"
+    application.getMachineManager.return_value.switchPrinterType.assert_called_once_with("UltiMaker S5")
+
+
+def test_native_cloud_output_device_manager_helpers_manage_running_and_sync_state():
+    class FakeSignal:
+        def __init__(self):
+            self.connect = MagicMock()
+
+    account = MagicMock()
+    account.isLoggedIn = True
+    account.syncRequested = FakeSignal()
+    manager = type("CloudManagerShell", (), {})()
+    manager._running = False
+    manager._syncing = False
+    manager._account = account
+    manager._api = MagicMock()
+    manager._connectToActiveMachine = MagicMock()
+    manager._onGetRemoteClustersFinished = MagicMock()
+    manager._onGetRemoteClusterFailed = MagicMock()
+    manager._getRemoteClusters = MagicMock()
+    manager.SYNC_SERVICE_NAME = CloudOutputDeviceManagerModule.CloudOutputDeviceManager.SYNC_SERVICE_NAME
+
+    _cura_native_core.cloud_output_device_manager_start(manager)
+    _cura_native_core.cloud_output_device_manager_refresh_connections(manager)
+    _cura_native_core.cloud_output_device_manager_stop(manager)
+
+    assert manager._running is False
+    manager._getRemoteClusters.assert_called_once_with()
+    account.syncRequested.connect.assert_called_once_with(manager._getRemoteClusters)
+    manager._connectToActiveMachine.assert_called_once_with()
+    manager._onGetRemoteClustersFinished.assert_called_once_with([])
+
+    manager.start = MagicMock()
+    manager.stop = MagicMock()
+    _cura_native_core.cloud_output_device_manager_on_login_state_changed(manager, True)
+    _cura_native_core.cloud_output_device_manager_on_login_state_changed(manager, False)
+    manager.start.assert_called_once_with()
+    manager.stop.assert_called_once_with()
+
+    manager._syncing = False
+    manager._api = MagicMock()
+    manager._onGetRemoteClustersFinished = MagicMock()
+    manager._onGetRemoteClusterFailed = MagicMock()
+    _cura_native_core.cloud_output_device_manager_get_remote_clusters(manager)
+
+    assert manager._syncing is True
+    account.setSyncState.assert_called_with(manager.SYNC_SERVICE_NAME, CloudOutputDeviceManagerModule.SyncState.SYNCING)
+    manager._api.getClusters.assert_called_once_with(manager._onGetRemoteClustersFinished, manager._onGetRemoteClusterFailed)
 
 
 def test_native_backend_gcode_handlers_and_slice_uuid_update_native_state():
