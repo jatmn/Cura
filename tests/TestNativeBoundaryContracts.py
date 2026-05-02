@@ -16,12 +16,14 @@ from cura.Native import _convex_hull_core
 from cura import Layer as LayerModule
 from cura import LayerDataBuilder as LayerDataBuilderModule
 from cura import LayerPolygon as LayerPolygonModule
+from cura.Machines.Models import SettingVisibilityPresetsModel as SettingVisibilityPresetsModelModule
 from cura.Scene.ConvexHullDecorator import ConvexHullDecorator
 from plugins.CuraEngineBackend import CuraEngineBackend as CuraEngineBackendModule
 from plugins.CuraEngineBackend import ProcessSlicedLayersJob as ProcessSlicedLayersJobModule
 from plugins.UM3NetworkPrinting.src.Cloud import CloudOutputDeviceManager as CloudOutputDeviceManagerModule
 from plugins.UM3NetworkPrinting.src.Network import LocalClusterOutputDeviceManager as LocalClusterOutputDeviceManagerModule
 from plugins.UM3NetworkPrinting.src.Network import ZeroConfClient as ZeroConfClientModule
+from plugins.UM3NetworkPrinting.src import UM3OutputDevicePlugin as UM3OutputDevicePluginModule
 from plugins.CuraEngineBackend.StartSliceJob import StartJobResult, StartSliceJob
 
 
@@ -386,6 +388,26 @@ def test_layer_polygon_preview_helpers_are_native_handoffs():
     native_normals.assert_called_once_with(polygon)
 
 
+def test_setting_visibility_model_shell_is_native_handoff():
+    preferences = MagicMock()
+    preferences.preferenceChanged.connect = MagicMock()
+
+    with patch.object(SettingVisibilityPresetsModelModule._cura_native_core, "setting_visibility_model_initialize") as native_initialize:
+        model = SettingVisibilityPresetsModelModule.SettingVisibilityPresetsModel(preferences)
+
+    native_initialize.assert_called_once_with(model, preferences)
+    preferences.preferenceChanged.connect.assert_called_once_with(model._onPreferencesChanged)
+
+    shell = type("SettingVisibilityShell", (), {})()
+    with patch.object(SettingVisibilityPresetsModelModule._cura_native_core, "setting_visibility_model_set_active_preset") as native_set_active, \
+            patch.object(SettingVisibilityPresetsModelModule._cura_native_core, "setting_visibility_model_on_preferences_changed") as native_preferences_changed:
+        SettingVisibilityPresetsModelModule.SettingVisibilityPresetsModel.setActivePreset(shell, "basic")
+        SettingVisibilityPresetsModelModule.SettingVisibilityPresetsModel._onPreferencesChanged(shell, "general/visible_settings")
+
+    native_set_active.assert_called_once_with(shell, "basic")
+    native_preferences_changed.assert_called_once_with(shell, "general/visible_settings")
+
+
 def test_cura_engine_backend_lifecycle_helpers_are_native_handoffs():
     backend = type("BackendShell", (), {})()
 
@@ -578,6 +600,47 @@ def test_um3_manager_public_entrypoints_are_native_handoffs():
     native_cloud_update_online.assert_called_once_with({"cluster": ANY})
     native_cloud_removed_from_account.assert_called_once_with(cloud_manager, {"cluster"})
     native_cloud_removed.assert_called_once_with(cloud_manager, "cluster")
+
+
+def test_um3_output_device_plugin_shell_entrypoints_are_native_handoffs():
+    plugin = type("PluginShell", (), {})()
+
+    with patch.object(UM3OutputDevicePluginModule.OutputDevicePlugin, "__init__", return_value = None), \
+            patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_initialize") as native_initialize:
+        created = UM3OutputDevicePluginModule.UM3OutputDevicePlugin()
+
+    native_initialize.assert_called_once_with(created)
+
+    with ExitStack() as stack:
+        native_start = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_start"))
+        native_deferred = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_run_deferred_start"))
+        native_stop = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_stop"))
+        native_start_discovery = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_start_discovery"))
+        native_refresh = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_refresh_connections"))
+        native_add_manual = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_add_manual_device"))
+        native_remove_manual = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_remove_manual_device"))
+        native_get_discovered = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_get_discovered_devices", return_value = {"device": object()}))
+        native_associate = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_associate_active_machine_with_printer_device"))
+
+        UM3OutputDevicePluginModule.UM3OutputDevicePlugin.start(plugin)
+        UM3OutputDevicePluginModule.UM3OutputDevicePlugin._startDiscoveryAfterStartup(plugin)
+        UM3OutputDevicePluginModule.UM3OutputDevicePlugin.stop(plugin)
+        UM3OutputDevicePluginModule.UM3OutputDevicePlugin.startDiscovery(plugin)
+        UM3OutputDevicePluginModule.UM3OutputDevicePlugin.refreshConnections(plugin)
+        UM3OutputDevicePluginModule.UM3OutputDevicePlugin.addManualDevice(plugin, "10.0.0.8", MagicMock())
+        UM3OutputDevicePluginModule.UM3OutputDevicePlugin.removeManualDevice(plugin, "device-id", "10.0.0.8")
+        assert UM3OutputDevicePluginModule.UM3OutputDevicePlugin.getDiscoveredDevices(plugin) == {"device": ANY}
+        UM3OutputDevicePluginModule.UM3OutputDevicePlugin.associateActiveMachineWithPrinterDevice(plugin, object())
+
+    native_start.assert_called_once_with(plugin)
+    native_deferred.assert_called_once_with(plugin)
+    native_stop.assert_called_once_with(plugin)
+    native_start_discovery.assert_called_once_with(plugin)
+    native_refresh.assert_called_once_with(plugin)
+    assert native_add_manual.call_args.args[:2] == (plugin, "10.0.0.8")
+    native_remove_manual.assert_called_once_with(plugin, "device-id", "10.0.0.8")
+    native_get_discovered.assert_called_once_with(plugin)
+    native_associate.assert_called_once_with(plugin, ANY)
 
 
 def test_zero_conf_client_entrypoints_are_native_handoffs():

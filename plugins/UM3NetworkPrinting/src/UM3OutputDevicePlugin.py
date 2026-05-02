@@ -22,58 +22,29 @@ class UM3OutputDevicePlugin(OutputDevicePlugin):
 
     def __init__(self) -> None:
         super().__init__()
-
-        # Create a network output device manager that abstracts all network connection logic away.
-        self._network_output_device_manager = LocalClusterOutputDeviceManager()
-        self._network_output_device_manager.discoveredDevicesChanged.connect(self.discoveredDevicesChanged)
-
-        # Create a cloud output device manager that abstracts all cloud connection logic away.
-        self._cloud_output_device_manager = CloudOutputDeviceManager()
-        self._native_discovery_state = _cura_native_core.create_network_discovery_state()
-
-        # Refresh network connections when another machine was selected in Cura.
-        # This ensures no output devices are still connected that do not belong to the new active machine.
-        CuraApplication.getInstance().globalContainerStackChanged.connect(self.refreshConnections)
+        _cura_native_core.um3_output_device_plugin_initialize(self)
 
     def start(self):
         """Start looking for devices in the network and cloud."""
 
-        _cura_native_core.request_network_discovery_start(
-            self._native_discovery_state,
-            CuraApplication.getInstance(),
-            self._startDiscoveryAfterStartup
-        )
+        _cura_native_core.um3_output_device_plugin_start(self)
 
     def _startDiscoveryAfterStartup(self) -> None:
-        _cura_native_core.run_network_discovery_deferred_start(
-            self._native_discovery_state,
-            self._network_output_device_manager.start,
-            self._cloud_output_device_manager.start
-        )
+        _cura_native_core.um3_output_device_plugin_run_deferred_start(self)
 
     # Stop network and cloud discovery.
     def stop(self) -> None:
-        _cura_native_core.stop_network_discovery(
-            self._native_discovery_state,
-            self._network_output_device_manager.stop,
-            self._cloud_output_device_manager.stop
-        )
+        _cura_native_core.um3_output_device_plugin_stop(self)
 
     def startDiscovery(self) -> None:
         """Restart network discovery."""
 
-        _cura_native_core.start_network_discovery_now(
-            self._native_discovery_state,
-            self._network_output_device_manager.startDiscovery,
-            self._network_output_device_manager.start,
-            self._cloud_output_device_manager.start
-        )
+        _cura_native_core.um3_output_device_plugin_start_discovery(self)
 
     def refreshConnections(self) -> None:
         """Force refreshing the network connections."""
 
-        self._network_output_device_manager.refreshConnections()
-        self._cloud_output_device_manager.refreshConnections()
+        _cura_native_core.um3_output_device_plugin_refresh_connections(self)
 
     def canAddManualDevice(self, address: str = "") -> ManualDeviceAdditionAttempt:
         """Indicate that this plugin supports adding networked printers manually."""
@@ -83,19 +54,19 @@ class UM3OutputDevicePlugin(OutputDevicePlugin):
     def addManualDevice(self, address: str, callback: Optional[Callable[[bool, str], None]] = None) -> None:
         """Add a networked printer manually based on its network address."""
 
-        self._network_output_device_manager.addManualDevice(address, callback)
+        _cura_native_core.um3_output_device_plugin_add_manual_device(self, address, callback)
 
     def removeManualDevice(self, key: str, address: Optional[str] = None) -> None:
         """Remove a manually connected networked printer."""
 
-        self._network_output_device_manager.removeManualDevice(key, address)
+        _cura_native_core.um3_output_device_plugin_remove_manual_device(self, key, address)
 
     def getDiscoveredDevices(self) -> Dict[str, LocalClusterOutputDevice]:
         """Get the discovered devices from the local network."""
 
-        return self._network_output_device_manager.getDiscoveredDevices()
+        return _cura_native_core.um3_output_device_plugin_get_discovered_devices(self)
 
     def associateActiveMachineWithPrinterDevice(self, device: LocalClusterOutputDevice) -> None:
         """Connect the active machine to a device."""
 
-        self._network_output_device_manager.associateActiveMachineWithPrinterDevice(device)
+        _cura_native_core.um3_output_device_plugin_associate_active_machine_with_printer_device(self, device)

@@ -20,17 +20,17 @@ PRODUCTION_PYTHON_SURFACES: Dict[str, PythonSurface] = {
         path = "cura/Machines/ContainerTree.py",
         classification = "migration_candidate",
         owner = "loading",
-        python_work = ("container loading", "lazy expansion", "active-printer selection"),
+        python_work = ("compatibility signal wiring", "MachineNode compatibility shell"),
         native_task = "native.container_tree",
-        completion_gate = "C++ owns active-printer-first lookup, unused-node laziness, and membership/startup behavior"
+        completion_gate = "C++ owns active-printer-first lookup, unused-node laziness, membership/startup behavior, and material-change traversal without Python tree walks"
     ),
     "um3_network_discovery": PythonSurface(
         path = "plugins/UM3NetworkPrinting/src/UM3OutputDevicePlugin.py",
         classification = "migration_candidate",
         owner = "output_device",
-        python_work = ("output-device adapter calls", "removed-printer confirmation UI"),
+        python_work = ("plugin compatibility shell", "removed-printer confirmation UI"),
         native_task = "native.network_discovery",
-        completion_gate = "C++ owns deferred startup, restart/idempotence, ZeroConf browser lifecycle, manual/local discovery transport, public local/cloud manager lifecycle/orchestration, local discovered-device/manual-address bookkeeping, cloud sync/account reconciliation, cloud machine-stack creation/update, and cloud output-device activation; the remaining migration work is removing the bundled output-device plugin shell and removed-printer confirmation UI from Python"
+        completion_gate = "C++ owns deferred startup, restart/idempotence, ZeroConf browser lifecycle, manual/local discovery transport, public local/cloud manager lifecycle/orchestration, local discovered-device/manual-address bookkeeping, cloud sync/account reconciliation, cloud machine-stack creation/update, cloud output-device activation, and bundled UM3 plugin manager fan-out; the remaining migration work is removing the plugin compatibility shell and removed-printer confirmation UI from Python"
     ),
     "convex_hull_scene_entry": PythonSurface(
         path = "cura/Scene/ConvexHullDecorator.py",
@@ -92,9 +92,9 @@ PRODUCTION_PYTHON_SURFACES: Dict[str, PythonSurface] = {
         path = "cura/Machines/Models/SettingVisibilityPresetsModel.py",
         classification = "migration_candidate",
         owner = "ui",
-        python_work = ("QObject model shell", "preference updates", "QML property updates"),
+        python_work = ("QObject model shell", "QML property updates"),
         native_task = "native.setting_visibility_model",
-        completion_gate = "C++/Qt model owns QML properties, signals, population, ordering, and active preset state"
+        completion_gate = "C++/Qt model owns model initialization, population, ordering, preference synchronization, and active preset state with only the QObject/QML shell left in Python"
     ),
     "objects_model": PythonSurface(
         path = "cura/UI/ObjectsModel.py",

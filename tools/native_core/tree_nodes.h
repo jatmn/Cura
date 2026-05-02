@@ -153,6 +153,10 @@ private:
     ContainerRegistryWrapper registry_;
 };
 
+void emitMaterialChangedForLoadedMachines(pybind11::object machines_mapping,
+                                          pybind11::object emitter,
+                                          pybind11::object container);
+
 void registerTreeNodes(pybind11::module_& module);
 
 } // namespace native

@@ -1338,3 +1338,644 @@ PyObject* visibility_preset_settings_string(PyObject*, PyObject* args)
     return joined;
 }
 
+int setting_visibility_model_emit_active_preset_changed(PyObject* model)
+{
+    PyObject* signal = PyObject_GetAttrString(model, "activePresetChanged");
+    if (signal == nullptr)
+    {
+        return -1;
+    }
+    PyObject* result = PyObject_CallMethod(signal, "emit", nullptr);
+    Py_DECREF(signal);
+    if (result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(result);
+    return 0;
+}
+
+int setting_visibility_model_item_matches_id(PyObject* item, const char* preset_id)
+{
+    if (item == Py_None)
+    {
+        return 0;
+    }
+    PyObject* item_id = PyObject_GetAttrString(item, "presetId");
+    if (item_id == nullptr)
+    {
+        return -1;
+    }
+    const int matches = PyUnicode_CompareWithASCIIString(item_id, preset_id) == 0 ? 1 : 0;
+    Py_DECREF(item_id);
+    return matches;
+}
+
+int setting_visibility_model_items_have_same_id(PyObject* left, PyObject* right)
+{
+    if (left == Py_None || right == Py_None)
+    {
+        return left == right ? 1 : 0;
+    }
+
+    PyObject* left_id = PyObject_GetAttrString(left, "presetId");
+    PyObject* right_id = left_id != nullptr ? PyObject_GetAttrString(right, "presetId") : nullptr;
+    if (left_id == nullptr || right_id == nullptr)
+    {
+        Py_XDECREF(right_id);
+        Py_XDECREF(left_id);
+        return -1;
+    }
+    const int same_id = PyObject_RichCompareBool(left_id, right_id, Py_EQ);
+    Py_DECREF(right_id);
+    Py_DECREF(left_id);
+    return same_id;
+}
+
+PyObject* setting_visibility_model_find_preset(PyObject* items, const char* preset_id)
+{
+    PyObject* preset_id_object = PyUnicode_FromString(preset_id);
+    if (preset_id_object == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* helper_args = PyTuple_Pack(2, items, preset_id_object);
+    Py_DECREF(preset_id_object);
+    if (helper_args == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* result = find_visibility_preset_by_id(nullptr, helper_args);
+    Py_DECREF(helper_args);
+    return result;
+}
+
+PyObject* setting_visibility_model_settings_string(PyObject* preset)
+{
+    PyObject* helper_args = PyTuple_Pack(1, preset);
+    if (helper_args == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* result = visibility_preset_settings_string(nullptr, helper_args);
+    Py_DECREF(helper_args);
+    return result;
+}
+
+PyObject* setting_visibility_model_find_matching_preset(PyObject* items, PyObject* visibility_string)
+{
+    PyObject* helper_args = PyTuple_Pack(2, items, visibility_string);
+    if (helper_args == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* result = find_visibility_preset_matching_settings(nullptr, helper_args);
+    Py_DECREF(helper_args);
+    return result;
+}
+
+int setting_visibility_model_sync_active_item(PyObject* model, PyObject* preferences, PyObject* visibility_string, bool emit_changes)
+{
+    if (visibility_string == nullptr)
+    {
+        return -1;
+    }
+    const int has_visibility_string = PyObject_IsTrue(visibility_string);
+    if (has_visibility_string < 0)
+    {
+        return -1;
+    }
+    if (has_visibility_string == 0)
+    {
+        return 0;
+    }
+
+    PyObject* items = PyObject_GetAttrString(model, "_items");
+    PyObject* active_preset_item = items != nullptr ? PyObject_GetAttrString(model, "_active_preset_item") : nullptr;
+    PyObject* custom_preset = items != nullptr ? PyObject_GetAttrString(model, "_custom_preset") : nullptr;
+    if (items == nullptr || active_preset_item == nullptr || custom_preset == nullptr)
+    {
+        Py_XDECREF(custom_preset);
+        Py_XDECREF(active_preset_item);
+        Py_XDECREF(items);
+        return -1;
+    }
+
+    PyObject* matching_preset_item = setting_visibility_model_find_matching_preset(items, visibility_string);
+    if (matching_preset_item == nullptr)
+    {
+        Py_DECREF(custom_preset);
+        Py_DECREF(active_preset_item);
+        Py_DECREF(items);
+        return -1;
+    }
+
+    PyObject* item_to_set = nullptr;
+    if (matching_preset_item == Py_None)
+    {
+        const int active_is_custom = setting_visibility_model_item_matches_id(active_preset_item, "custom");
+        if (active_is_custom < 0)
+        {
+            Py_DECREF(matching_preset_item);
+            Py_DECREF(custom_preset);
+            Py_DECREF(active_preset_item);
+            Py_DECREF(items);
+            return -1;
+        }
+        if (active_preset_item == Py_None || active_is_custom == 1)
+        {
+            PyObject* store_custom = PyObject_CallMethod(preferences, "setValue", "sO", "cura/custom_visible_settings", visibility_string);
+            if (store_custom == nullptr)
+            {
+                Py_DECREF(matching_preset_item);
+                Py_DECREF(custom_preset);
+                Py_DECREF(active_preset_item);
+                Py_DECREF(items);
+                return -1;
+            }
+            Py_DECREF(store_custom);
+            item_to_set = active_preset_item;
+            Py_INCREF(item_to_set);
+        }
+        else
+        {
+            item_to_set = setting_visibility_model_find_preset(items, "custom");
+            if (item_to_set == nullptr)
+            {
+                Py_DECREF(matching_preset_item);
+                Py_DECREF(custom_preset);
+                Py_DECREF(active_preset_item);
+                Py_DECREF(items);
+                return -1;
+            }
+        }
+    }
+    else
+    {
+        item_to_set = matching_preset_item;
+        Py_INCREF(item_to_set);
+    }
+
+    if (item_to_set == Py_None)
+    {
+        Py_DECREF(item_to_set);
+        item_to_set = custom_preset;
+        Py_INCREF(item_to_set);
+    }
+
+    int same_active_item = active_preset_item == Py_None ? 0 : setting_visibility_model_items_have_same_id(active_preset_item, item_to_set);
+    if (same_active_item < 0)
+    {
+        Py_DECREF(item_to_set);
+        Py_DECREF(matching_preset_item);
+        Py_DECREF(custom_preset);
+        Py_DECREF(active_preset_item);
+        Py_DECREF(items);
+        return -1;
+    }
+
+    if (active_preset_item == Py_None || same_active_item == 0)
+    {
+        if (PyObject_SetAttrString(model, "_active_preset_item", item_to_set) < 0)
+        {
+            Py_DECREF(item_to_set);
+            Py_DECREF(matching_preset_item);
+            Py_DECREF(custom_preset);
+            Py_DECREF(active_preset_item);
+            Py_DECREF(items);
+            return -1;
+        }
+
+        PyObject* preset_id = PyObject_GetAttrString(item_to_set, "presetId");
+        PyObject* set_active = preset_id != nullptr ? PyObject_CallMethod(preferences, "setValue", "sO", "cura/active_setting_visibility_preset", preset_id) : nullptr;
+        Py_XDECREF(preset_id);
+        if (set_active == nullptr)
+        {
+            Py_DECREF(item_to_set);
+            Py_DECREF(matching_preset_item);
+            Py_DECREF(custom_preset);
+            Py_DECREF(active_preset_item);
+            Py_DECREF(items);
+            return -1;
+        }
+        Py_DECREF(set_active);
+
+        if (emit_changes && setting_visibility_model_emit_active_preset_changed(model) != 0)
+        {
+            Py_DECREF(item_to_set);
+            Py_DECREF(matching_preset_item);
+            Py_DECREF(custom_preset);
+            Py_DECREF(active_preset_item);
+            Py_DECREF(items);
+            return -1;
+        }
+    }
+
+    Py_DECREF(item_to_set);
+    Py_DECREF(matching_preset_item);
+    Py_DECREF(custom_preset);
+    Py_DECREF(active_preset_item);
+    Py_DECREF(items);
+    return 0;
+}
+
+PyObject* setting_visibility_model_initialize(PyObject*, PyObject* args)
+{
+    PyObject* model = nullptr;
+    PyObject* preferences = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:setting_visibility_model_initialize", &model, &preferences))
+    {
+        return nullptr;
+    }
+
+    PyObject* resource_type_owner = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* resources_type = import_attr("UM.Resources", "Resources");
+    PyObject* preset_class = import_attr("cura.Settings.SettingVisibilityPreset", "SettingVisibilityPreset");
+    PyObject* custom_preset = preset_class != nullptr ? PyObject_GetAttrString(model, "_custom_preset") : nullptr;
+    if (resource_type_owner == nullptr || resources_type == nullptr || preset_class == nullptr || custom_preset == nullptr)
+    {
+        Py_XDECREF(custom_preset);
+        Py_XDECREF(preset_class);
+        Py_XDECREF(resources_type);
+        Py_XDECREF(resource_type_owner);
+        return nullptr;
+    }
+
+    PyObject* resource_types = PyObject_GetAttrString(resource_type_owner, "ResourceTypes");
+    PyObject* visibility_resource_type = resource_types != nullptr ? PyObject_GetAttrString(resource_types, "SettingVisibilityPreset") : nullptr;
+    PyObject* resource_paths = visibility_resource_type != nullptr ? PyObject_CallMethod(resources_type, "getAllResourcesOfType", "O", visibility_resource_type) : nullptr;
+    PyObject* application = PyObject_CallMethod(resource_type_owner, "getInstance", nullptr);
+    PyObject* machine_manager = application != nullptr ? PyObject_CallMethod(application, "getMachineManager", nullptr) : nullptr;
+    PyObject* all_setting_keys = machine_manager != nullptr ? PyObject_CallMethod(machine_manager, "getAllSettingKeys", nullptr) : nullptr;
+    Py_XDECREF(machine_manager);
+    Py_XDECREF(application);
+    Py_XDECREF(visibility_resource_type);
+    Py_XDECREF(resource_types);
+    Py_DECREF(resources_type);
+    Py_DECREF(resource_type_owner);
+    if (resource_paths == nullptr || all_setting_keys == nullptr)
+    {
+        Py_XDECREF(all_setting_keys);
+        Py_XDECREF(resource_paths);
+        Py_DECREF(custom_preset);
+        Py_DECREF(preset_class);
+        return nullptr;
+    }
+
+    PyObject* build_args = PyTuple_Pack(4, resource_paths, preset_class, custom_preset, all_setting_keys);
+    Py_DECREF(all_setting_keys);
+    Py_DECREF(resource_paths);
+    Py_DECREF(custom_preset);
+    Py_DECREF(preset_class);
+    if (build_args == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* items = build_visibility_presets(nullptr, build_args);
+    Py_DECREF(build_args);
+    if (items == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* set_items_result = PyObject_CallMethod(model, "setItems", "O", items);
+    if (set_items_result == nullptr)
+    {
+        Py_DECREF(items);
+        return nullptr;
+    }
+    Py_DECREF(set_items_result);
+
+    PyObject* basic_item = setting_visibility_model_find_preset(items, "basic");
+    PyObject* basic_visible_settings = nullptr;
+    if (basic_item == nullptr)
+    {
+        Py_DECREF(items);
+        return nullptr;
+    }
+    if (basic_item == Py_None)
+    {
+        if (call_logger_log("w", "Unable to find the basic visibility preset.") != 0)
+        {
+            Py_DECREF(basic_item);
+            Py_DECREF(items);
+            return nullptr;
+        }
+        basic_visible_settings = PyUnicode_FromString("");
+    }
+    else
+    {
+        basic_visible_settings = setting_visibility_model_settings_string(basic_item);
+    }
+    Py_DECREF(basic_item);
+    if (basic_visible_settings == nullptr)
+    {
+        Py_DECREF(items);
+        return nullptr;
+    }
+
+    PyObject* add_active_preference = PyObject_CallMethod(preferences, "addPreference", "ss", "cura/active_setting_visibility_preset", "basic");
+    PyObject* add_custom_preference = add_active_preference != nullptr ? PyObject_CallMethod(preferences, "addPreference", "sO", "cura/custom_visible_settings", basic_visible_settings) : nullptr;
+    Py_DECREF(basic_visible_settings);
+    if (add_active_preference == nullptr || add_custom_preference == nullptr)
+    {
+        Py_XDECREF(add_custom_preference);
+        Py_XDECREF(add_active_preference);
+        Py_DECREF(items);
+        return nullptr;
+    }
+    Py_DECREF(add_custom_preference);
+    Py_DECREF(add_active_preference);
+
+    PyObject* active_preset_id = PyObject_CallMethod(preferences, "getValue", "s", "cura/active_setting_visibility_preset");
+    PyObject* active_find_args = active_preset_id != nullptr ? PyTuple_Pack(2, items, active_preset_id) : nullptr;
+    PyObject* active_preset_item = active_find_args != nullptr ? find_visibility_preset_by_id(nullptr, active_find_args) : nullptr;
+    Py_XDECREF(active_find_args);
+    Py_XDECREF(active_preset_id);
+    if (active_preset_item == nullptr)
+    {
+        Py_DECREF(items);
+        return nullptr;
+    }
+    if (PyObject_SetAttrString(model, "_active_preset_item", active_preset_item) < 0)
+    {
+        Py_DECREF(active_preset_item);
+        Py_DECREF(items);
+        return nullptr;
+    }
+    Py_DECREF(active_preset_item);
+
+    PyObject* visible_settings = PyObject_CallMethod(preferences, "getValue", "s", "general/visible_settings");
+    if (visible_settings == nullptr)
+    {
+        Py_DECREF(items);
+        return nullptr;
+    }
+    const int has_visible_settings = PyObject_IsTrue(visible_settings);
+    if (has_visible_settings < 0)
+    {
+        Py_DECREF(visible_settings);
+        Py_DECREF(items);
+        return nullptr;
+    }
+    if (has_visible_settings == 0)
+    {
+        PyObject* current_active_preset = PyObject_GetAttrString(model, "_active_preset_item");
+        PyObject* new_visible_settings = current_active_preset != nullptr && current_active_preset != Py_None ?
+            setting_visibility_model_settings_string(current_active_preset) : PyUnicode_FromString("");
+        Py_XDECREF(current_active_preset);
+        if (new_visible_settings == nullptr)
+        {
+            Py_DECREF(visible_settings);
+            Py_DECREF(items);
+            return nullptr;
+        }
+        PyObject* set_visible = PyObject_CallMethod(preferences, "setValue", "sO", "general/visible_settings", new_visible_settings);
+        Py_DECREF(new_visible_settings);
+        if (set_visible == nullptr)
+        {
+            Py_DECREF(visible_settings);
+            Py_DECREF(items);
+            return nullptr;
+        }
+        Py_DECREF(set_visible);
+    }
+    else if (setting_visibility_model_sync_active_item(model, preferences, visible_settings, false) != 0)
+    {
+        Py_DECREF(visible_settings);
+        Py_DECREF(items);
+        return nullptr;
+    }
+
+    Py_DECREF(visible_settings);
+    Py_DECREF(items);
+    Py_RETURN_NONE;
+}
+
+PyObject* setting_visibility_model_set_active_preset(PyObject*, PyObject* args)
+{
+    PyObject* model = nullptr;
+    PyObject* preset_id = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:setting_visibility_model_set_active_preset", &model, &preset_id))
+    {
+        return nullptr;
+    }
+
+    PyObject* active_preset_item = PyObject_GetAttrString(model, "_active_preset_item");
+    PyObject* items = active_preset_item != nullptr ? PyObject_GetAttrString(model, "_items") : nullptr;
+    PyObject* preferences = items != nullptr ? PyObject_GetAttrString(model, "_preferences") : nullptr;
+    if (active_preset_item == nullptr || items == nullptr || preferences == nullptr)
+    {
+        Py_XDECREF(preferences);
+        Py_XDECREF(items);
+        Py_XDECREF(active_preset_item);
+        return nullptr;
+    }
+
+    if (active_preset_item != Py_None)
+    {
+        PyObject* active_preset_id = PyObject_GetAttrString(active_preset_item, "presetId");
+        const int same_preset = active_preset_id != nullptr ? PyObject_RichCompareBool(preset_id, active_preset_id, Py_EQ) : -1;
+        Py_XDECREF(active_preset_id);
+        if (same_preset < 0)
+        {
+            Py_DECREF(preferences);
+            Py_DECREF(items);
+            Py_DECREF(active_preset_item);
+            return nullptr;
+        }
+        if (same_preset == 1)
+        {
+            if (call_logger_log("d", "Same setting visibility preset [%s] selected, do nothing.", preset_id) != 0)
+            {
+                Py_DECREF(preferences);
+                Py_DECREF(items);
+                Py_DECREF(active_preset_item);
+                return nullptr;
+            }
+            Py_DECREF(preferences);
+            Py_DECREF(items);
+            Py_DECREF(active_preset_item);
+            Py_RETURN_NONE;
+        }
+    }
+
+    PyObject* preset_find_args = PyTuple_Pack(2, items, preset_id);
+    PyObject* preset_item = preset_find_args != nullptr ? find_visibility_preset_by_id(nullptr, preset_find_args) : nullptr;
+    Py_XDECREF(preset_find_args);
+    if (preset_item == nullptr)
+    {
+        Py_DECREF(preferences);
+        Py_DECREF(items);
+        Py_DECREF(active_preset_item);
+        return nullptr;
+    }
+    if (preset_item == Py_None)
+    {
+        if (call_logger_log("w", "Tried to set active preset to unknown id [%s]", preset_id) != 0)
+        {
+            Py_DECREF(preset_item);
+            Py_DECREF(preferences);
+            Py_DECREF(items);
+            Py_DECREF(active_preset_item);
+            return nullptr;
+        }
+        Py_DECREF(preset_item);
+        Py_DECREF(preferences);
+        Py_DECREF(items);
+        Py_DECREF(active_preset_item);
+        Py_RETURN_NONE;
+    }
+
+    const int active_is_custom = setting_visibility_model_item_matches_id(active_preset_item, "custom");
+    const int target_is_custom = PyUnicode_CompareWithASCIIString(preset_id, "custom") == 0 ? 1 : 0;
+    if (active_is_custom < 0)
+    {
+        Py_DECREF(preset_item);
+        Py_DECREF(preferences);
+        Py_DECREF(items);
+        Py_DECREF(active_preset_item);
+        return nullptr;
+    }
+    const bool need_to_save_to_custom = active_preset_item == Py_None || (active_is_custom == 1 && target_is_custom == 0);
+    if (need_to_save_to_custom)
+    {
+        PyObject* current_visibility_string = PyObject_CallMethod(preferences, "getValue", "s", "general/visible_settings");
+        if (current_visibility_string == nullptr)
+        {
+            Py_DECREF(preset_item);
+            Py_DECREF(preferences);
+            Py_DECREF(items);
+            Py_DECREF(active_preset_item);
+            return nullptr;
+        }
+        const int has_current_visibility = PyObject_IsTrue(current_visibility_string);
+        if (has_current_visibility < 0)
+        {
+            Py_DECREF(current_visibility_string);
+            Py_DECREF(preset_item);
+            Py_DECREF(preferences);
+            Py_DECREF(items);
+            Py_DECREF(active_preset_item);
+            return nullptr;
+        }
+        if (has_current_visibility == 1)
+        {
+            PyObject* save_custom = PyObject_CallMethod(preferences, "setValue", "sO", "cura/custom_visible_settings", current_visibility_string);
+            if (save_custom == nullptr)
+            {
+                Py_DECREF(current_visibility_string);
+                Py_DECREF(preset_item);
+                Py_DECREF(preferences);
+                Py_DECREF(items);
+                Py_DECREF(active_preset_item);
+                return nullptr;
+            }
+            Py_DECREF(save_custom);
+        }
+        Py_DECREF(current_visibility_string);
+    }
+
+    PyObject* new_visibility_string = setting_visibility_model_settings_string(preset_item);
+    if (new_visibility_string == nullptr)
+    {
+        Py_DECREF(preset_item);
+        Py_DECREF(preferences);
+        Py_DECREF(items);
+        Py_DECREF(active_preset_item);
+        return nullptr;
+    }
+    if (target_is_custom == 1)
+    {
+        Py_DECREF(new_visibility_string);
+        new_visibility_string = PyObject_CallMethod(preferences, "getValue", "s", "cura/custom_visible_settings");
+        if (new_visibility_string == nullptr)
+        {
+            Py_DECREF(preset_item);
+            Py_DECREF(preferences);
+            Py_DECREF(items);
+            Py_DECREF(active_preset_item);
+            return nullptr;
+        }
+        if (new_visibility_string == Py_None)
+        {
+            Py_DECREF(new_visibility_string);
+            new_visibility_string = PyObject_CallMethod(preferences, "getValue", "s", "general/visible_settings");
+            if (new_visibility_string == nullptr)
+            {
+                Py_DECREF(preset_item);
+                Py_DECREF(preferences);
+                Py_DECREF(items);
+                Py_DECREF(active_preset_item);
+                return nullptr;
+            }
+        }
+    }
+
+    PyObject* set_visible_settings = PyObject_CallMethod(preferences, "setValue", "sO", "general/visible_settings", new_visibility_string);
+    PyObject* set_active_preset = set_visible_settings != nullptr ? PyObject_CallMethod(preferences, "setValue", "sO", "cura/active_setting_visibility_preset", preset_id) : nullptr;
+    Py_DECREF(new_visibility_string);
+    if (set_visible_settings == nullptr || set_active_preset == nullptr)
+    {
+        Py_XDECREF(set_active_preset);
+        Py_XDECREF(set_visible_settings);
+        Py_DECREF(preset_item);
+        Py_DECREF(preferences);
+        Py_DECREF(items);
+        Py_DECREF(active_preset_item);
+        return nullptr;
+    }
+    Py_DECREF(set_active_preset);
+    Py_DECREF(set_visible_settings);
+
+    if (PyObject_SetAttrString(model, "_active_preset_item", preset_item) < 0 ||
+        setting_visibility_model_emit_active_preset_changed(model) != 0)
+    {
+        Py_DECREF(preset_item);
+        Py_DECREF(preferences);
+        Py_DECREF(items);
+        Py_DECREF(active_preset_item);
+        return nullptr;
+    }
+
+    Py_DECREF(preset_item);
+    Py_DECREF(preferences);
+    Py_DECREF(items);
+    Py_DECREF(active_preset_item);
+    Py_RETURN_NONE;
+}
+
+PyObject* setting_visibility_model_on_preferences_changed(PyObject*, PyObject* args)
+{
+    PyObject* model = nullptr;
+    PyObject* name = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:setting_visibility_model_on_preferences_changed", &model, &name))
+    {
+        return nullptr;
+    }
+    if (PyUnicode_CompareWithASCIIString(name, "general/visible_settings") != 0)
+    {
+        Py_RETURN_NONE;
+    }
+
+    PyObject* preferences = PyObject_GetAttrString(model, "_preferences");
+    if (preferences == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* visibility_string = PyObject_CallMethod(preferences, "getValue", "s", "general/visible_settings");
+    if (visibility_string == nullptr)
+    {
+        Py_DECREF(preferences);
+        return nullptr;
+    }
+    const int result = setting_visibility_model_sync_active_item(model, preferences, visibility_string, true);
+    Py_DECREF(visibility_string);
+    Py_DECREF(preferences);
+    if (result != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+

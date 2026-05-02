@@ -15,6 +15,9 @@ namespace native {
 
 void registerTreeNodes(py::module_& m)
 {
+    m.def("emitMaterialChangedForLoadedMachines", &cura::native::emitMaterialChangedForLoadedMachines,
+        py::arg("machines_mapping"), py::arg("emitter"), py::arg("container"));
+
     // Expose MachineNode
     py::class_<cura::native::MachineNode>(m, "MachineNode")
         .def(py::init<>())
@@ -300,6 +303,93 @@ bool metadata_entry_bool(py::object metadata_owner, const char* key, bool fallba
         return parsed == "true" || parsed == "1" || parsed == "yes";
     }
     return py::cast<bool>(value);
+}
+
+void emitMaterialChangedForLoadedMachines(py::object machines_mapping, py::object emitter, py::object container)
+{
+    py::gil_scoped_acquire gil;
+
+    auto safe_metadata_entry_string = [](py::object metadata_owner, const char* key) -> std::string
+    {
+        if (metadata_owner.is_none())
+        {
+            return {};
+        }
+        py::object value = metadata_owner.attr("getMetaDataEntry")(key);
+        if (value.is_none() || !py::isinstance<py::str>(value))
+        {
+            return {};
+        }
+        return py::cast<std::string>(value);
+    };
+
+    if (safe_metadata_entry_string(container, "type") != "material")
+    {
+        return;
+    }
+
+    const std::string material_definition = safe_metadata_entry_string(container, "definition");
+    const std::string material_variant_name = safe_metadata_entry_string(container, "variant_name");
+    const std::string base_file = safe_metadata_entry_string(container, "base_file");
+    py::object simple_namespace = py::module_::import("types").attr("SimpleNamespace");
+    py::object machine_values = machines_mapping.attr("values")();
+
+    for (py::handle machine_handle : machine_values)
+    {
+        py::object machine_node = py::reinterpret_borrow<py::object>(machine_handle);
+        const std::string machine_container_id = py::cast<std::string>(machine_node.attr("container_id"));
+        if (material_definition != "fdmprinter" && material_definition != machine_container_id)
+        {
+            continue;
+        }
+
+        py::dict variants = py::reinterpret_borrow<py::dict>(machine_node.attr("variants"));
+        std::vector<py::object> variant_nodes;
+        if (py::cast<bool>(machine_node.attr("has_variants")))
+        {
+            if (!material_variant_name.empty())
+            {
+                const py::str variant_key(material_variant_name);
+                if (variants.contains(variant_key))
+                {
+                    variant_nodes.push_back(py::reinterpret_borrow<py::object>(variants[variant_key]));
+                }
+            }
+            else
+            {
+                variant_nodes.reserve(py::len(variants));
+                for (py::handle variant_handle : variants.attr("values")())
+                {
+                    variant_nodes.push_back(py::reinterpret_borrow<py::object>(variant_handle));
+                }
+            }
+        }
+        else
+        {
+            const py::str empty_variant_key("empty");
+            if (variants.contains(empty_variant_key))
+            {
+                variant_nodes.push_back(py::reinterpret_borrow<py::object>(variants[empty_variant_key]));
+            }
+        }
+
+        for (const py::object& variant_node : variant_nodes)
+        {
+            py::dict materials = py::reinterpret_borrow<py::dict>(variant_node.attr("materials"));
+            const py::str base_file_key(base_file);
+            if (materials.contains(base_file_key))
+            {
+                emitter(py::reinterpret_borrow<py::object>(materials[base_file_key]));
+                continue;
+            }
+
+            py::object machine_proxy = simple_namespace(py::arg("container_id") = machine_container_id);
+            py::object variant_proxy = simple_namespace(
+                py::arg("container_id") = py::cast<std::string>(variant_node.attr("container_id")),
+                py::arg("machine") = machine_proxy);
+            emitter(simple_namespace(py::arg("variant") = variant_proxy));
+        }
+    }
 }
 
 void reset_machine_node(MachineNode* machine_node)

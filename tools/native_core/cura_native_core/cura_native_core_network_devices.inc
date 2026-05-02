@@ -146,6 +146,378 @@ PyObject* start_network_discovery_now(PyObject*, PyObject* args)
     Py_RETURN_TRUE;
 }
 
+PyObject* um3_output_device_plugin_initialize(PyObject*, PyObject* args)
+{
+    PyObject* plugin = nullptr;
+    if (!PyArg_ParseTuple(args, "O:um3_output_device_plugin_initialize", &plugin))
+    {
+        return nullptr;
+    }
+
+    PyObject* plugin_module = PyImport_ImportModule("plugins.UM3NetworkPrinting.src.UM3OutputDevicePlugin");
+    if (plugin_module == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* local_manager_type = PyObject_GetAttrString(plugin_module, "LocalClusterOutputDeviceManager");
+    PyObject* cloud_manager_type = local_manager_type != nullptr ? PyObject_GetAttrString(plugin_module, "CloudOutputDeviceManager") : nullptr;
+    PyObject* cura_application_type = cloud_manager_type != nullptr ? PyObject_GetAttrString(plugin_module, "CuraApplication") : nullptr;
+    Py_DECREF(plugin_module);
+    if (local_manager_type == nullptr || cloud_manager_type == nullptr || cura_application_type == nullptr)
+    {
+        Py_XDECREF(cura_application_type);
+        Py_XDECREF(cloud_manager_type);
+        Py_XDECREF(local_manager_type);
+        return nullptr;
+    }
+
+    PyObject* local_manager = PyObject_CallNoArgs(local_manager_type);
+    PyObject* cloud_manager = local_manager != nullptr ? PyObject_CallNoArgs(cloud_manager_type) : nullptr;
+    Py_DECREF(cloud_manager_type);
+    Py_DECREF(local_manager_type);
+    if (local_manager == nullptr || cloud_manager == nullptr)
+    {
+        Py_DECREF(cura_application_type);
+        Py_XDECREF(cloud_manager);
+        Py_XDECREF(local_manager);
+        return nullptr;
+    }
+
+    PyObject* native_state = create_network_discovery_state(nullptr, nullptr);
+    if (native_state == nullptr)
+    {
+        Py_DECREF(cura_application_type);
+        Py_DECREF(cloud_manager);
+        Py_DECREF(local_manager);
+        return nullptr;
+    }
+
+    if (PyObject_SetAttrString(plugin, "_network_output_device_manager", local_manager) < 0 ||
+        PyObject_SetAttrString(plugin, "_cloud_output_device_manager", cloud_manager) < 0 ||
+        PyObject_SetAttrString(plugin, "_native_discovery_state", native_state) < 0)
+    {
+        Py_DECREF(cura_application_type);
+        Py_DECREF(native_state);
+        Py_DECREF(cloud_manager);
+        Py_DECREF(local_manager);
+        return nullptr;
+    }
+    Py_DECREF(native_state);
+
+    PyObject* local_signal = PyObject_GetAttrString(local_manager, "discoveredDevicesChanged");
+    PyObject* discovered_devices_changed = local_signal != nullptr ? PyObject_GetAttrString(plugin, "discoveredDevicesChanged") : nullptr;
+    PyObject* connect_signal = discovered_devices_changed != nullptr ? PyObject_CallMethod(local_signal, "connect", "O", discovered_devices_changed) : nullptr;
+    Py_XDECREF(discovered_devices_changed);
+    Py_XDECREF(local_signal);
+    if (connect_signal == nullptr)
+    {
+        Py_DECREF(cura_application_type);
+        Py_DECREF(cloud_manager);
+        Py_DECREF(local_manager);
+        return nullptr;
+    }
+    Py_DECREF(connect_signal);
+
+    PyObject* application = PyObject_CallMethod(cura_application_type, "getInstance", nullptr);
+    Py_DECREF(cura_application_type);
+    if (application == nullptr)
+    {
+        Py_DECREF(cloud_manager);
+        Py_DECREF(local_manager);
+        return nullptr;
+    }
+
+    PyObject* global_stack_changed = PyObject_GetAttrString(application, "globalContainerStackChanged");
+    PyObject* refresh_connections = global_stack_changed != nullptr ? PyObject_GetAttrString(plugin, "refreshConnections") : nullptr;
+    PyObject* connect_refresh = refresh_connections != nullptr ? PyObject_CallMethod(global_stack_changed, "connect", "O", refresh_connections) : nullptr;
+    Py_XDECREF(refresh_connections);
+    Py_XDECREF(global_stack_changed);
+    Py_DECREF(application);
+    Py_DECREF(cloud_manager);
+    Py_DECREF(local_manager);
+    if (connect_refresh == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(connect_refresh);
+    Py_RETURN_NONE;
+}
+
+PyObject* um3_output_device_plugin_start(PyObject*, PyObject* args)
+{
+    PyObject* plugin = nullptr;
+    if (!PyArg_ParseTuple(args, "O:um3_output_device_plugin_start", &plugin))
+    {
+        return nullptr;
+    }
+
+    PyObject* plugin_module = PyImport_ImportModule("plugins.UM3NetworkPrinting.src.UM3OutputDevicePlugin");
+    PyObject* cura_application_type = plugin_module != nullptr ? PyObject_GetAttrString(plugin_module, "CuraApplication") : nullptr;
+    Py_XDECREF(plugin_module);
+    PyObject* application = cura_application_type != nullptr ? PyObject_CallMethod(cura_application_type, "getInstance", nullptr) : nullptr;
+    Py_XDECREF(cura_application_type);
+    PyObject* state = application != nullptr ? PyObject_GetAttrString(plugin, "_native_discovery_state") : nullptr;
+    PyObject* callback = state != nullptr ? PyObject_GetAttrString(plugin, "_startDiscoveryAfterStartup") : nullptr;
+    if (application == nullptr || state == nullptr || callback == nullptr)
+    {
+        Py_XDECREF(callback);
+        Py_XDECREF(state);
+        Py_XDECREF(application);
+        return nullptr;
+    }
+
+    PyObject* helper_args = PyTuple_Pack(3, state, application, callback);
+    Py_DECREF(callback);
+    Py_DECREF(state);
+    Py_DECREF(application);
+    if (helper_args == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* result = request_network_discovery_start(nullptr, helper_args);
+    Py_DECREF(helper_args);
+    return result;
+}
+
+PyObject* um3_output_device_plugin_run_deferred_start(PyObject*, PyObject* args)
+{
+    PyObject* plugin = nullptr;
+    if (!PyArg_ParseTuple(args, "O:um3_output_device_plugin_run_deferred_start", &plugin))
+    {
+        return nullptr;
+    }
+
+    PyObject* state = PyObject_GetAttrString(plugin, "_native_discovery_state");
+    PyObject* local_manager = state != nullptr ? PyObject_GetAttrString(plugin, "_network_output_device_manager") : nullptr;
+    PyObject* cloud_manager = local_manager != nullptr ? PyObject_GetAttrString(plugin, "_cloud_output_device_manager") : nullptr;
+    PyObject* local_start = local_manager != nullptr ? PyObject_GetAttrString(local_manager, "start") : nullptr;
+    PyObject* cloud_start = cloud_manager != nullptr ? PyObject_GetAttrString(cloud_manager, "start") : nullptr;
+    if (state == nullptr || local_start == nullptr || cloud_start == nullptr)
+    {
+        Py_XDECREF(cloud_start);
+        Py_XDECREF(local_start);
+        Py_XDECREF(cloud_manager);
+        Py_XDECREF(local_manager);
+        Py_XDECREF(state);
+        return nullptr;
+    }
+
+    PyObject* helper_args = PyTuple_Pack(3, state, local_start, cloud_start);
+    Py_DECREF(cloud_start);
+    Py_DECREF(local_start);
+    Py_DECREF(cloud_manager);
+    Py_DECREF(local_manager);
+    Py_DECREF(state);
+    if (helper_args == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* result = run_network_discovery_deferred_start(nullptr, helper_args);
+    Py_DECREF(helper_args);
+    return result;
+}
+
+PyObject* um3_output_device_plugin_stop(PyObject*, PyObject* args)
+{
+    PyObject* plugin = nullptr;
+    if (!PyArg_ParseTuple(args, "O:um3_output_device_plugin_stop", &plugin))
+    {
+        return nullptr;
+    }
+
+    PyObject* state = PyObject_GetAttrString(plugin, "_native_discovery_state");
+    PyObject* local_manager = state != nullptr ? PyObject_GetAttrString(plugin, "_network_output_device_manager") : nullptr;
+    PyObject* cloud_manager = local_manager != nullptr ? PyObject_GetAttrString(plugin, "_cloud_output_device_manager") : nullptr;
+    PyObject* local_stop = local_manager != nullptr ? PyObject_GetAttrString(local_manager, "stop") : nullptr;
+    PyObject* cloud_stop = cloud_manager != nullptr ? PyObject_GetAttrString(cloud_manager, "stop") : nullptr;
+    if (state == nullptr || local_stop == nullptr || cloud_stop == nullptr)
+    {
+        Py_XDECREF(cloud_stop);
+        Py_XDECREF(local_stop);
+        Py_XDECREF(cloud_manager);
+        Py_XDECREF(local_manager);
+        Py_XDECREF(state);
+        return nullptr;
+    }
+
+    PyObject* helper_args = PyTuple_Pack(3, state, local_stop, cloud_stop);
+    Py_DECREF(cloud_stop);
+    Py_DECREF(local_stop);
+    Py_DECREF(cloud_manager);
+    Py_DECREF(local_manager);
+    Py_DECREF(state);
+    if (helper_args == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* result = stop_network_discovery(nullptr, helper_args);
+    Py_DECREF(helper_args);
+    return result;
+}
+
+PyObject* um3_output_device_plugin_start_discovery(PyObject*, PyObject* args)
+{
+    PyObject* plugin = nullptr;
+    if (!PyArg_ParseTuple(args, "O:um3_output_device_plugin_start_discovery", &plugin))
+    {
+        return nullptr;
+    }
+
+    PyObject* state = PyObject_GetAttrString(plugin, "_native_discovery_state");
+    PyObject* local_manager = state != nullptr ? PyObject_GetAttrString(plugin, "_network_output_device_manager") : nullptr;
+    PyObject* cloud_manager = local_manager != nullptr ? PyObject_GetAttrString(plugin, "_cloud_output_device_manager") : nullptr;
+    PyObject* local_start_discovery = local_manager != nullptr ? PyObject_GetAttrString(local_manager, "startDiscovery") : nullptr;
+    PyObject* local_start = local_manager != nullptr ? PyObject_GetAttrString(local_manager, "start") : nullptr;
+    PyObject* cloud_start = cloud_manager != nullptr ? PyObject_GetAttrString(cloud_manager, "start") : nullptr;
+    if (state == nullptr || local_start_discovery == nullptr || local_start == nullptr || cloud_start == nullptr)
+    {
+        Py_XDECREF(cloud_start);
+        Py_XDECREF(local_start);
+        Py_XDECREF(local_start_discovery);
+        Py_XDECREF(cloud_manager);
+        Py_XDECREF(local_manager);
+        Py_XDECREF(state);
+        return nullptr;
+    }
+
+    PyObject* helper_args = PyTuple_Pack(4, state, local_start_discovery, local_start, cloud_start);
+    Py_DECREF(cloud_start);
+    Py_DECREF(local_start);
+    Py_DECREF(local_start_discovery);
+    Py_DECREF(cloud_manager);
+    Py_DECREF(local_manager);
+    Py_DECREF(state);
+    if (helper_args == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* result = start_network_discovery_now(nullptr, helper_args);
+    Py_DECREF(helper_args);
+    return result;
+}
+
+PyObject* um3_output_device_plugin_refresh_connections(PyObject*, PyObject* args)
+{
+    PyObject* plugin = nullptr;
+    if (!PyArg_ParseTuple(args, "O:um3_output_device_plugin_refresh_connections", &plugin))
+    {
+        return nullptr;
+    }
+
+    PyObject* local_manager = PyObject_GetAttrString(plugin, "_network_output_device_manager");
+    PyObject* cloud_manager = local_manager != nullptr ? PyObject_GetAttrString(plugin, "_cloud_output_device_manager") : nullptr;
+    PyObject* local_result = local_manager != nullptr ? PyObject_CallMethod(local_manager, "refreshConnections", nullptr) : nullptr;
+    PyObject* cloud_result = cloud_manager != nullptr ? PyObject_CallMethod(cloud_manager, "refreshConnections", nullptr) : nullptr;
+    Py_XDECREF(cloud_manager);
+    Py_XDECREF(local_manager);
+    if (local_result == nullptr || cloud_result == nullptr)
+    {
+        Py_XDECREF(cloud_result);
+        Py_XDECREF(local_result);
+        return nullptr;
+    }
+    Py_DECREF(cloud_result);
+    Py_DECREF(local_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* um3_output_device_plugin_add_manual_device(PyObject*, PyObject* args)
+{
+    PyObject* plugin = nullptr;
+    PyObject* address = nullptr;
+    PyObject* callback = Py_None;
+    if (!PyArg_ParseTuple(args, "OO|O:um3_output_device_plugin_add_manual_device", &plugin, &address, &callback))
+    {
+        return nullptr;
+    }
+
+    PyObject* local_manager = PyObject_GetAttrString(plugin, "_network_output_device_manager");
+    PyObject* result = nullptr;
+    if (local_manager != nullptr)
+    {
+        result = callback == Py_None
+            ? PyObject_CallMethod(local_manager, "addManualDevice", "O", address)
+            : PyObject_CallMethod(local_manager, "addManualDevice", "OO", address, callback);
+    }
+    Py_XDECREF(local_manager);
+    if (result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(result);
+    Py_RETURN_NONE;
+}
+
+PyObject* um3_output_device_plugin_remove_manual_device(PyObject*, PyObject* args)
+{
+    PyObject* plugin = nullptr;
+    PyObject* key = nullptr;
+    PyObject* address = Py_None;
+    if (!PyArg_ParseTuple(args, "OO|O:um3_output_device_plugin_remove_manual_device", &plugin, &key, &address))
+    {
+        return nullptr;
+    }
+
+    PyObject* local_manager = PyObject_GetAttrString(plugin, "_network_output_device_manager");
+    PyObject* result = nullptr;
+    if (local_manager != nullptr)
+    {
+        result = address == Py_None
+            ? PyObject_CallMethod(local_manager, "removeManualDevice", "O", key)
+            : PyObject_CallMethod(local_manager, "removeManualDevice", "OO", key, address);
+    }
+    Py_XDECREF(local_manager);
+    if (result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(result);
+    Py_RETURN_NONE;
+}
+
+PyObject* um3_output_device_plugin_get_discovered_devices(PyObject*, PyObject* args)
+{
+    PyObject* plugin = nullptr;
+    if (!PyArg_ParseTuple(args, "O:um3_output_device_plugin_get_discovered_devices", &plugin))
+    {
+        return nullptr;
+    }
+
+    PyObject* local_manager = PyObject_GetAttrString(plugin, "_network_output_device_manager");
+    if (local_manager == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* result = PyObject_CallMethod(local_manager, "getDiscoveredDevices", nullptr);
+    Py_DECREF(local_manager);
+    return result;
+}
+
+PyObject* um3_output_device_plugin_associate_active_machine_with_printer_device(PyObject*, PyObject* args)
+{
+    PyObject* plugin = nullptr;
+    PyObject* device = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:um3_output_device_plugin_associate_active_machine_with_printer_device", &plugin, &device))
+    {
+        return nullptr;
+    }
+
+    PyObject* local_manager = PyObject_GetAttrString(plugin, "_network_output_device_manager");
+    if (local_manager == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* result = PyObject_CallMethod(local_manager, "associateActiveMachineWithPrinterDevice", "O", device);
+    Py_DECREF(local_manager);
+    if (result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(result);
+    Py_RETURN_NONE;
+}
+
 PyObject* zero_conf_client_module_attr(const char* attr_name)
 {
     return import_attr("plugins.UM3NetworkPrinting.src.Network.ZeroConfClient", attr_name);

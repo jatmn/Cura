@@ -9,7 +9,6 @@ from cura.Machines.MachineNode import MachineNode
 from cura.Settings.GlobalStack import GlobalStack  # To listen only to global stacks being added.
 
 from typing import Dict, List, Optional, TYPE_CHECKING
-from types import SimpleNamespace
 import time
 
 if TYPE_CHECKING:
@@ -84,37 +83,7 @@ class ContainerTree:
         self.machines.clear()
 
     def _notifyMaterialChanged(self, container) -> None:
-        if container.getMetaDataEntry("type") != "material":
-            return
-
-        material_definition = container.getMetaDataEntry("definition")
-        material_variant_name = container.getMetaDataEntry("variant_name")
-        base_file = container.getMetaDataEntry("base_file")
-
-        for machine_node in self.machines._machines.values():
-            if material_definition not in {"fdmprinter", machine_node.container_id}:
-                continue
-
-            if machine_node.has_variants:
-                if material_variant_name:
-                    variant_nodes = [machine_node.variants[material_variant_name]] if material_variant_name in machine_node.variants else []
-                else:
-                    variant_nodes = list(machine_node.variants.values())
-            else:
-                variant_node = machine_node.variants.get("empty")
-                variant_nodes = [variant_node] if variant_node else []
-
-            for variant_node in variant_nodes:
-                material_node = variant_node.materials.get(base_file)
-                if material_node is not None:
-                    self.materialsChanged.emit(material_node)
-                else:
-                    self.materialsChanged.emit(SimpleNamespace(
-                        variant = SimpleNamespace(
-                            container_id = variant_node.container_id,
-                            machine = SimpleNamespace(container_id = machine_node.container_id)
-                        )
-                    ))
+        _container_registry.emitMaterialChangedForLoadedMachines(self.machines._machines, self.materialsChanged.emit, container)
 
     def _onContainerAdded(self, container) -> None:
         self._notifyMaterialChanged(container)
