@@ -6548,6 +6548,519 @@ PyObject* start_backend_slice(PyObject*, PyObject* args)
     Py_RETURN_NONE;
 }
 
+PyObject* backend_append_gcode_layer(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    PyObject* message = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:backend_append_gcode_layer", &backend, &message))
+    {
+        return nullptr;
+    }
+
+    PyObject* scene = PyObject_GetAttrString(backend, "_scene");
+    PyObject* build_plate_number = PyObject_GetAttrString(backend, "_start_slice_job_build_plate");
+    if (scene == nullptr || build_plate_number == nullptr)
+    {
+        Py_XDECREF(scene);
+        Py_XDECREF(build_plate_number);
+        return nullptr;
+    }
+    PyObject* gcode_dict = PyObject_GetAttrString(scene, "gcode_dict");
+    PyObject* gcode_list = (gcode_dict != nullptr && PyDict_Check(gcode_dict))
+        ? PyDict_GetItemWithError(gcode_dict, build_plate_number)
+        : nullptr;
+    if (gcode_list == nullptr && PyErr_Occurred())
+    {
+        Py_XDECREF(gcode_dict);
+        Py_DECREF(build_plate_number);
+        Py_DECREF(scene);
+        return nullptr;
+    }
+    if (gcode_list != nullptr)
+    {
+        PyObject* data = PyObject_GetAttrString(message, "data");
+        PyObject* decoded = data != nullptr ? PyObject_CallMethod(data, "decode", "ss", "utf-8", "replace") : nullptr;
+        Py_XDECREF(data);
+        if (decoded == nullptr)
+        {
+            Py_XDECREF(gcode_dict);
+            Py_DECREF(build_plate_number);
+            Py_DECREF(scene);
+            return nullptr;
+        }
+        if (PyList_Append(gcode_list, decoded) != 0)
+        {
+            Py_DECREF(decoded);
+            Py_XDECREF(gcode_dict);
+            Py_DECREF(build_plate_number);
+            Py_DECREF(scene);
+            return nullptr;
+        }
+        Py_DECREF(decoded);
+    }
+    Py_XDECREF(gcode_dict);
+    Py_DECREF(build_plate_number);
+    Py_DECREF(scene);
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_prepend_gcode_prefix(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    PyObject* message = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:backend_prepend_gcode_prefix", &backend, &message))
+    {
+        return nullptr;
+    }
+
+    PyObject* scene = PyObject_GetAttrString(backend, "_scene");
+    PyObject* build_plate_number = PyObject_GetAttrString(backend, "_start_slice_job_build_plate");
+    if (scene == nullptr || build_plate_number == nullptr)
+    {
+        Py_XDECREF(scene);
+        Py_XDECREF(build_plate_number);
+        return nullptr;
+    }
+    PyObject* gcode_dict = PyObject_GetAttrString(scene, "gcode_dict");
+    PyObject* gcode_list = (gcode_dict != nullptr && PyDict_Check(gcode_dict))
+        ? PyDict_GetItemWithError(gcode_dict, build_plate_number)
+        : nullptr;
+    if (gcode_list == nullptr && PyErr_Occurred())
+    {
+        Py_XDECREF(gcode_dict);
+        Py_DECREF(build_plate_number);
+        Py_DECREF(scene);
+        return nullptr;
+    }
+    if (gcode_list != nullptr)
+    {
+        PyObject* data = PyObject_GetAttrString(message, "data");
+        PyObject* decoded = data != nullptr ? PyObject_CallMethod(data, "decode", "ss", "utf-8", "replace") : nullptr;
+        Py_XDECREF(data);
+        if (decoded == nullptr)
+        {
+            Py_XDECREF(gcode_dict);
+            Py_DECREF(build_plate_number);
+            Py_DECREF(scene);
+            return nullptr;
+        }
+        PyObject* insert_result = PyObject_CallMethod(gcode_list, "insert", "iO", 0, decoded);
+        Py_DECREF(decoded);
+        if (insert_result == nullptr)
+        {
+            Py_XDECREF(gcode_dict);
+            Py_DECREF(build_plate_number);
+            Py_DECREF(scene);
+            return nullptr;
+        }
+        Py_DECREF(insert_result);
+    }
+    Py_XDECREF(gcode_dict);
+    Py_DECREF(build_plate_number);
+    Py_DECREF(scene);
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_store_slice_uuid(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    PyObject* message = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:backend_store_slice_uuid", &backend, &message))
+    {
+        return nullptr;
+    }
+
+    PyObject* cura_application_class = import_attr("cura.CuraApplication", "CuraApplication");
+    if (cura_application_class == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* application = PyObject_CallMethod(cura_application_class, "getInstance", nullptr);
+    Py_DECREF(cura_application_class);
+    if (application == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* print_information = PyObject_CallMethod(application, "getPrintInformation", nullptr);
+    Py_DECREF(application);
+    if (print_information == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* slice_uuid = PyObject_GetAttrString(message, "slice_uuid");
+    if (slice_uuid == nullptr || PyObject_SetAttrString(print_information, "slice_uuid", slice_uuid) != 0)
+    {
+        Py_XDECREF(slice_uuid);
+        Py_DECREF(print_information);
+        return nullptr;
+    }
+    Py_DECREF(slice_uuid);
+    Py_DECREF(print_information);
+    Py_RETURN_NONE;
+}
+
+PyObject* handle_backend_slicing_finished(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    PyObject* message = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:handle_backend_slicing_finished", &backend, &message))
+    {
+        return nullptr;
+    }
+
+    PyObject* stop_plugins_result = PyObject_CallMethod(backend, "stopPlugins", nullptr);
+    if (stop_plugins_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(stop_plugins_result);
+    if (set_backend_state(backend, "Done") != 0)
+    {
+        return nullptr;
+    }
+
+    PyObject* processing_progress = PyObject_GetAttrString(backend, "processingProgress");
+    PyObject* progress_result = processing_progress != nullptr ? PyObject_CallMethod(processing_progress, "emit", "d", 1.0) : nullptr;
+    Py_XDECREF(processing_progress);
+    if (progress_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(progress_result);
+
+    const double end_time = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    PyObject* end_time_value = PyFloat_FromDouble(end_time);
+    if (end_time_value == nullptr || PyObject_SetAttrString(backend, "_time_end_slice", end_time_value) != 0)
+    {
+        Py_XDECREF(end_time_value);
+        return nullptr;
+    }
+    Py_DECREF(end_time_value);
+
+    PyObject* scene = PyObject_GetAttrString(backend, "_scene");
+    PyObject* build_plate_number = PyObject_GetAttrString(backend, "_start_slice_job_build_plate");
+    if (scene == nullptr || build_plate_number == nullptr)
+    {
+        Py_XDECREF(scene);
+        Py_XDECREF(build_plate_number);
+        return nullptr;
+    }
+    PyObject* gcode_dict = PyObject_GetAttrString(scene, "gcode_dict");
+    PyObject* gcode_list = (gcode_dict != nullptr && PyDict_Check(gcode_dict))
+        ? PyDict_GetItemWithError(gcode_dict, build_plate_number)
+        : nullptr;
+    if (gcode_list == nullptr && PyErr_Occurred())
+    {
+        Py_XDECREF(gcode_dict);
+        Py_DECREF(build_plate_number);
+        Py_DECREF(scene);
+        return nullptr;
+    }
+    PyObject* gcode_sequence = gcode_list != nullptr ? PySequence_Fast(gcode_list, "gcode list must be a sequence") : nullptr;
+    if (gcode_list != nullptr && gcode_sequence == nullptr)
+    {
+        Py_XDECREF(gcode_dict);
+        Py_DECREF(build_plate_number);
+        Py_DECREF(scene);
+        return nullptr;
+    }
+
+    PyObject* cura_application_class = import_attr("cura.CuraApplication", "CuraApplication");
+    if (cura_application_class == nullptr)
+    {
+        Py_XDECREF(gcode_sequence);
+        Py_XDECREF(gcode_dict);
+        Py_DECREF(build_plate_number);
+        Py_DECREF(scene);
+        return nullptr;
+    }
+    PyObject* application = PyObject_CallMethod(cura_application_class, "getInstance", nullptr);
+    Py_DECREF(cura_application_class);
+    if (application == nullptr)
+    {
+        Py_XDECREF(gcode_sequence);
+        Py_XDECREF(gcode_dict);
+        Py_DECREF(build_plate_number);
+        Py_DECREF(scene);
+        return nullptr;
+    }
+    PyObject* print_information = PyObject_CallMethod(application, "getPrintInformation", nullptr);
+    if (print_information == nullptr)
+    {
+        Py_DECREF(application);
+        Py_XDECREF(gcode_sequence);
+        Py_XDECREF(gcode_dict);
+        Py_DECREF(build_plate_number);
+        Py_DECREF(scene);
+        return nullptr;
+    }
+
+    PyObject* current_print_time = PyObject_GetAttrString(print_information, "currentPrintTime");
+    PyObject* duration_format = import_attr("UM.Qt.Duration", "DurationFormat");
+    PyObject* format_enum = duration_format != nullptr ? PyObject_GetAttrString(duration_format, "Format") : nullptr;
+    PyObject* iso8601 = format_enum != nullptr ? PyObject_GetAttrString(format_enum, "ISO8601") : nullptr;
+    PyObject* display_string = (current_print_time != nullptr && iso8601 != nullptr)
+        ? PyObject_CallMethod(current_print_time, "getDisplayString", "O", iso8601)
+        : nullptr;
+    Py_XDECREF(current_print_time);
+    Py_XDECREF(iso8601);
+    Py_XDECREF(format_enum);
+    Py_XDECREF(duration_format);
+    if (display_string == nullptr)
+    {
+        Py_DECREF(print_information);
+        Py_DECREF(application);
+        Py_XDECREF(gcode_sequence);
+        Py_XDECREF(gcode_dict);
+        Py_DECREF(build_plate_number);
+        Py_DECREF(scene);
+        return nullptr;
+    }
+    PyObject* print_time_text = PyObject_Str(display_string);
+    Py_DECREF(display_string);
+    PyObject* filament_amount = PyObject_GetAttrString(print_information, "materialLengths");
+    PyObject* filament_weight = PyObject_GetAttrString(print_information, "materialWeights");
+    PyObject* filament_cost = PyObject_GetAttrString(print_information, "materialCosts");
+    PyObject* job_name = PyObject_GetAttrString(print_information, "jobName");
+    PyObject* filament_amount_text = filament_amount != nullptr ? PyObject_Str(filament_amount) : nullptr;
+    PyObject* filament_weight_text = filament_weight != nullptr ? PyObject_Str(filament_weight) : nullptr;
+    PyObject* filament_cost_text = filament_cost != nullptr ? PyObject_Str(filament_cost) : nullptr;
+    PyObject* job_name_text = job_name != nullptr ? PyObject_Str(job_name) : nullptr;
+    Py_XDECREF(filament_amount);
+    Py_XDECREF(filament_weight);
+    Py_XDECREF(filament_cost);
+    Py_XDECREF(job_name);
+    if (print_time_text == nullptr || filament_amount_text == nullptr || filament_weight_text == nullptr ||
+        filament_cost_text == nullptr || job_name_text == nullptr)
+    {
+        Py_XDECREF(print_time_text);
+        Py_XDECREF(filament_amount_text);
+        Py_XDECREF(filament_weight_text);
+        Py_XDECREF(filament_cost_text);
+        Py_XDECREF(job_name_text);
+        Py_DECREF(print_information);
+        Py_DECREF(application);
+        Py_XDECREF(gcode_sequence);
+        Py_XDECREF(gcode_dict);
+        Py_DECREF(build_plate_number);
+        Py_DECREF(scene);
+        return nullptr;
+    }
+
+    if (gcode_sequence != nullptr)
+    {
+        const Py_ssize_t count = PySequence_Fast_GET_SIZE(gcode_sequence);
+        for (Py_ssize_t index = 0; index < count; ++index)
+        {
+            PyObject* line = PySequence_Fast_GET_ITEM(gcode_sequence, index);
+            PyObject* replaced = PyObject_CallMethod(line, "replace", "sO", "{print_time}", print_time_text);
+            PyObject* replaced_amount = replaced != nullptr ? PyObject_CallMethod(replaced, "replace", "sO", "{filament_amount}", filament_amount_text) : nullptr;
+            PyObject* replaced_weight = replaced_amount != nullptr ? PyObject_CallMethod(replaced_amount, "replace", "sO", "{filament_weight}", filament_weight_text) : nullptr;
+            PyObject* replaced_cost = replaced_weight != nullptr ? PyObject_CallMethod(replaced_weight, "replace", "sO", "{filament_cost}", filament_cost_text) : nullptr;
+            PyObject* final_line = replaced_cost != nullptr ? PyObject_CallMethod(replaced_cost, "replace", "sO", "{jobname}", job_name_text) : nullptr;
+            Py_XDECREF(replaced);
+            Py_XDECREF(replaced_amount);
+            Py_XDECREF(replaced_weight);
+            Py_XDECREF(replaced_cost);
+            if (final_line == nullptr || PyList_SetItem(gcode_list, index, final_line) != 0)
+            {
+                Py_XDECREF(final_line);
+                Py_DECREF(job_name_text);
+                Py_DECREF(filament_cost_text);
+                Py_DECREF(filament_weight_text);
+                Py_DECREF(filament_amount_text);
+                Py_DECREF(print_time_text);
+                Py_DECREF(print_information);
+                Py_DECREF(application);
+                Py_XDECREF(gcode_sequence);
+                Py_XDECREF(gcode_dict);
+                Py_DECREF(build_plate_number);
+                Py_DECREF(scene);
+                return nullptr;
+            }
+        }
+    }
+
+    Py_DECREF(job_name_text);
+    Py_DECREF(filament_cost_text);
+    Py_DECREF(filament_weight_text);
+    Py_DECREF(filament_amount_text);
+    Py_DECREF(print_time_text);
+    Py_DECREF(print_information);
+
+    if (PyObject_SetAttrString(backend, "_slicing", Py_False) != 0)
+    {
+        Py_DECREF(application);
+        Py_XDECREF(gcode_sequence);
+        Py_XDECREF(gcode_dict);
+        Py_DECREF(build_plate_number);
+        Py_DECREF(scene);
+        return nullptr;
+    }
+
+    PyObject* time_start_process = PyObject_GetAttrString(backend, "_time_start_process");
+    const int has_time_start = time_start_process != nullptr ? PyObject_IsTrue(time_start_process) : -1;
+    const double start_time = (time_start_process != nullptr && has_time_start > 0) ? PyFloat_AsDouble(time_start_process) : 0.0;
+    if (has_time_start < 0 || (has_time_start > 0 && PyErr_Occurred()))
+    {
+        Py_XDECREF(time_start_process);
+        Py_DECREF(application);
+        Py_XDECREF(gcode_sequence);
+        Py_XDECREF(gcode_dict);
+        Py_DECREF(build_plate_number);
+        Py_DECREF(scene);
+        return nullptr;
+    }
+    Py_XDECREF(time_start_process);
+    if (has_time_start > 0)
+    {
+        PyObject* duration = PyFloat_FromDouble(end_time - start_time);
+        if (duration == nullptr || call_logger_log("d", "Slicing took %s seconds", duration) != 0)
+        {
+            Py_XDECREF(duration);
+            Py_DECREF(application);
+            Py_XDECREF(gcode_sequence);
+            Py_XDECREF(gcode_dict);
+            Py_DECREF(build_plate_number);
+            Py_DECREF(scene);
+            return nullptr;
+        }
+        Py_DECREF(duration);
+    }
+
+    PyObject* num_objects = build_num_objects_per_plate(scene);
+    if (num_objects == nullptr || call_logger_log("d", "Number of models per buildplate: %s", num_objects) != 0)
+    {
+        Py_XDECREF(num_objects);
+        Py_DECREF(application);
+        Py_XDECREF(gcode_sequence);
+        Py_XDECREF(gcode_dict);
+        Py_DECREF(build_plate_number);
+        Py_DECREF(scene);
+        return nullptr;
+    }
+    Py_DECREF(num_objects);
+
+    PyObject* multi_build_plate_model = PyObject_CallMethod(application, "getMultiBuildPlateModel", nullptr);
+    PyObject* active_build_plate = multi_build_plate_model != nullptr ? PyObject_GetAttrString(multi_build_plate_model, "activeBuildPlate") : nullptr;
+    Py_XDECREF(multi_build_plate_model);
+    PyObject* layer_view_active = PyObject_GetAttrString(backend, "_layer_view_active");
+    PyObject* process_layers_job = PyObject_GetAttrString(backend, "_process_layers_job");
+    PyObject* queue = PyObject_GetAttrString(backend, "_build_plates_to_be_sliced");
+    const int view_active = layer_view_active != nullptr ? PyObject_IsTrue(layer_view_active) : -1;
+    int layers_idle = 1;
+    if (process_layers_job != nullptr && process_layers_job != Py_None)
+    {
+        PyObject* running = PyObject_CallMethod(process_layers_job, "isRunning", nullptr);
+        const int is_running = running != nullptr ? PyObject_IsTrue(running) : -1;
+        Py_XDECREF(running);
+        if (is_running < 0)
+        {
+            Py_XDECREF(active_build_plate);
+            Py_XDECREF(queue);
+            Py_DECREF(application);
+            Py_XDECREF(gcode_sequence);
+            Py_XDECREF(gcode_dict);
+            Py_DECREF(build_plate_number);
+            Py_DECREF(scene);
+            return nullptr;
+        }
+        layers_idle = !is_running;
+    }
+    const int plate_matches = (active_build_plate != nullptr && build_plate_number != nullptr) ? PyObject_RichCompareBool(active_build_plate, build_plate_number, Py_EQ) : -1;
+    const int queued = (queue != nullptr && active_build_plate != nullptr) ? PySequence_Contains(queue, active_build_plate) : -1;
+    Py_XDECREF(layer_view_active);
+    Py_XDECREF(process_layers_job);
+    if (view_active < 0 || layers_idle < 0 || plate_matches < 0 || queued < 0)
+    {
+        Py_XDECREF(active_build_plate);
+        Py_XDECREF(queue);
+        Py_DECREF(application);
+        Py_XDECREF(gcode_sequence);
+        Py_XDECREF(gcode_dict);
+        Py_DECREF(build_plate_number);
+        Py_DECREF(scene);
+        return nullptr;
+    }
+    if (view_active && layers_idle && plate_matches && !queued)
+    {
+        PyObject* process_result = PyObject_CallMethod(backend, "_startProcessSlicedLayersJob", "O", active_build_plate);
+        if (process_result == nullptr)
+        {
+            Py_XDECREF(active_build_plate);
+            Py_XDECREF(queue);
+            Py_DECREF(application);
+            Py_XDECREF(gcode_sequence);
+            Py_XDECREF(gcode_dict);
+            Py_DECREF(build_plate_number);
+            Py_DECREF(scene);
+            return nullptr;
+        }
+        Py_DECREF(process_result);
+    }
+    if (PyObject_SetAttrString(backend, "_start_slice_job_build_plate", Py_None) != 0)
+    {
+        Py_XDECREF(active_build_plate);
+        Py_XDECREF(queue);
+        Py_DECREF(application);
+        Py_XDECREF(gcode_sequence);
+        Py_XDECREF(gcode_dict);
+        Py_DECREF(build_plate_number);
+        Py_DECREF(scene);
+        return nullptr;
+    }
+
+    if (call_logger_log("d", "See if there is more to slice...") != 0)
+    {
+        Py_XDECREF(active_build_plate);
+        Py_XDECREF(queue);
+        Py_DECREF(application);
+        Py_XDECREF(gcode_sequence);
+        Py_XDECREF(gcode_dict);
+        Py_DECREF(build_plate_number);
+        Py_DECREF(scene);
+        return nullptr;
+    }
+    const int has_queue = queue != nullptr ? PyObject_IsTrue(queue) : -1;
+    if (has_queue < 0)
+    {
+        Py_XDECREF(active_build_plate);
+        Py_XDECREF(queue);
+        Py_DECREF(application);
+        Py_XDECREF(gcode_sequence);
+        Py_XDECREF(gcode_dict);
+        Py_DECREF(build_plate_number);
+        Py_DECREF(scene);
+        return nullptr;
+    }
+    if (has_queue)
+    {
+        PyObject* enable_timer_result = PyObject_CallMethod(backend, "enableTimer", nullptr);
+        PyObject* invoke_result = enable_timer_result != nullptr ? PyObject_CallMethod(backend, "_invokeSlice", nullptr) : nullptr;
+        Py_XDECREF(enable_timer_result);
+        if (invoke_result == nullptr)
+        {
+            Py_XDECREF(active_build_plate);
+            Py_XDECREF(queue);
+            Py_DECREF(application);
+            Py_XDECREF(gcode_sequence);
+            Py_XDECREF(gcode_dict);
+            Py_DECREF(build_plate_number);
+            Py_DECREF(scene);
+            return nullptr;
+        }
+        Py_DECREF(invoke_result);
+    }
+    Py_XDECREF(active_build_plate);
+    Py_XDECREF(queue);
+    Py_DECREF(application);
+    Py_XDECREF(gcode_sequence);
+    Py_XDECREF(gcode_dict);
+    Py_DECREF(build_plate_number);
+    Py_DECREF(scene);
+    Py_RETURN_NONE;
+}
+
 PyObject* run_start_slice_job(PyObject*, PyObject* args)
 {
     PyObject* job = nullptr;
@@ -10877,6 +11390,10 @@ PyMethodDef methods[] = {
     {"backend_on_extruder_changed", backend_on_extruder_changed, METH_VARARGS, "Handle backend extruder-change queue updates in native code."},
     {"backend_on_scene_changed", backend_on_scene_changed, METH_VARARGS, "Handle backend scene-change scheduling in native code."},
     {"start_backend_slice", start_backend_slice, METH_VARARGS, "Run backend slice scheduling and StartSliceJob bootstrap in native code."},
+    {"backend_append_gcode_layer", backend_append_gcode_layer, METH_VARARGS, "Append backend g-code layer text in native code."},
+    {"backend_prepend_gcode_prefix", backend_prepend_gcode_prefix, METH_VARARGS, "Prepend backend g-code prefix text in native code."},
+    {"backend_store_slice_uuid", backend_store_slice_uuid, METH_VARARGS, "Store backend slice UUID metadata in native code."},
+    {"handle_backend_slicing_finished", handle_backend_slicing_finished, METH_VARARGS, "Handle backend slicing-finished post-processing and rescheduling in native code."},
     {"run_start_slice_job", run_start_slice_job, METH_VARARGS, "Run the native CuraEngine start-slice preflight and payload path for a StartSliceJob shell."},
     {"handle_start_slice_job_completion", handle_start_slice_job_completion, METH_VARARGS, "Handle native CuraEngine start-slice completion, backend send, and warning-state routing for the backend shell."},
     {"update_global_settings_for_start_gcode", update_global_settings_for_start_gcode, METH_VARARGS, "Update global CuraEngine settings from start g-code."},

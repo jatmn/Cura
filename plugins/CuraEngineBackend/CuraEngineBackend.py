@@ -7,7 +7,6 @@ from collections import defaultdict
 import os
 from PyQt6.QtCore import QObject, QTimer, QUrl, pyqtSlot
 import sys
-from time import time
 from typing import Any, cast, Dict, List, Optional, Set, TYPE_CHECKING
 
 from PyQt6.QtGui import QDesktopServices, QImage
@@ -19,7 +18,6 @@ from UM.Logger import Logger
 from UM.Message import Message
 from UM.PluginRegistry import PluginRegistry
 from UM.Platform import Platform
-from UM.Qt.Duration import DurationFormat
 from UM.Settings.Interfaces import DefinitionContainerInterface
 from UM.Settings.SettingInstance import SettingInstance #For typing.
 from UM.Tool import Tool #For typing.
@@ -514,65 +512,14 @@ class CuraEngineBackend(QObject, Backend):
 
         :param message: The protobuf message signalling that slicing is finished.
         """
-
-        self.stopPlugins()
-
-        self.setState(BackendState.Done)
-        self.processingProgress.emit(1.0)
-        self._time_end_slice = time()
-
-        try:
-            gcode_list = self._scene.gcode_dict[self._start_slice_job_build_plate] #type: ignore
-            # We need to ignore the type because it was generated dynamically.
-        except KeyError:
-            # Can occur if the g-code has been cleared while a slice message is still arriving from the other end.
-            gcode_list = []
-        application = CuraApplication.getInstance()
-        for index, line in enumerate(gcode_list):
-            replaced = line.replace("{print_time}", str(application.getPrintInformation().currentPrintTime.getDisplayString(DurationFormat.Format.ISO8601)))
-            replaced = replaced.replace("{filament_amount}", str(application.getPrintInformation().materialLengths))
-            replaced = replaced.replace("{filament_weight}", str(application.getPrintInformation().materialWeights))
-            replaced = replaced.replace("{filament_cost}", str(application.getPrintInformation().materialCosts))
-            replaced = replaced.replace("{jobname}", str(application.getPrintInformation().jobName))
-
-            gcode_list[index] = replaced
-
-        self._slicing = False
-        if self._time_start_process:
-            Logger.log("d", "Slicing took %s seconds", time() - self._time_start_process)
-        Logger.log("d", "Number of models per buildplate: %s", dict(self._numObjectsPerBuildPlate()))
-
-        # See if we need to process the sliced layers job.
-        active_build_plate = application.getMultiBuildPlateModel().activeBuildPlate
-        if (
-            self._layer_view_active and
-            (self._process_layers_job is None or not self._process_layers_job.isRunning()) and
-            active_build_plate == self._start_slice_job_build_plate and
-            active_build_plate not in self._build_plates_to_be_sliced):
-
-            self._startProcessSlicedLayersJob(active_build_plate)
-        # self._onActiveViewChanged()
-        self._start_slice_job_build_plate = None
-
-        Logger.log("d", "See if there is more to slice...")
-        # Somehow this results in an Arcus Error
-        # self.slice()
-        # Call slice again using the timer, allowing the backend to restart
-        if self._build_plates_to_be_sliced:
-            self.enableTimer()  # manually enable timer to be able to invoke slice, also when in manual slice mode
-            self._invokeSlice()
+        _cura_native_core.handle_backend_slicing_finished(self, message)
 
     def _onGCodeLayerMessage(self, message: Arcus.PythonMessage) -> None:
         """Called when a g-code message is received from the engine.
 
         :param message: The protobuf message containing g-code, encoded as UTF-8.
         """
-
-        try:
-            self._scene.gcode_dict[self._start_slice_job_build_plate].append(message.data.decode("utf-8", "replace")) #type: ignore #Because we generate this attribute dynamically.
-        except KeyError:
-            # Can occur if the g-code has been cleared while a slice message is still arriving from the other end.
-            pass  # Throw the message away.
+        _cura_native_core.backend_append_gcode_layer(self, message)
 
     def _onGCodePrefixMessage(self, message: Arcus.PythonMessage) -> None:
         """Called when a g-code prefix message is received from the engine.
@@ -580,16 +527,10 @@ class CuraEngineBackend(QObject, Backend):
         :param message: The protobuf message containing the g-code prefix,
         encoded as UTF-8.
         """
-
-        try:
-            self._scene.gcode_dict[self._start_slice_job_build_plate].insert(0, message.data.decode("utf-8", "replace")) #type: ignore #Because we generate this attribute dynamically.
-        except KeyError:
-            # Can occur if the g-code has been cleared while a slice message is still arriving from the other end.
-            pass  # Throw the message away.
+        _cura_native_core.backend_prepend_gcode_prefix(self, message)
 
     def _onSliceUUIDMessage(self, message: Arcus.PythonMessage) -> None:
-        application = CuraApplication.getInstance()
-        application.getPrintInformation().slice_uuid = message.slice_uuid
+        _cura_native_core.backend_store_slice_uuid(self, message)
 
     def _createSocket(self, protocol_file: str = None) -> None:
         """Creates a new socket connection."""

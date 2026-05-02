@@ -262,6 +262,32 @@ def test_cura_engine_backend_scene_change_is_a_native_handoff():
     native_scene_change.assert_called_once_with(backend, source)
 
 
+def test_cura_engine_backend_slicing_finished_is_a_native_handoff():
+    backend = type("BackendShell", (), {})()
+    message = object()
+
+    with patch.object(CuraEngineBackendModule._cura_native_core, "handle_backend_slicing_finished") as native_finished:
+        CuraEngineBackendModule.CuraEngineBackend._onSlicingFinishedMessage(backend, message)
+
+    native_finished.assert_called_once_with(backend, message)
+
+
+def test_cura_engine_backend_gcode_handlers_are_native_handoffs():
+    backend = type("BackendShell", (), {})()
+    message = object()
+
+    with patch.object(CuraEngineBackendModule._cura_native_core, "backend_append_gcode_layer") as native_layer, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_prepend_gcode_prefix") as native_prefix, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_store_slice_uuid") as native_uuid:
+        CuraEngineBackendModule.CuraEngineBackend._onGCodeLayerMessage(backend, message)
+        CuraEngineBackendModule.CuraEngineBackend._onGCodePrefixMessage(backend, message)
+        CuraEngineBackendModule.CuraEngineBackend._onSliceUUIDMessage(backend, message)
+
+    native_layer.assert_called_once_with(backend, message)
+    native_prefix.assert_called_once_with(backend, message)
+    native_uuid.assert_called_once_with(backend, message)
+
+
 def test_qt_thread_affinity_stays_out_of_native_helper_contract():
     assert "Qt" in CONVEX_HULL_CONTRACT.thread_affinity
     assert "main thread" in CONVEX_HULL_CONTRACT.thread_affinity
