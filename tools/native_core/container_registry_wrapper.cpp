@@ -22,7 +22,9 @@ PYBIND11_MODULE(_container_registry, m)
              py::arg("material") = "",
              py::arg("brand") = "",
              py::arg("guid") = "",
-             py::arg("global_quality") = false)
+             py::arg("global_quality") = false,
+             py::arg("quality_type") = "",
+             py::arg("hardware_type") = "")
         .def("invalidateCache", &cura::native::ContainerRegistryWrapper::invalidateCache);
 
     cura::native::registerTreeNodes(m);
@@ -31,18 +33,58 @@ PYBIND11_MODULE(_container_registry, m)
 namespace cura {
 namespace native {
 
+namespace {
+
+py::object current_registry()
+{
+    py::object ContainerRegistry = py::module_::import("UM.Settings.ContainerRegistry").attr("ContainerRegistry");
+    return ContainerRegistry.attr("getInstance")();
+}
+
+}
+
 ContainerRegistryWrapper::ContainerRegistryWrapper()
 {
     py::gil_scoped_acquire gil;
-    py::object ContainerRegistry = py::module_::import("UM.Settings.ContainerRegistry").attr("ContainerRegistry");
-    registry_ = ContainerRegistry.attr("getInstance")();
+    registry_ = current_registry();
 }
 
 std::vector<MetadataMap>
 ContainerRegistryWrapper::findContainersMetadata(const std::string& id) const
 {
     py::gil_scoped_acquire gil;
+    registry_ = current_registry();
     py::object result = registry_.attr("findContainersMetadata")(py::arg("id") = id);
+    std::vector<MetadataMap> out;
+    out.reserve(py::len(result));
+    for (py::handle item : result)
+    {
+        py::dict dict = py::cast<py::dict>(item);
+        MetadataMap entry;
+        for (auto [key, value] : dict)
+        {
+            std::string k = py::cast<std::string>(key);
+            entry[k] = py::cast<py::object>(value);
+        }
+        out.push_back(std::move(entry));
+    }
+    return out;
+}
+
+std::vector<MetadataMap>
+ContainerRegistryWrapper::findContainersMetadataByTypeAndDefinition(
+    const std::string& type,
+    const std::string& definition) const
+{
+    py::gil_scoped_acquire gil;
+    registry_ = current_registry();
+    py::kwargs query;
+    if (!type.empty())
+        query["type"] = type;
+    if (!definition.empty())
+        query["definition"] = definition;
+
+    py::object result = registry_.attr("findContainersMetadata")(**query);
     std::vector<MetadataMap> out;
     out.reserve(py::len(result));
     for (py::handle item : result)
@@ -67,9 +109,12 @@ ContainerRegistryWrapper::findInstanceContainersMetadata(
     const std::string& material,
     const std::string& brand,
     const std::string& guid,
-    bool global_quality) const
+    bool global_quality,
+    const std::string& quality_type,
+    const std::string& hardware_type) const
 {
     py::gil_scoped_acquire gil;
+    registry_ = current_registry();
     py::kwargs query;
     if (!type.empty())
         query["type"] = type;
@@ -85,6 +130,10 @@ ContainerRegistryWrapper::findInstanceContainersMetadata(
         query["GUID"] = guid;
     if (global_quality)
         query["global_quality"] = "True";
+    if (!quality_type.empty())
+        query["quality_type"] = quality_type;
+    if (!hardware_type.empty())
+        query["hardware_type"] = hardware_type;
 
     py::object result = registry_.attr("findInstanceContainersMetadata")(**query);
     std::vector<MetadataMap> out;
@@ -112,6 +161,7 @@ ContainerRegistryWrapper::findMaterialContainersMetadata(
     const std::string& guid) const
 {
     py::gil_scoped_acquire gil;
+    registry_ = current_registry();
     py::kwargs query;
     query["type"] = "material";
     if (!definition.empty())
@@ -145,6 +195,7 @@ ContainerRegistryWrapper::findMaterialContainersMetadata(
 void ContainerRegistryWrapper::invalidateCache()
 {
     py::gil_scoped_acquire gil;
+    registry_ = current_registry();
     metadata_cache_.clear();
 }
 

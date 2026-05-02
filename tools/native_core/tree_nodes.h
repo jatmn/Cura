@@ -12,6 +12,7 @@ namespace cura {
 namespace native {
 
 class QualityNode;
+class IntentNode;
 class MaterialNode;
 class VariantNode;
 
@@ -34,6 +35,7 @@ public:
     bool has_materials = true;
     bool has_variants = false;
     bool has_machine_quality = false;
+    bool supports_abstract_color = false;
     std::string quality_definition;
     std::vector<std::string> exclude_materials;
     std::string preferred_variant_name;
@@ -78,20 +80,41 @@ public:
     void loadAllQualities(ContainerRegistryWrapper& registry);
 };
 
+class IntentNode : public NodeBase {
+public:
+    std::string intent_category;
+    pybind11::dict metadata;
+
+    pybind11::object getContainer() const;
+    pybind11::dict getMetadata() const;
+    pybind11::object getMetaDataEntry(const std::string& key, pybind11::object default_value) const;
+    static std::shared_ptr<IntentNode> create(const std::string& intent_id, const std::string& category);
+
+private:
+    mutable pybind11::object container_;
+};
+
 // Quality node — child of MachineNode (global) or MaterialNode
 class QualityNode : public NodeBase {
 public:
     pybind11::object parent_node;  // either MachineNode* or MaterialNode* as py::object
     std::string quality_type;
     std::string quality_id;
+    bool is_global = false;
     pybind11::dict metadata;
 
     pybind11::object getContainer() const;
+    void configureIntents(std::vector<MetadataMap> intents_metadata, bool global_quality);
+    pybind11::dict getIntents() const;
     pybind11::object getMetaDataEntry(const std::string& key, pybind11::object default_value) const;
     static std::unique_ptr<QualityNode> create(const std::string& qid, pybind11::object parent);
+    std::unique_ptr<QualityNode> clone() const;
 
 private:
     mutable pybind11::object container_;
+    mutable pybind11::dict intents_;
+    mutable bool intents_loaded_ = false;
+    std::vector<MetadataMap> intents_metadata_;
 };
 
 // The container tree singleton — owns all machine nodes
@@ -104,8 +127,12 @@ public:
     // Lazy machine node lookup — mirrors Python _MachineNodeMap.__getitem__
     MachineNode* getMachineNode(const std::string& definition_id);
 
+    bool containsMachineDefinition(const std::string& definition_id) const;
+    bool isMachineCached(const std::string& definition_id) const;
+
     // Active-printer-first quality groups — mirrors Python getCurrentQualityGroups()
     pybind11::dict getCurrentQualityGroups();
+    pybind11::list getCurrentQualityChangesGroups();
 
     // Called from Python signal handler when container removed/changed
     void onContainerRemoved(const std::string& container_id);
@@ -120,12 +147,10 @@ public:
 private:
     ContainerTree();
 
-    // Active printer resolution (calls back to Python CuraApplication)
-    pybind11::object getActiveGlobalStack();
+    pybind11::object getActiveGlobalStack() const;
 
     std::unordered_map<std::string, std::unique_ptr<MachineNode>> machines_;
     ContainerRegistryWrapper registry_;
-    pybind11::object cura_application_;  // Python CuraApplication.getInstance()
 };
 
 void registerTreeNodes(pybind11::module_& module);

@@ -4,10 +4,12 @@ from UM.Logger import Logger
 from UM.Settings.ContainerRegistry import ContainerRegistry  # To listen to containers being added.
 from UM.Signal import Signal
 import cura.CuraApplication  # Imported like this to prevent circular dependencies.
+from cura.Native import _container_registry
 from cura.Machines.MachineNode import MachineNode
 from cura.Settings.GlobalStack import GlobalStack  # To listen only to global stacks being added.
 
 from typing import Dict, List, Optional, TYPE_CHECKING
+from types import SimpleNamespace
 import time
 
 if TYPE_CHECKING:
@@ -35,8 +37,14 @@ class ContainerTree:
         return cls.__instance
 
     def __init__(self) -> None:
-        self.machines = self._MachineNodeMap()  # Mapping from definition ID to machine nodes with lazy loading.
+        self._native_tree = _container_registry.ContainerTree.instance()
+        self._native_tree.invalidateAll()
+        self.machines = self._MachineNodeMap(self)  # Mapping from definition ID to machine nodes with lazy loading.
         self.materialsChanged = Signal()  # Emitted when any of the material nodes in the tree got changed.
+        container_registry = ContainerRegistry.getInstance()
+        container_registry.containerAdded.connect(self._onContainerAdded)
+        container_registry.containerRemoved.connect(self._onContainerRemoved)
+        container_registry.containerMetaDataChanged.connect(self._onContainerMetaDataChanged)
         cura.CuraApplication.CuraApplication.getInstance().initializationFinished.connect(self._onStartupFinished)  # Start the background task to load more machine nodes after start-up is completed.
 
     def getCurrentQualityGroups(self) -> Dict[str, "QualityGroup"]:
@@ -51,10 +59,7 @@ class ContainerTree:
         global_stack = cura.CuraApplication.CuraApplication.getInstance().getGlobalContainerStack()
         if global_stack is None:
             return {}
-        variant_names = [extruder.variant.getName() for extruder in global_stack.extruderList]
-        material_bases = [extruder.material.getMetaDataEntry("base_file") for extruder in global_stack.extruderList]
-        extruder_enabled = [extruder.isEnabled for extruder in global_stack.extruderList]
-        return self.machines[global_stack.definition.getId()].getQualityGroups(variant_names, material_bases, extruder_enabled)
+        return self._native_tree.getCurrentQualityGroups()
 
     def getCurrentQualityChangesGroups(self) -> List["QualityChangesGroup"]:
         """Get the quality changes groups available for the currently activated printer.
@@ -68,14 +73,62 @@ class ContainerTree:
         global_stack = cura.CuraApplication.CuraApplication.getInstance().getGlobalContainerStack()
         if global_stack is None:
             return []
-        variant_names = [extruder.variant.getName() for extruder in global_stack.extruderList]
-        material_bases = [extruder.material.getMetaDataEntry("base_file") for extruder in global_stack.extruderList]
-        extruder_enabled = [extruder.isEnabled for extruder in global_stack.extruderList]
-        return self.machines[global_stack.definition.getId()].getQualityChangesGroups(variant_names, material_bases, extruder_enabled)
+        return self._native_tree.getCurrentQualityChangesGroups()
 
     def _onStartupFinished(self) -> None:
         """Ran after completely starting up the application."""
         Logger.log("d", "ContainerTree MachineNodes remain lazy after startup")
+
+    def _invalidateCaches(self) -> None:
+        self._native_tree.invalidateAll()
+        self.machines.clear()
+
+    def _notifyMaterialChanged(self, container) -> None:
+        if container.getMetaDataEntry("type") != "material":
+            return
+
+        material_definition = container.getMetaDataEntry("definition")
+        material_variant_name = container.getMetaDataEntry("variant_name")
+        base_file = container.getMetaDataEntry("base_file")
+
+        for machine_node in self.machines._machines.values():
+            if material_definition not in {"fdmprinter", machine_node.container_id}:
+                continue
+
+            if machine_node.has_variants:
+                if material_variant_name:
+                    variant_nodes = [machine_node.variants[material_variant_name]] if material_variant_name in machine_node.variants else []
+                else:
+                    variant_nodes = list(machine_node.variants.values())
+            else:
+                variant_node = machine_node.variants.get("empty")
+                variant_nodes = [variant_node] if variant_node else []
+
+            for variant_node in variant_nodes:
+                material_node = variant_node.materials.get(base_file)
+                if material_node is not None:
+                    self.materialsChanged.emit(material_node)
+                else:
+                    self.materialsChanged.emit(SimpleNamespace(
+                        variant = SimpleNamespace(
+                            container_id = variant_node.container_id,
+                            machine = SimpleNamespace(container_id = machine_node.container_id)
+                        )
+                    ))
+
+    def _onContainerAdded(self, container) -> None:
+        self._notifyMaterialChanged(container)
+        self._invalidateCaches()
+
+    def _onContainerRemoved(self, container) -> None:
+        self._notifyMaterialChanged(container)
+        self._native_tree.onContainerRemoved(container.getId())
+        self.machines.clear()
+
+    def _onContainerMetaDataChanged(self, container, **kwargs) -> None:
+        self._notifyMaterialChanged(container)
+        self._native_tree.onContainerMetaDataChanged(container.getId())
+        self.machines.clear()
 
     class _MachineNodeMap:
         """Dictionary-like object that contains the machines.
@@ -83,7 +136,8 @@ class ContainerTree:
         This handles the lazy loading of MachineNodes.
         """
 
-        def __init__(self) -> None:
+        def __init__(self, owner: "ContainerTree") -> None:
+            self._owner = owner
             self._machines = {}  # type: Dict[str, MachineNode]
 
         def __contains__(self, definition_id: str) -> bool:
@@ -96,7 +150,7 @@ class ContainerTree:
             :return: Whether or not a printer definition exists with that name.
             """
 
-            return len(ContainerRegistry.getInstance().findContainersMetadata(id = definition_id)) > 0
+            return self._owner._native_tree.containsMachineDefinition(definition_id)
 
         def __getitem__(self, definition_id: str) -> MachineNode:
             """Returns a machine node for the specified definition ID.
@@ -109,9 +163,10 @@ class ContainerTree:
             """
 
             if definition_id not in self._machines:
+                self._owner._native_tree.getMachineNode(definition_id)
                 start_time = time.time()
                 self._machines[definition_id] = MachineNode(definition_id)
-                self._machines[definition_id].materialsChanged.connect(ContainerTree.getInstance().materialsChanged)
+                self._machines[definition_id].materialsChanged.connect(self._owner.materialsChanged)
                 Logger.log("d", "Adding container tree for {definition_id} took {duration} seconds.".format(definition_id = definition_id, duration = time.time() - start_time))
             return self._machines[definition_id]
 
@@ -141,4 +196,7 @@ class ContainerTree:
             :return: ``True`` if it's cached.
             """
 
-            return definition_id in self._machines
+            return self._owner._native_tree.isMachineCached(definition_id)
+
+        def clear(self) -> None:
+            self._machines.clear()

@@ -18,6 +18,11 @@ public:
     findContainersMetadata(const std::string& id) const;
 
     std::vector<MetadataMap>
+    findContainersMetadataByTypeAndDefinition(
+        const std::string& type,
+        const std::string& definition) const;
+
+    std::vector<MetadataMap>
     findInstanceContainersMetadata(
         const std::string& type,
         const std::string& definition = "",
@@ -25,7 +30,9 @@ public:
         const std::string& material = "",
         const std::string& brand = "",
         const std::string& guid = "",
-        bool global_quality = false) const;
+        bool global_quality = false,
+        const std::string& quality_type = "",
+        const std::string& hardware_type = "") const;
 
     std::vector<MetadataMap>
     findMaterialContainersMetadata(
@@ -38,7 +45,7 @@ public:
     void invalidateCache();
 
 private:
-    pybind11::object registry_;
+    mutable pybind11::object registry_;
     mutable std::unordered_map<std::string, pybind11::object> metadata_cache_;
 };
 
