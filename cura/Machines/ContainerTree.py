@@ -5,16 +5,18 @@ from UM.Settings.ContainerRegistry import ContainerRegistry  # To listen to cont
 from UM.Signal import Signal
 import cura.CuraApplication  # Imported like this to prevent circular dependencies.
 from cura.Native import _container_registry
-from cura.Machines.MachineNode import MachineNode
 from cura.Settings.GlobalStack import GlobalStack  # To listen only to global stacks being added.
 
-from typing import Dict, List, Optional, TYPE_CHECKING
+from typing import Dict, List, Optional, TYPE_CHECKING, Any
 import time
 
 if TYPE_CHECKING:
+    from cura.Machines.MachineNode import MachineNode
     from cura.Machines.QualityGroup import QualityGroup
     from cura.Machines.QualityChangesGroup import QualityChangesGroup
     from UM.Settings.ContainerStack import ContainerStack
+else:
+    MachineNode = Any  # Legacy runtime export for tests patching this module symbol.
 
 
 class ContainerTree:
@@ -107,7 +109,7 @@ class ContainerTree:
 
         def __init__(self, owner: "ContainerTree") -> None:
             self._owner = owner
-            self._machines = {}  # type: Dict[str, MachineNode]
+            self._machines = {}  # type: Dict[str, Any]
 
         def __contains__(self, definition_id: str) -> bool:
             """Returns whether a printer with a certain definition ID exists.
@@ -121,7 +123,7 @@ class ContainerTree:
 
             return self._owner._native_tree.containsMachineDefinition(definition_id)
 
-        def __getitem__(self, definition_id: str) -> MachineNode:
+        def __getitem__(self, definition_id: str) -> "MachineNode":
             """Returns a machine node for the specified definition ID.
 
             If the machine node wasn't loaded yet, this will load it lazily.
@@ -132,14 +134,12 @@ class ContainerTree:
             """
 
             if definition_id not in self._machines:
-                self._owner._native_tree.getMachineNode(definition_id)
                 start_time = time.time()
-                self._machines[definition_id] = MachineNode(definition_id)
-                self._machines[definition_id].materialsChanged.connect(self._owner.materialsChanged)
+                self._machines[definition_id] = self._owner._native_tree.cloneMachineNode(definition_id)
                 Logger.log("d", "Adding container tree for {definition_id} took {duration} seconds.".format(definition_id = definition_id, duration = time.time() - start_time))
             return self._machines[definition_id]
 
-        def get(self, definition_id: str, default: Optional[MachineNode] = None) -> Optional[MachineNode]:
+        def get(self, definition_id: str, default: Optional["MachineNode"] = None) -> Optional["MachineNode"]:
             """Gets a machine node for the specified definition ID, with default.
 
             The default is returned if there is no definition with the specified ID. If the machine node wasn't

@@ -23,10 +23,7 @@ class SettingVisibilityPresetsModel(QObject):
     def __init__(self, preferences: Preferences, parent = None) -> None:
         super().__init__(parent)
 
-        self._items = []  # type: List[SettingVisibilityPreset]
-        self._custom_preset = SettingVisibilityPreset(preset_id = "custom", name = "Custom selection", weight = -100)
         self._preferences = preferences
-        self._active_preset_item = None
 
         _cura_native_core.setting_visibility_model_initialize(self, self._preferences)
         self._preferences.preferenceChanged.connect(self._onPreferencesChanged)
@@ -34,17 +31,12 @@ class SettingVisibilityPresetsModel(QObject):
         self.activePresetChanged.emit()
 
     def getVisibilityPresetById(self, item_id: str) -> Optional[SettingVisibilityPreset]:
-        result = _cura_native_core.find_visibility_preset_by_id(self._items, item_id)
+        result = _cura_native_core.find_visibility_preset_by_id(self.items, item_id)
         return None if result is None else result
 
     @pyqtProperty("QVariantList", notify = onItemsChanged)
     def items(self) -> List[SettingVisibilityPreset]:
-        return self._items
-
-    def setItems(self, items: List[SettingVisibilityPreset]) -> None:
-        if self._items != items:
-            self._items = items
-            self.onItemsChanged.emit()
+        return getattr(self, "_items", [])
 
     @pyqtSlot(str)
     def setActivePreset(self, preset_id: str) -> None:
@@ -52,8 +44,9 @@ class SettingVisibilityPresetsModel(QObject):
 
     @pyqtProperty(str, notify = activePresetChanged)
     def activePreset(self) -> str:
-        if self._active_preset_item is not None:
-            return self._active_preset_item.presetId
+        active_preset_item = getattr(self, "_active_preset_item", None)
+        if active_preset_item is not None:
+            return active_preset_item.presetId
         return ""
 
     def _onPreferencesChanged(self, name: str) -> None:

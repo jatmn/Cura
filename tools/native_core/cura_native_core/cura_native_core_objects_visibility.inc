@@ -1802,6 +1802,23 @@ int setting_visibility_model_emit_active_preset_changed(PyObject* model)
     return 0;
 }
 
+int setting_visibility_model_emit_items_changed(PyObject* model)
+{
+    PyObject* signal = PyObject_GetAttrString(model, "onItemsChanged");
+    if (signal == nullptr)
+    {
+        return -1;
+    }
+    PyObject* result = PyObject_CallMethod(signal, "emit", nullptr);
+    Py_DECREF(signal);
+    if (result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(result);
+    return 0;
+}
+
 int setting_visibility_model_item_matches_id(PyObject* item, const char* preset_id)
 {
     if (item == Py_None)
@@ -2038,7 +2055,9 @@ PyObject* setting_visibility_model_initialize(PyObject*, PyObject* args)
     PyObject* resource_type_owner = import_attr("cura.CuraApplication", "CuraApplication");
     PyObject* resources_type = import_attr("UM.Resources", "Resources");
     PyObject* preset_class = import_attr("cura.Settings.SettingVisibilityPreset", "SettingVisibilityPreset");
-    PyObject* custom_preset = preset_class != nullptr ? PyObject_GetAttrString(model, "_custom_preset") : nullptr;
+    PyObject* custom_preset = preset_class != nullptr
+        ? PyObject_CallFunction(preset_class, "ssi", "custom", "Custom selection", -100)
+        : nullptr;
     if (resource_type_owner == nullptr || resources_type == nullptr || preset_class == nullptr || custom_preset == nullptr)
     {
         Py_XDECREF(custom_preset);
@@ -2069,13 +2088,28 @@ PyObject* setting_visibility_model_initialize(PyObject*, PyObject* args)
         return nullptr;
     }
 
-    PyObject* build_args = PyTuple_Pack(4, resource_paths, preset_class, custom_preset, all_setting_keys);
+    if (PyObject_SetAttrString(model, "_custom_preset", custom_preset) < 0)
+    {
+        Py_DECREF(custom_preset);
+        Py_DECREF(all_setting_keys);
+        Py_DECREF(resource_paths);
+        Py_DECREF(preset_class);
+        return nullptr;
+    }
+    Py_DECREF(custom_preset);
+    PyObject* stored_custom_preset = PyObject_GetAttrString(model, "_custom_preset");
+    PyObject* build_args = stored_custom_preset != nullptr ? PyTuple_Pack(4, resource_paths, preset_class, stored_custom_preset, all_setting_keys) : nullptr;
+    Py_XDECREF(stored_custom_preset);
     Py_DECREF(all_setting_keys);
     Py_DECREF(resource_paths);
-    Py_DECREF(custom_preset);
     Py_DECREF(preset_class);
     if (build_args == nullptr)
     {
+        return nullptr;
+    }
+    if (PyObject_SetAttrString(model, "_active_preset_item", Py_None) < 0)
+    {
+        Py_DECREF(build_args);
         return nullptr;
     }
     PyObject* items = build_visibility_presets(nullptr, build_args);
@@ -2085,13 +2119,11 @@ PyObject* setting_visibility_model_initialize(PyObject*, PyObject* args)
         return nullptr;
     }
 
-    PyObject* set_items_result = PyObject_CallMethod(model, "setItems", "O", items);
-    if (set_items_result == nullptr)
+    if (PyObject_SetAttrString(model, "_items", items) < 0 || setting_visibility_model_emit_items_changed(model) != 0)
     {
         Py_DECREF(items);
         return nullptr;
     }
-    Py_DECREF(set_items_result);
 
     PyObject* basic_item = setting_visibility_model_find_preset(items, "basic");
     PyObject* basic_visible_settings = nullptr;

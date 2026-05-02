@@ -2431,6 +2431,8 @@ PyObject* local_cluster_output_device_manager_associate_active_machine_with_prin
     Py_RETURN_NONE;
 }
 
+PyObject* cloud_output_device_manager_ensure_removed_printers_callback(PyObject* manager);
+
 PyObject* cloud_output_device_manager_get_application_instance()
 {
     PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
@@ -2956,7 +2958,7 @@ int cloud_output_device_manager_devices_removed_from_account_impl(PyObject* mana
     Py_DECREF(reported_sequence);
     Py_DECREF(um_cloud_printers);
 
-    PyObject* removed_message_class = import_attr("plugins.UM3NetworkPrinting.src.Cloud.CloudOutputDeviceManager", "RemovedPrintersMessage");
+    PyObject* removed_message_class = import_attr("plugins.UM3NetworkPrinting.src.Messages.RemovedPrintersMessage", "RemovedPrintersMessage");
     PyObject* removed_message = (removed_message_class != nullptr && device_names != nullptr)
         ? PyObject_CallFunctionObjArgs(removed_message_class, reported_device_ids, device_names, nullptr)
         : nullptr;
@@ -2970,7 +2972,7 @@ int cloud_output_device_manager_devices_removed_from_account_impl(PyObject* mana
     }
 
     PyObject* action_triggered = PyObject_GetAttrString(removed_message, "actionTriggered");
-    PyObject* callback = PyObject_GetAttrString(manager, "_onRemovedPrintersMessageActionTriggered");
+    PyObject* callback = cloud_output_device_manager_ensure_removed_printers_callback(manager);
     PyObject* connect_result = (action_triggered != nullptr && callback != nullptr)
         ? PyObject_CallMethod(action_triggered, "connect", "O", callback)
         : nullptr;
@@ -2993,6 +2995,42 @@ int cloud_output_device_manager_devices_removed_from_account_impl(PyObject* mana
     }
     Py_DECREF(show_result);
     return 0;
+}
+
+PyObject* cloud_output_device_manager_ensure_removed_printers_callback(PyObject* manager)
+{
+    PyObject* callback = PyObject_GetAttrString(manager, "_removed_printers_message_callback");
+    if (callback != nullptr && callback != Py_None)
+    {
+        return callback;
+    }
+    if (callback == nullptr)
+    {
+        PyErr_Clear();
+    }
+    Py_XDECREF(callback);
+
+    PyObject* partial = import_attr("functools", "partial");
+    PyObject* native_module = import_attr("cura.Native", "_cura_native_core");
+    PyObject* callback_function = native_module != nullptr
+        ? PyObject_GetAttrString(native_module, "cloud_output_device_manager_on_removed_printers_message_action_triggered")
+        : nullptr;
+    Py_XDECREF(native_module);
+    PyObject* created = (partial != nullptr && callback_function != nullptr)
+        ? PyObject_CallFunctionObjArgs(partial, callback_function, manager, nullptr)
+        : nullptr;
+    Py_XDECREF(callback_function);
+    Py_XDECREF(partial);
+    if (created == nullptr)
+    {
+        return nullptr;
+    }
+    if (PyObject_SetAttrString(manager, "_removed_printers_message_callback", created) != 0)
+    {
+        Py_DECREF(created);
+        return nullptr;
+    }
+    return created;
 }
 
 int cloud_output_device_manager_set_output_device_metadata_impl(PyObject* manager, PyObject* device, PyObject* machine)
@@ -4388,6 +4426,7 @@ int cloud_output_device_manager_create_machine_stacks_impl(PyObject* manager, Py
 
 PyObject* cloud_output_device_manager_get_remote_clusters(PyObject*, PyObject* args);
 PyObject* cloud_output_device_manager_on_get_remote_clusters_finished(PyObject*, PyObject* args);
+PyObject* cloud_output_device_manager_on_removed_printers_message_action_triggered(PyObject*, PyObject* args);
 
 PyObject* cloud_output_device_manager_create_machine_stacks(PyObject*, PyObject* args)
 {
@@ -4761,6 +4800,374 @@ PyObject* cloud_output_device_manager_devices_removed_from_account(PyObject*, Py
     Py_RETURN_NONE;
 }
 
+PyObject* cloud_output_device_manager_on_removed_printers_message_action_triggered(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    PyObject* removed_printers_message = nullptr;
+    PyObject* action = nullptr;
+    if (!PyArg_ParseTuple(args, "OOO:cloud_output_device_manager_on_removed_printers_message_action_triggered", &manager, &removed_printers_message, &action))
+    {
+        return nullptr;
+    }
+
+    const int keep_action = PyUnicode_CompareWithASCIIString(action, "keep_printer_configurations_action");
+    if (keep_action < 0)
+    {
+        return nullptr;
+    }
+    if (keep_action == 0)
+    {
+        PyObject* hide_result = PyObject_CallMethod(removed_printers_message, "hide", nullptr);
+        if (hide_result == nullptr)
+        {
+            return nullptr;
+        }
+        Py_DECREF(hide_result);
+        Py_RETURN_NONE;
+    }
+
+    const int remove_action = PyUnicode_CompareWithASCIIString(action, "remove_printers_action");
+    if (remove_action < 0)
+    {
+        return nullptr;
+    }
+    if (remove_action != 0)
+    {
+        Py_RETURN_NONE;
+    }
+
+    PyObject* application = cloud_output_device_manager_get_application_instance();
+    PyObject* machine_manager = application != nullptr ? PyObject_CallMethod(application, "getMachineManager", nullptr) : nullptr;
+    PyObject* container_registry = application != nullptr ? PyObject_CallMethod(application, "getContainerRegistry", nullptr) : nullptr;
+    PyObject* reported_device_ids = PyObject_GetAttrString(manager, "reported_device_ids");
+    PyObject* reported_sequence = reported_device_ids != nullptr ? PySequence_Fast(reported_device_ids, "reported device ids must be a sequence") : nullptr;
+    PyObject* um_cloud_printers = reported_sequence != nullptr ? PyObject_GetAttrString(manager, "_um_cloud_printers") : nullptr;
+    PyObject* remove_printers_ids = PySet_New(nullptr);
+    if (application == nullptr || machine_manager == nullptr || container_registry == nullptr || reported_device_ids == nullptr ||
+        reported_sequence == nullptr || um_cloud_printers == nullptr || remove_printers_ids == nullptr)
+    {
+        Py_XDECREF(remove_printers_ids);
+        Py_XDECREF(um_cloud_printers);
+        Py_XDECREF(reported_sequence);
+        Py_XDECREF(reported_device_ids);
+        Py_XDECREF(container_registry);
+        Py_XDECREF(machine_manager);
+        Py_XDECREF(application);
+        return nullptr;
+    }
+
+    const Py_ssize_t reported_count = PySequence_Fast_GET_SIZE(reported_sequence);
+    for (Py_ssize_t index = 0; index < reported_count; ++index)
+    {
+        PyObject* device_id = PySequence_Fast_GET_ITEM(reported_sequence, index);
+        PyObject* printer_stack = PyDict_GetItemWithError(um_cloud_printers, device_id);
+        if (printer_stack == nullptr && PyErr_Occurred())
+        {
+            Py_DECREF(remove_printers_ids);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(reported_sequence);
+            Py_DECREF(reported_device_ids);
+            Py_DECREF(container_registry);
+            Py_DECREF(machine_manager);
+            Py_DECREF(application);
+            return nullptr;
+        }
+        if (printer_stack == nullptr)
+        {
+            continue;
+        }
+        PyObject* machine_id = PyObject_CallMethod(printer_stack, "getId", nullptr);
+        if (machine_id == nullptr)
+        {
+            Py_DECREF(remove_printers_ids);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(reported_sequence);
+            Py_DECREF(reported_device_ids);
+            Py_DECREF(container_registry);
+            Py_DECREF(machine_manager);
+            Py_DECREF(application);
+            return nullptr;
+        }
+        if (PySet_Add(remove_printers_ids, machine_id) != 0)
+        {
+            Py_DECREF(machine_id);
+            Py_DECREF(remove_printers_ids);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(reported_sequence);
+            Py_DECREF(reported_device_ids);
+            Py_DECREF(container_registry);
+            Py_DECREF(machine_manager);
+            Py_DECREF(application);
+            return nullptr;
+        }
+        Py_DECREF(machine_id);
+    }
+
+    PyObject* find_container_stacks = PyObject_GetAttrString(container_registry, "findContainerStacks");
+    PyObject* empty_args = find_container_stacks != nullptr ? PyTuple_New(0) : nullptr;
+    PyObject* find_kwargs = empty_args != nullptr ? Py_BuildValue("{s:s}", "type", "machine") : nullptr;
+    PyObject* all_machine_stacks = (find_container_stacks != nullptr && empty_args != nullptr && find_kwargs != nullptr)
+        ? PyObject_Call(find_container_stacks, empty_args, find_kwargs)
+        : nullptr;
+    Py_XDECREF(find_kwargs);
+    Py_XDECREF(empty_args);
+    Py_XDECREF(find_container_stacks);
+    PyObject* all_machine_sequence = all_machine_stacks != nullptr ? PySequence_Fast(all_machine_stacks, "machine stacks must be a sequence") : nullptr;
+    PyObject* all_ids = PySet_New(nullptr);
+    PyObject* i18n_catalog = all_ids != nullptr ? PyObject_GetAttrString(manager, "i18n_catalog") : nullptr;
+    if (all_machine_stacks == nullptr || all_machine_sequence == nullptr || all_ids == nullptr || i18n_catalog == nullptr)
+    {
+        Py_XDECREF(i18n_catalog);
+        Py_XDECREF(all_ids);
+        Py_XDECREF(all_machine_sequence);
+        Py_XDECREF(all_machine_stacks);
+        Py_DECREF(remove_printers_ids);
+        Py_DECREF(um_cloud_printers);
+        Py_DECREF(reported_sequence);
+        Py_DECREF(reported_device_ids);
+        Py_DECREF(container_registry);
+        Py_DECREF(machine_manager);
+        Py_DECREF(application);
+        return nullptr;
+    }
+
+    const Py_ssize_t machine_count = PySequence_Fast_GET_SIZE(all_machine_sequence);
+    for (Py_ssize_t index = 0; index < machine_count; ++index)
+    {
+        PyObject* machine = PySequence_Fast_GET_ITEM(all_machine_sequence, index);
+        PyObject* machine_id = PyObject_CallMethod(machine, "getId", nullptr);
+        if (machine_id == nullptr)
+        {
+            Py_DECREF(i18n_catalog);
+            Py_DECREF(all_ids);
+            Py_DECREF(all_machine_sequence);
+            Py_DECREF(all_machine_stacks);
+            Py_DECREF(remove_printers_ids);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(reported_sequence);
+            Py_DECREF(reported_device_ids);
+            Py_DECREF(container_registry);
+            Py_DECREF(machine_manager);
+            Py_DECREF(application);
+            return nullptr;
+        }
+        if (PySet_Add(all_ids, machine_id) != 0)
+        {
+            Py_DECREF(machine_id);
+            Py_DECREF(i18n_catalog);
+            Py_DECREF(all_ids);
+            Py_DECREF(all_machine_sequence);
+            Py_DECREF(all_machine_stacks);
+            Py_DECREF(remove_printers_ids);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(reported_sequence);
+            Py_DECREF(reported_device_ids);
+            Py_DECREF(container_registry);
+            Py_DECREF(machine_manager);
+            Py_DECREF(application);
+            return nullptr;
+        }
+        Py_DECREF(machine_id);
+    }
+
+    const Py_ssize_t remove_printer_count = PySet_Size(remove_printers_ids);
+    if (remove_printer_count < 0)
+    {
+        Py_DECREF(i18n_catalog);
+        Py_DECREF(all_ids);
+        Py_DECREF(all_machine_sequence);
+        Py_DECREF(all_machine_stacks);
+        Py_DECREF(remove_printers_ids);
+        Py_DECREF(um_cloud_printers);
+        Py_DECREF(reported_sequence);
+        Py_DECREF(reported_device_ids);
+        Py_DECREF(container_registry);
+        Py_DECREF(machine_manager);
+        Py_DECREF(application);
+        return nullptr;
+    }
+
+    PyObject* question_title = PyObject_CallMethod(i18n_catalog, "i18nc", "ss", "@title:window", "Remove printers?");
+    PyObject* question_content = question_title != nullptr
+        ? PyObject_CallMethod(
+            i18n_catalog,
+            "i18ncp",
+            "sssn",
+            "@label",
+            "You are about to remove {0} printer from Cura. This action cannot be undone.\nAre you sure you want to continue?",
+            "You are about to remove {0} printers from Cura. This action cannot be undone.\nAre you sure you want to continue?",
+            remove_printer_count)
+        : nullptr;
+    if (question_title == nullptr || question_content == nullptr)
+    {
+        Py_XDECREF(question_content);
+        Py_XDECREF(question_title);
+        Py_DECREF(i18n_catalog);
+        Py_DECREF(all_ids);
+        Py_DECREF(all_machine_sequence);
+        Py_DECREF(all_machine_stacks);
+        Py_DECREF(remove_printers_ids);
+        Py_DECREF(um_cloud_printers);
+        Py_DECREF(reported_sequence);
+        Py_DECREF(reported_device_ids);
+        Py_DECREF(container_registry);
+        Py_DECREF(machine_manager);
+        Py_DECREF(application);
+        return nullptr;
+    }
+
+    const int removing_all_printers = PyObject_RichCompareBool(remove_printers_ids, all_ids, Py_EQ);
+    if (removing_all_printers < 0)
+    {
+        Py_DECREF(question_content);
+        Py_DECREF(question_title);
+        Py_DECREF(i18n_catalog);
+        Py_DECREF(all_ids);
+        Py_DECREF(all_machine_sequence);
+        Py_DECREF(all_machine_stacks);
+        Py_DECREF(remove_printers_ids);
+        Py_DECREF(um_cloud_printers);
+        Py_DECREF(reported_sequence);
+        Py_DECREF(reported_device_ids);
+        Py_DECREF(container_registry);
+        Py_DECREF(machine_manager);
+        Py_DECREF(application);
+        return nullptr;
+    }
+    if (removing_all_printers == 1)
+    {
+        PyObject* all_content = PyObject_CallMethod(
+            i18n_catalog,
+            "i18nc",
+            "ss",
+            "@label",
+            "You are about to remove all printers from Cura. This action cannot be undone.\nAre you sure you want to continue?");
+        if (all_content == nullptr)
+        {
+            Py_DECREF(question_content);
+            Py_DECREF(question_title);
+            Py_DECREF(i18n_catalog);
+            Py_DECREF(all_ids);
+            Py_DECREF(all_machine_sequence);
+            Py_DECREF(all_machine_stacks);
+            Py_DECREF(remove_printers_ids);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(reported_sequence);
+            Py_DECREF(reported_device_ids);
+            Py_DECREF(container_registry);
+            Py_DECREF(machine_manager);
+            Py_DECREF(application);
+            return nullptr;
+        }
+        Py_DECREF(question_content);
+        question_content = all_content;
+    }
+
+    PyObject* message_box_class = import_attr("PyQt6.QtWidgets", "QMessageBox");
+    PyObject* question_result = message_box_class != nullptr
+        ? PyObject_CallMethod(message_box_class, "question", "OOO", Py_None, question_title, question_content)
+        : nullptr;
+    PyObject* standard_button = message_box_class != nullptr ? PyObject_GetAttrString(message_box_class, "StandardButton") : nullptr;
+    PyObject* no_button = standard_button != nullptr ? PyObject_GetAttrString(standard_button, "No") : nullptr;
+    Py_XDECREF(message_box_class);
+    Py_XDECREF(standard_button);
+    Py_DECREF(question_content);
+    Py_DECREF(question_title);
+    Py_DECREF(i18n_catalog);
+    Py_DECREF(all_ids);
+    Py_DECREF(all_machine_sequence);
+    Py_DECREF(all_machine_stacks);
+    Py_DECREF(remove_printers_ids);
+    if (question_result == nullptr || no_button == nullptr)
+    {
+        Py_XDECREF(no_button);
+        Py_XDECREF(question_result);
+        Py_DECREF(um_cloud_printers);
+        Py_DECREF(reported_sequence);
+        Py_DECREF(reported_device_ids);
+        Py_DECREF(container_registry);
+        Py_DECREF(machine_manager);
+        Py_DECREF(application);
+        return nullptr;
+    }
+
+    const int answered_no = PyObject_RichCompareBool(question_result, no_button, Py_EQ);
+    Py_DECREF(no_button);
+    Py_DECREF(question_result);
+    if (answered_no < 0)
+    {
+        Py_DECREF(um_cloud_printers);
+        Py_DECREF(reported_sequence);
+        Py_DECREF(reported_device_ids);
+        Py_DECREF(container_registry);
+        Py_DECREF(machine_manager);
+        Py_DECREF(application);
+        return nullptr;
+    }
+    if (answered_no == 1)
+    {
+        Py_DECREF(um_cloud_printers);
+        Py_DECREF(reported_sequence);
+        Py_DECREF(reported_device_ids);
+        Py_DECREF(container_registry);
+        Py_DECREF(machine_manager);
+        Py_DECREF(application);
+        Py_RETURN_NONE;
+    }
+
+    for (Py_ssize_t index = 0; index < reported_count; ++index)
+    {
+        PyObject* device_id = PySequence_Fast_GET_ITEM(reported_sequence, index);
+        PyObject* printer_stack = PyDict_GetItemWithError(um_cloud_printers, device_id);
+        if (printer_stack == nullptr && PyErr_Occurred())
+        {
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(reported_sequence);
+            Py_DECREF(reported_device_ids);
+            Py_DECREF(container_registry);
+            Py_DECREF(machine_manager);
+            Py_DECREF(application);
+            return nullptr;
+        }
+        if (printer_stack == nullptr)
+        {
+            continue;
+        }
+        PyObject* machine_id = PyObject_CallMethod(printer_stack, "getId", nullptr);
+        PyObject* set_active = machine_id != nullptr ? PyObject_CallMethod(machine_manager, "setActiveMachine", "O", machine_id) : nullptr;
+        PyObject* remove_machine = set_active != nullptr ? PyObject_CallMethod(machine_manager, "removeMachine", "O", machine_id) : nullptr;
+        Py_XDECREF(set_active);
+        Py_XDECREF(machine_id);
+        if (remove_machine == nullptr)
+        {
+            Py_XDECREF(remove_machine);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(reported_sequence);
+            Py_DECREF(reported_device_ids);
+            Py_DECREF(container_registry);
+            Py_DECREF(machine_manager);
+            Py_DECREF(application);
+            return nullptr;
+        }
+        Py_DECREF(remove_machine);
+    }
+
+    Py_DECREF(um_cloud_printers);
+    Py_DECREF(reported_sequence);
+    Py_DECREF(reported_device_ids);
+    Py_DECREF(container_registry);
+    Py_DECREF(machine_manager);
+    Py_DECREF(application);
+
+    PyObject* hide_result = PyObject_CallMethod(removed_printers_message, "hide", nullptr);
+    if (hide_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(hide_result);
+    Py_RETURN_NONE;
+}
+
 PyObject* cloud_output_device_manager_on_get_remote_cluster_failed(PyObject*, PyObject* args)
 {
     PyObject* manager = nullptr;
@@ -5070,10 +5477,16 @@ PyObject* cloud_output_device_manager_on_get_remote_clusters_finished(PyObject*,
     if (has_removed_message != 0)
     {
         PyObject* action_triggered = PyObject_GetAttrString(removed_printers_message, "actionTriggered");
-        PyObject* callback = PyObject_GetAttrString(manager, "_onRemovedPrintersMessageActionTriggered");
-        PyObject* disconnect_result = (action_triggered != nullptr && callback != nullptr)
+        PyObject* callback = PyObject_GetAttrString(manager, "_removed_printers_message_callback");
+        if (callback == nullptr)
+        {
+            PyErr_Clear();
+            Py_INCREF(Py_None);
+            callback = Py_None;
+        }
+        PyObject* disconnect_result = (action_triggered != nullptr && callback != Py_None)
             ? PyObject_CallMethod(action_triggered, "disconnect", "O", callback)
-            : nullptr;
+            : Py_NewRef(Py_None);
         Py_XDECREF(action_triggered);
         Py_XDECREF(callback);
         if (disconnect_result == nullptr)

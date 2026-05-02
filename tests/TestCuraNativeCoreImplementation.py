@@ -3040,8 +3040,8 @@ def test_native_cloud_output_device_manager_helpers_manage_running_and_sync_stat
     manager._abstract_clusters = {}
     manager._um_cloud_printers = {}
     manager._removed_printers_message = None
+    manager._removed_printers_message_callback = None
     manager.discoveredDevicesChanged = type("SignalShell", (), {"emit": MagicMock()})()
-    manager._onRemovedPrintersMessageActionTriggered = MagicMock()
     manager.SYNC_SERVICE_NAME = CloudOutputDeviceManagerModule.CloudOutputDeviceManager.SYNC_SERVICE_NAME
 
     with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application):
@@ -3322,10 +3322,10 @@ def test_native_cloud_output_device_manager_finished_sync_reconciles_devices_and
     manager._abstract_clusters = {}
     manager._um_cloud_printers = {}
     manager._removed_printers_message = old_removed_message
+    manager._removed_printers_message_callback = MagicMock()
     manager._account = MagicMock()
     manager._account.isLoggedIn = True
     manager._syncing = True
-    manager._onRemovedPrintersMessageActionTriggered = MagicMock()
     manager.discoveredDevicesChanged = FakeSignal()
     manager.i18n_catalog = FakeCatalog()
     manager._api = MagicMock()
@@ -3350,7 +3350,7 @@ def test_native_cloud_output_device_manager_finished_sync_reconciles_devices_and
             patch("cura.Settings.CuraContainerRegistry.CuraContainerRegistry.getInstance", return_value = application.getContainerRegistry.return_value), \
             patch.object(CloudOutputDeviceManagerModule, "CloudOutputDevice", FakeCloudOutputDevice), \
             patch.object(CloudOutputDeviceManagerModule, "AbstractCloudOutputDevice", FakeAbstractCloudOutputDevice), \
-            patch.object(CloudOutputDeviceManagerModule, "RemovedPrintersMessage", FakeRemovedMessage):
+            patch("plugins.UM3NetworkPrinting.src.Messages.RemovedPrintersMessage.RemovedPrintersMessage", FakeRemovedMessage):
         _cura_native_core.cloud_output_device_manager_on_get_remote_clusters_finished(manager, [cluster])
 
     assert manager._syncing is False
@@ -3363,7 +3363,7 @@ def test_native_cloud_output_device_manager_finished_sync_reconciles_devices_and
     assert output_device_manager.removed == ["offline-device", "cluster-2"]
     assert output_device_manager.added == ["cluster-1"]
     manager.discoveredDevicesChanged.emit.assert_called_once_with()
-    old_removed_message.actionTriggered.disconnect.assert_called_once_with(manager._onRemovedPrintersMessageActionTriggered)
+    old_removed_message.actionTriggered.disconnect.assert_called_once_with(manager._removed_printers_message_callback)
     old_removed_message.hide.assert_called_once_with()
     assert set(manager.reported_device_ids) == {"cluster-2"}
     assert set(manager._remote_clusters.keys()) == {"cluster-1"}
@@ -3371,8 +3371,70 @@ def test_native_cloud_output_device_manager_finished_sync_reconciles_devices_and
     assert set(manager._abstract_clusters.keys()) == {"ultimaker_s5"}
     assert len(FakeRemovedMessage.instances) == 1
     assert FakeRemovedMessage.instances[0].device_names == "<li>Removed S3 (Ultimaker S3)</li>"
-    FakeRemovedMessage.instances[0].actionTriggered.connect.assert_called_once_with(manager._onRemovedPrintersMessageActionTriggered)
+    assert callable(manager._removed_printers_message_callback)
+    FakeRemovedMessage.instances[0].actionTriggered.connect.assert_called_once_with(manager._removed_printers_message_callback)
     FakeRemovedMessage.instances[0].show.assert_called_once_with()
+
+
+def test_native_cloud_output_device_manager_removed_printers_action_owns_confirmation():
+    from PyQt6.QtWidgets import QMessageBox
+
+    class FakeCatalog:
+        def i18nc(self, _context, text):
+            return text
+
+        def i18ncp(self, _context, singular, plural, count):
+            return singular.format(count) if count == 1 else plural.format(count)
+
+    class FakeStack:
+        def __init__(self, machine_id):
+            self._machine_id = machine_id
+
+        def getId(self):
+            return self._machine_id
+
+    class FakeRegistry:
+        def __init__(self, machines):
+            self._machines = list(machines)
+
+        def findContainerStacks(self, *, type):
+            assert type == "machine"
+            return list(self._machines)
+
+    class FakeMachineManager:
+        def __init__(self):
+            self.active = []
+            self.removed = []
+
+        def setActiveMachine(self, machine_id):
+            self.active.append(machine_id)
+
+        def removeMachine(self, machine_id):
+            self.removed.append(machine_id)
+
+    removed_message = type("RemovedMessage", (), {"hide": MagicMock()})()
+    machine_manager = FakeMachineManager()
+    application = MagicMock()
+    application.getMachineManager.return_value = machine_manager
+    application.getContainerRegistry.return_value = FakeRegistry([FakeStack("machine-1"), FakeStack("machine-2")])
+
+    manager = type("CloudManagerShell", (), {})()
+    manager.reported_device_ids = ["cluster-1", "cluster-2"]
+    manager._um_cloud_printers = {
+        "cluster-1": FakeStack("machine-1"),
+        "cluster-2": FakeStack("machine-2"),
+    }
+    manager.i18n_catalog = FakeCatalog()
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application), \
+            patch("PyQt6.QtWidgets.QMessageBox.question", return_value = QMessageBox.StandardButton.Yes) as question:
+        _cura_native_core.cloud_output_device_manager_on_removed_printers_message_action_triggered(
+            manager, removed_message, "remove_printers_action")
+
+    question.assert_called_once()
+    assert machine_manager.active == ["machine-1", "machine-2"]
+    assert machine_manager.removed == ["machine-1", "machine-2"]
+    removed_message.hide.assert_called_once_with()
 
 
 def test_native_cloud_output_device_manager_create_machine_stacks_ignores_missing_host_guid_match():

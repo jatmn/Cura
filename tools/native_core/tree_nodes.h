@@ -44,11 +44,14 @@ public:
 
     // variant_name → VariantNode (owned)
     std::unordered_map<std::string, std::unique_ptr<VariantNode>> variants;
+    std::vector<std::string> variant_order;
     // quality_type → QualityNode (global qualities, owned)
     std::unordered_map<std::string, std::unique_ptr<QualityNode>> global_qualities;
+    std::vector<std::string> global_quality_order;
 
     // Load variants + global qualities from ContainerRegistry
     void loadAll(ContainerRegistryWrapper& registry);
+    std::unique_ptr<MachineNode> clone() const;
 };
 
 // Variant node — child of MachineNode
@@ -59,9 +62,11 @@ public:
 
     // material base_file → MaterialNode (owned)
     std::unordered_map<std::string, std::unique_ptr<MaterialNode>> materials;
+    std::vector<std::string> material_order;
 
     // Load materials from ContainerRegistry
     void loadAll(ContainerRegistryWrapper& registry);
+    std::unique_ptr<VariantNode> clone() const;
 };
 
 // Material node — child of VariantNode
@@ -75,9 +80,11 @@ public:
 
     // quality_type → QualityNode (owned)
     std::unordered_map<std::string, std::unique_ptr<QualityNode>> qualities;
+    std::vector<std::string> quality_order;
 
     // Load qualities with fallback cascade
     void loadAllQualities(ContainerRegistryWrapper& registry);
+    std::unique_ptr<MaterialNode> clone() const;
 };
 
 class IntentNode : public NodeBase {
@@ -126,6 +133,7 @@ public:
 
     // Lazy machine node lookup — mirrors Python _MachineNodeMap.__getitem__
     MachineNode* getMachineNode(const std::string& definition_id);
+    MachineNode* cloneMachineNode(const std::string& definition_id);
 
     bool containsMachineDefinition(const std::string& definition_id) const;
     bool isMachineCached(const std::string& definition_id) const;

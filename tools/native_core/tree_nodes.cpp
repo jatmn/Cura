@@ -13,6 +13,124 @@ namespace py = pybind11;
 namespace cura {
 namespace native {
 
+template <typename NodeMap>
+void remember_node_order(const std::string& key, const NodeMap& nodes, std::vector<std::string>& order)
+{
+    if (nodes.find(key) == nodes.end())
+    {
+        order.push_back(key);
+    }
+}
+
+template <typename NodeMap>
+typename NodeMap::mapped_type::element_type* first_node_in_order(const NodeMap& nodes, const std::vector<std::string>& order)
+{
+    for (const auto& key : order)
+    {
+        auto it = nodes.find(key);
+        if (it != nodes.end())
+        {
+            return it->second.get();
+        }
+    }
+    if (nodes.empty())
+    {
+        return nullptr;
+    }
+    return nodes.begin()->second.get();
+}
+
+template <typename NodeMap>
+py::dict ordered_node_dict(NodeMap& nodes, const std::vector<std::string>& order, const py::object& parent)
+{
+    py::dict result;
+    std::unordered_set<std::string> emitted;
+    emitted.reserve(order.size());
+    for (const auto& key : order)
+    {
+        auto it = nodes.find(key);
+        if (it == nodes.end())
+        {
+            continue;
+        }
+        emitted.insert(key);
+        result[py::str(key)] = py::cast(it->second.get(), py::return_value_policy::reference_internal, parent);
+    }
+    for (auto& [key, node] : nodes)
+    {
+        if (emitted.find(key) != emitted.end())
+        {
+            continue;
+        }
+        result[py::str(key)] = py::cast(node.get(), py::return_value_policy::reference_internal, parent);
+    }
+    return result;
+}
+
+py::dict container_metadata_for_id(const std::string& container_id)
+{
+    py::object ContainerRegistry = py::module_::import("UM.Settings.ContainerRegistry").attr("ContainerRegistry");
+    py::object registry = ContainerRegistry.attr("getInstance")();
+    if (!registry.is_none())
+    {
+        py::list metadata_list = registry.attr("findContainersMetadata")(py::arg("id") = container_id);
+        if (py::len(metadata_list) > 0 && py::isinstance<py::dict>(metadata_list[0]))
+        {
+            return py::reinterpret_borrow<py::dict>(metadata_list[0]);
+        }
+    }
+    return py::dict();
+}
+
+py::object container_metadata_entry_for_id(const std::string& container_id, const std::string& key, py::object default_value)
+{
+    py::dict metadata = container_metadata_for_id(container_id);
+    py::str key_obj(key);
+    if (metadata.contains(key_obj))
+    {
+        return py::reinterpret_borrow<py::object>(metadata[key_obj]);
+    }
+    return default_value;
+}
+
+int container_metadata_int_for_id(const std::string& container_id, const std::string& key, int fallback = -1)
+{
+    py::object value = container_metadata_entry_for_id(container_id, key, py::none());
+    if (value.is_none())
+    {
+        return fallback;
+    }
+    if (py::isinstance<py::int_>(value))
+    {
+        return py::cast<int>(value);
+    }
+    if (py::isinstance<py::str>(value))
+    {
+        return std::atoi(py::cast<std::string>(value).c_str());
+    }
+    return py::cast<int>(value);
+}
+
+void load_machine_node_deep(MachineNode& machine_node)
+{
+    ContainerRegistryWrapper& registry = ContainerTree::instance().registry();
+    machine_node.loadAll(registry);
+    for (auto& [variant_name, variant_node] : machine_node.variants)
+    {
+        (void) variant_name;
+        variant_node->loadAll(registry);
+        for (auto& [base_file, material_node] : variant_node->materials)
+        {
+            (void) base_file;
+            material_node->loadAllQualities(registry);
+        }
+    }
+}
+
+void reset_machine_node(MachineNode* machine_node);
+
+py::object load_container_by_id(const std::string& container_id);
+
 void registerTreeNodes(py::module_& m)
 {
     m.def("emitMaterialChangedForLoadedMachines", &cura::native::emitMaterialChangedForLoadedMachines,
@@ -26,8 +144,57 @@ void registerTreeNodes(py::module_& m)
         .def_readwrite("has_materials", &cura::native::MachineNode::has_materials)
         .def_readwrite("has_variants", &cura::native::MachineNode::has_variants)
         .def_readwrite("has_machine_quality", &cura::native::MachineNode::has_machine_quality)
+        .def_readwrite("supports_abstract_color", &cura::native::MachineNode::supports_abstract_color)
         .def_readwrite("quality_definition", &cura::native::MachineNode::quality_definition)
+        .def_readwrite("exclude_materials", &cura::native::MachineNode::exclude_materials)
+        .def_readwrite("preferred_variant_name", &cura::native::MachineNode::preferred_variant_name)
+        .def_readwrite("preferred_material", &cura::native::MachineNode::preferred_material)
+        .def_readwrite("preferred_quality_type", &cura::native::MachineNode::preferred_quality_type)
         .def_readwrite("is_loaded", &cura::native::MachineNode::is_loaded)
+        .def_property_readonly("variants", [](cura::native::MachineNode& self) {
+            load_machine_node_deep(self);
+            py::object parent = py::cast(&self, py::return_value_policy::reference);
+            return ordered_node_dict(self.variants, self.variant_order, parent);
+        })
+        .def_property_readonly("global_qualities", [](cura::native::MachineNode& self) {
+            load_machine_node_deep(self);
+            py::object parent = py::cast(&self, py::return_value_policy::reference);
+            return ordered_node_dict(self.global_qualities, self.global_quality_order, parent);
+        })
+        .def_property_readonly("container", [](cura::native::MachineNode& self) {
+            return load_container_by_id(self.container_id);
+        })
+        .def("getMetadata", [](cura::native::MachineNode& self) {
+            return container_metadata_for_id(self.container_id);
+        })
+        .def("getMetaDataEntry", [](cura::native::MachineNode& self, const std::string& key, py::object default_value) {
+            return container_metadata_entry_for_id(self.container_id, key, default_value);
+        }, py::arg("key"), py::arg("default") = py::none())
+        .def("preferredGlobalQuality", [](cura::native::MachineNode& self) -> py::object {
+            load_machine_node_deep(self);
+            auto it = self.global_qualities.find(self.preferred_quality_type);
+            QualityNode* quality_node = it != self.global_qualities.end() ? it->second.get()
+                : first_node_in_order(self.global_qualities, self.global_quality_order);
+            if (quality_node == nullptr)
+            {
+                return py::none();
+            }
+            return py::cast(quality_node, py::return_value_policy::reference_internal, py::cast(&self, py::return_value_policy::reference));
+        })
+        .def("isExcludedMaterialBaseFile", [](const cura::native::MachineNode& self, const std::string& material_base_file) {
+            for (const auto& exclude_material : self.exclude_materials)
+            {
+                if (!exclude_material.empty() && material_base_file.find(exclude_material) != std::string::npos)
+                {
+                    return true;
+                }
+            }
+            return false;
+        })
+        .def("_loadAll", [](cura::native::MachineNode& self) {
+            reset_machine_node(&self);
+            load_machine_node_deep(self);
+        })
         .def("loadAll", &cura::native::MachineNode::loadAll, py::arg("registry"));
 
     // Expose VariantNode
@@ -36,6 +203,106 @@ void registerTreeNodes(py::module_& m)
         .def_readwrite("container_id", &cura::native::VariantNode::container_id)
         .def_readwrite("variant_name", &cura::native::VariantNode::variant_name)
         .def_readwrite("is_loaded", &cura::native::VariantNode::is_loaded)
+        .def_property_readonly("machine", [](cura::native::VariantNode& self) -> py::object {
+            if (self.machine == nullptr)
+            {
+                return py::none();
+            }
+            return py::cast(self.machine, py::return_value_policy::reference_internal, py::cast(&self, py::return_value_policy::reference));
+        })
+        .def_property_readonly("materials", [](cura::native::VariantNode& self) {
+            ContainerRegistryWrapper& registry = ContainerTree::instance().registry();
+            self.loadAll(registry);
+            for (auto& [base_file, material_node] : self.materials)
+            {
+                (void) base_file;
+                material_node->loadAllQualities(registry);
+            }
+            py::object parent = py::cast(&self, py::return_value_policy::reference);
+            return ordered_node_dict(self.materials, self.material_order, parent);
+        })
+        .def_property_readonly("container", [](cura::native::VariantNode& self) {
+            return load_container_by_id(self.container_id);
+        })
+        .def("getMetadata", [](cura::native::VariantNode& self) {
+            return container_metadata_for_id(self.container_id);
+        })
+        .def("getMetaDataEntry", [](cura::native::VariantNode& self, const std::string& key, py::object default_value) {
+            return container_metadata_entry_for_id(self.container_id, key, default_value);
+        }, py::arg("key"), py::arg("default") = py::none())
+        .def("preferredMaterial", [](cura::native::VariantNode& self, int approximate_diameter) -> py::object {
+            ContainerRegistryWrapper& registry = ContainerTree::instance().registry();
+            self.loadAll(registry);
+            auto find_preferred = [&](const std::string& preferred_base_file) -> MaterialNode* {
+                for (const auto& base_file : self.material_order)
+                {
+                    auto it = self.materials.find(base_file);
+                    if (it == self.materials.end())
+                    {
+                        continue;
+                    }
+                    MaterialNode* material_node = it->second.get();
+                    if (base_file == preferred_base_file &&
+                        container_metadata_int_for_id(material_node->container_id, "approximate_diameter") == approximate_diameter)
+                    {
+                        return material_node;
+                    }
+                }
+                for (auto& [base_file, material_node] : self.materials)
+                {
+                    if (base_file == preferred_base_file &&
+                        container_metadata_int_for_id(material_node->container_id, "approximate_diameter") == approximate_diameter)
+                    {
+                        return material_node.get();
+                    }
+                }
+                return nullptr;
+            };
+
+            MaterialNode* preferred = find_preferred(self.machine != nullptr ? self.machine->preferred_material : "");
+            if (preferred == nullptr && approximate_diameter == 2 && self.machine != nullptr)
+            {
+                preferred = find_preferred(self.machine->preferred_material + "_175");
+            }
+            if (preferred == nullptr)
+            {
+                for (const auto& base_file : self.material_order)
+                {
+                    auto it = self.materials.find(base_file);
+                    if (it == self.materials.end())
+                    {
+                        continue;
+                    }
+                    MaterialNode* material_node = it->second.get();
+                    if (container_metadata_int_for_id(material_node->container_id, "approximate_diameter") == approximate_diameter)
+                    {
+                        preferred = material_node;
+                        break;
+                    }
+                }
+            }
+            if (preferred == nullptr)
+            {
+                for (auto& [base_file, material_node] : self.materials)
+                {
+                    (void) base_file;
+                    if (container_metadata_int_for_id(material_node->container_id, "approximate_diameter") == approximate_diameter)
+                    {
+                        preferred = material_node.get();
+                        break;
+                    }
+                }
+            }
+            if (preferred == nullptr)
+            {
+                preferred = first_node_in_order(self.materials, self.material_order);
+            }
+            if (preferred == nullptr)
+            {
+                return py::none();
+            }
+            return py::cast(preferred, py::return_value_policy::reference_internal, py::cast(&self, py::return_value_policy::reference));
+        }, py::arg("approximate_diameter"))
         .def("loadAll", &cura::native::VariantNode::loadAll, py::arg("registry"));
 
     // Expose MaterialNode
@@ -47,6 +314,69 @@ void registerTreeNodes(py::module_& m)
         .def_readwrite("brand", &cura::native::MaterialNode::brand)
         .def_readwrite("guid", &cura::native::MaterialNode::guid)
         .def_readwrite("is_loaded", &cura::native::MaterialNode::is_loaded)
+        .def_property_readonly("variant", [](cura::native::MaterialNode& self) -> py::object {
+            if (self.variant == nullptr)
+            {
+                return py::none();
+            }
+            return py::cast(self.variant, py::return_value_policy::reference_internal, py::cast(&self, py::return_value_policy::reference));
+        })
+        .def_property_readonly("qualities", [](cura::native::MaterialNode& self) {
+            self.loadAllQualities(ContainerTree::instance().registry());
+            py::object parent = py::cast(&self, py::return_value_policy::reference);
+            return ordered_node_dict(self.qualities, self.quality_order, parent);
+        })
+        .def_property_readonly("container", [](cura::native::MaterialNode& self) {
+            return load_container_by_id(self.container_id);
+        })
+        .def("getMetadata", [](cura::native::MaterialNode& self) {
+            return container_metadata_for_id(self.container_id);
+        })
+        .def("getMetaDataEntry", [](cura::native::MaterialNode& self, const std::string& key, py::object default_value) {
+            return container_metadata_entry_for_id(self.container_id, key, default_value);
+        }, py::arg("key"), py::arg("default") = py::none())
+        .def("preferredQuality", [](cura::native::MaterialNode& self) -> py::object {
+            self.loadAllQualities(ContainerTree::instance().registry());
+            QualityNode* preferred = nullptr;
+            if (self.variant != nullptr && self.variant->machine != nullptr)
+            {
+                for (const auto& quality_id : self.quality_order)
+                {
+                    auto it = self.qualities.find(quality_id);
+                    if (it == self.qualities.end())
+                    {
+                        continue;
+                    }
+                    QualityNode* quality_node = it->second.get();
+                    if (quality_node->quality_type == self.variant->machine->preferred_quality_type)
+                    {
+                        preferred = quality_node;
+                        break;
+                    }
+                }
+            }
+            if (preferred == nullptr && self.variant != nullptr && self.variant->machine != nullptr)
+            {
+                for (auto& [quality_id, quality_node] : self.qualities)
+                {
+                    (void) quality_id;
+                    if (quality_node->quality_type == self.variant->machine->preferred_quality_type)
+                    {
+                        preferred = quality_node.get();
+                        break;
+                    }
+                }
+            }
+            if (preferred == nullptr)
+            {
+                preferred = first_node_in_order(self.qualities, self.quality_order);
+            }
+            if (preferred == nullptr)
+            {
+                return py::none();
+            }
+            return py::cast(preferred, py::return_value_policy::reference_internal, py::cast(&self, py::return_value_policy::reference));
+        })
         .def("loadAllQualities", &cura::native::MaterialNode::loadAllQualities, py::arg("registry"));
 
     // Expose QualityNode
@@ -74,6 +404,7 @@ void registerTreeNodes(py::module_& m)
     py::class_<cura::native::ContainerTree>(m, "ContainerTree")
         .def_static("instance", &cura::native::ContainerTree::instance, py::return_value_policy::reference)
         .def("getMachineNode", &cura::native::ContainerTree::getMachineNode, py::return_value_policy::reference_internal)
+        .def("cloneMachineNode", &cura::native::ContainerTree::cloneMachineNode, py::return_value_policy::take_ownership)
         .def("containsMachineDefinition", &cura::native::ContainerTree::containsMachineDefinition)
         .def("isMachineCached", &cura::native::ContainerTree::isMachineCached)
         .def("getCurrentQualityGroups", &cura::native::ContainerTree::getCurrentQualityGroups)
@@ -436,6 +767,69 @@ std::unique_ptr<QualityNode> QualityNode::clone() const
     return node;
 }
 
+std::unique_ptr<MaterialNode> MaterialNode::clone() const
+{
+    auto node = std::make_unique<MaterialNode>();
+    node->container_id = container_id;
+    node->is_loaded = is_loaded;
+    node->base_file = base_file;
+    node->material_type = material_type;
+    node->brand = brand;
+    node->guid = guid;
+    node->quality_order = quality_order;
+    for (const auto& [quality_id, quality_node] : qualities)
+    {
+        node->qualities[quality_id] = quality_node->clone();
+    }
+    return node;
+}
+
+std::unique_ptr<VariantNode> VariantNode::clone() const
+{
+    auto node = std::make_unique<VariantNode>();
+    node->container_id = container_id;
+    node->is_loaded = is_loaded;
+    node->variant_name = variant_name;
+    node->material_order = material_order;
+    for (const auto& [base_file, material_node] : materials)
+    {
+        auto cloned_material = material_node->clone();
+        cloned_material->variant = node.get();
+        node->materials[base_file] = std::move(cloned_material);
+    }
+    return node;
+}
+
+std::unique_ptr<MachineNode> MachineNode::clone() const
+{
+    auto node = std::make_unique<MachineNode>();
+    node->container_id = container_id;
+    node->definition_id = definition_id;
+    node->is_loaded = is_loaded;
+    node->has_materials = has_materials;
+    node->has_variants = has_variants;
+    node->has_machine_quality = has_machine_quality;
+    node->supports_abstract_color = supports_abstract_color;
+    node->quality_definition = quality_definition;
+    node->exclude_materials = exclude_materials;
+    node->preferred_variant_name = preferred_variant_name;
+    node->preferred_material = preferred_material;
+    node->preferred_quality_type = preferred_quality_type;
+    node->variant_order = variant_order;
+    node->global_quality_order = global_quality_order;
+    for (const auto& [variant_name_key, variant_node] : variants)
+    {
+        auto cloned_variant = variant_node->clone();
+        cloned_variant->machine = node.get();
+        node->variants[variant_name_key] = std::move(cloned_variant);
+    }
+    for (const auto& [quality_type, quality_node] : global_qualities)
+    {
+        node->global_qualities[quality_type] = quality_node->clone();
+    }
+    return node;
+}
+
 void QualityNode::configureIntents(std::vector<MetadataMap> intents_metadata, bool global_quality)
 {
     is_global = global_quality;
@@ -511,6 +905,10 @@ void MachineNode::loadAll(ContainerRegistryWrapper& registry)
         return;
     }
     is_loaded = true;
+    variants.clear();
+    variant_order.clear();
+    global_qualities.clear();
+    global_quality_order.clear();
 
     if (!has_variants)
     {
@@ -519,6 +917,7 @@ void MachineNode::loadAll(ContainerRegistryWrapper& registry)
         variant_node->container_id = "empty_variant";
         variant_node->variant_name = "empty";
         variant_node->machine = this;
+        remember_node_order("empty", variants, variant_order);
         variants["empty"] = std::move(variant_node);
     }
     else
@@ -549,6 +948,7 @@ void MachineNode::loadAll(ContainerRegistryWrapper& registry)
                 variant_node->container_id = (id_it != variant_meta.end()) ? py::cast<std::string>(id_it->second) : variant_name;
                 variant_node->variant_name = variant_name;
                 variant_node->machine = this;
+                remember_node_order(variant_name, variants, variant_order);
                 variants[variant_name] = std::move(variant_node);
             }
         }
@@ -559,6 +959,7 @@ void MachineNode::loadAll(ContainerRegistryWrapper& registry)
             variant_node->container_id = "empty_variant";
             variant_node->variant_name = "empty";
             variant_node->machine = this;
+            remember_node_order("empty", variants, variant_order);
             variants["empty"] = std::move(variant_node);
         }
     }
@@ -598,6 +999,7 @@ void MachineNode::loadAll(ContainerRegistryWrapper& registry)
         if (qid_it == quality_meta.end() || qt_it == quality_meta.end())
             continue;
         std::string qtype = py::cast<std::string>(qt_it->second);
+        remember_node_order(qtype, global_qualities, global_quality_order);
         global_qualities[qtype] = make_quality_node(quality_meta, py::cast<py::object>(py::none()));
         global_qualities[qtype]->configureIntents({}, true);
     }
@@ -612,6 +1014,8 @@ void VariantNode::loadAll(ContainerRegistryWrapper& registry)
         return;
     }
     is_loaded = true;
+    materials.clear();
+    material_order.clear();
 
     if (!machine->has_materials)
     {
@@ -622,6 +1026,7 @@ void VariantNode::loadAll(ContainerRegistryWrapper& registry)
         mat_node->brand = "empty_brand";
         mat_node->guid = "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF";
         mat_node->variant = this;
+        remember_node_order("empty_material", materials, material_order);
         materials["empty_material"] = std::move(mat_node);
         return;
     }
@@ -655,6 +1060,7 @@ void VariantNode::loadAll(ContainerRegistryWrapper& registry)
 
     // Match Python's dict update order: global, machine, then variant metadata overrides.
     std::unordered_map<std::string, MetadataMap> materials_per_base_file;
+    std::vector<std::string> material_keys_in_order;
     std::vector<std::vector<MetadataMap>*> material_sources = {&fdm_materials, &machine_materials, &variant_materials};
     for (auto* source : material_sources)
     {
@@ -664,12 +1070,20 @@ void VariantNode::loadAll(ContainerRegistryWrapper& registry)
             if (bf_it == mat_meta.end())
                 continue;
             std::string base_file = py::cast<std::string>(bf_it->second);
+            if (materials_per_base_file.find(base_file) == materials_per_base_file.end())
+            {
+                material_keys_in_order.push_back(base_file);
+            }
             materials_per_base_file[base_file] = mat_meta;
         }
     }
 
-    for (auto& [base_file, mat_meta] : materials_per_base_file)
+    for (const auto& base_file : material_keys_in_order)
     {
+        auto mat_meta_it = materials_per_base_file.find(base_file);
+        if (mat_meta_it == materials_per_base_file.end())
+            continue;
+        auto& mat_meta = mat_meta_it->second;
         auto bf_it = mat_meta.find("base_file");
         auto mt_it = mat_meta.find("material");
         auto br_it = mat_meta.find("brand");
@@ -705,7 +1119,21 @@ void VariantNode::loadAll(ContainerRegistryWrapper& registry)
         mat_node->guid = (guid_it != mat_meta.end()) ? py::cast<std::string>(guid_it->second) : "";
         mat_node->variant = this;
 
+        remember_node_order(base_file, materials, material_order);
         materials[base_file] = std::move(mat_node);
+    }
+
+    if (materials.empty())
+    {
+        auto mat_node = std::make_unique<MaterialNode>();
+        mat_node->container_id = "empty_material";
+        mat_node->base_file = "empty_material";
+        mat_node->material_type = "empty";
+        mat_node->brand = "empty_brand";
+        mat_node->guid = "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF";
+        mat_node->variant = this;
+        remember_node_order("empty_material", materials, material_order);
+        materials["empty_material"] = std::move(mat_node);
     }
 }
 
@@ -718,6 +1146,13 @@ void MaterialNode::loadAllQualities(ContainerRegistryWrapper& registry)
         return;
     }
     is_loaded = true;
+    qualities.clear();
+    quality_order.clear();
+
+    auto store_quality = [this](const std::string& qid, std::unique_ptr<QualityNode> quality_node) {
+        remember_node_order(qid, qualities, quality_order);
+        qualities[qid] = std::move(quality_node);
+    };
 
     if (!variant->machine->has_machine_quality)
     {
@@ -737,7 +1172,7 @@ void MaterialNode::loadAllQualities(ContainerRegistryWrapper& registry)
             if (qid_it == q.end())
                 continue;
             std::string qid = py::cast<std::string>(qid_it->second);
-            qualities[qid] = make_quality_node(q, py::cast<py::object>(py::none()));
+            store_quality(qid, make_quality_node(q, py::cast<py::object>(py::none())));
             qualities[qid]->configureIntents(
                 find_quality_intents(registry, "fdmprinter", variant->variant_name, metadata_string(q, "material"), qualities[qid]->quality_type, false),
                 false);
@@ -760,7 +1195,7 @@ void MaterialNode::loadAllQualities(ContainerRegistryWrapper& registry)
             if (qid_it == q.end())
                 continue;
             std::string qid = py::cast<std::string>(qid_it->second);
-            qualities[qid] = make_quality_node(q, py::cast<py::object>(py::none()));
+            store_quality(qid, make_quality_node(q, py::cast<py::object>(py::none())));
             qualities[qid]->configureIntents(
                 find_quality_intents(registry, variant->machine->quality_definition, variant->variant_name, metadata_string(q, "material"), qualities[qid]->quality_type, false),
                 false);
@@ -804,7 +1239,7 @@ void MaterialNode::loadAllQualities(ContainerRegistryWrapper& registry)
                 if (qid_it == q.end())
                     continue;
                 std::string qid = py::cast<std::string>(qid_it->second);
-                qualities[qid] = make_quality_node(q, py::cast<py::object>(py::none()));
+                store_quality(qid, make_quality_node(q, py::cast<py::object>(py::none())));
                 qualities[qid]->configureIntents(
                     find_quality_intents(registry, variant->machine->quality_definition, variant->variant_name, metadata_string(q, "material"), qualities[qid]->quality_type, false),
                     false);
@@ -878,7 +1313,7 @@ void MaterialNode::loadAllQualities(ContainerRegistryWrapper& registry)
                 if (qid_it == q.end())
                     continue;
                 std::string qid = py::cast<std::string>(qid_it->second);
-                qualities[qid] = make_quality_node(q, py::cast<py::object>(py::none()));
+                store_quality(qid, make_quality_node(q, py::cast<py::object>(py::none())));
                 qualities[qid]->configureIntents(
                     find_quality_intents(registry, variant->machine->quality_definition, variant->variant_name, metadata_string(q, "material"), qualities[qid]->quality_type, false),
                     false);
@@ -925,7 +1360,7 @@ void MaterialNode::loadAllQualities(ContainerRegistryWrapper& registry)
                 if (qid_it == q.end())
                     continue;
                 std::string qid = py::cast<std::string>(qid_it->second);
-                qualities[qid] = make_quality_node(q, py::cast<py::object>(py::none()));
+                store_quality(qid, make_quality_node(q, py::cast<py::object>(py::none())));
                 qualities[qid]->configureIntents(
                     find_quality_intents(registry, variant->machine->quality_definition, variant->variant_name, metadata_string(q, "material"), qualities[qid]->quality_type, false),
                     false);
@@ -972,7 +1407,7 @@ void MaterialNode::loadAllQualities(ContainerRegistryWrapper& registry)
                 if (qid_it == q.end())
                     continue;
                 std::string qid = py::cast<std::string>(qid_it->second);
-                qualities[qid] = make_quality_node(q, py::cast<py::object>(py::none()));
+                store_quality(qid, make_quality_node(q, py::cast<py::object>(py::none())));
                 qualities[qid]->configureIntents(
                     find_quality_intents(registry, variant->machine->quality_definition, variant->variant_name, metadata_string(q, "material"), qualities[qid]->quality_type, false),
                     false);
@@ -1001,7 +1436,7 @@ void MaterialNode::loadAllQualities(ContainerRegistryWrapper& registry)
             if (qid_it == q.end())
                 continue;
             std::string qid = py::cast<std::string>(qid_it->second);
-            qualities[qid] = make_quality_node(q, py::cast<py::object>(py::none()));
+            store_quality(qid, make_quality_node(q, py::cast<py::object>(py::none())));
             qualities[qid]->configureIntents(
                 find_quality_intents(registry, variant->machine->quality_definition, variant->variant_name, metadata_string(q, "material"), qualities[qid]->quality_type, false),
                 false);
@@ -1011,7 +1446,7 @@ void MaterialNode::loadAllQualities(ContainerRegistryWrapper& registry)
     if (qualities.empty())
     {
         auto empty_quality = make_quality_node(empty_quality_metadata(), py::cast<py::object>(py::none()));
-        qualities[empty_quality->quality_id] = std::move(empty_quality);
+        store_quality(empty_quality->quality_id, std::move(empty_quality));
         qualities["empty_quality"]->configureIntents({}, false);
     }
 
@@ -1109,6 +1544,17 @@ MachineNode* ContainerTree::getMachineNode(const std::string& definition_id)
     MachineNode* ptr = machine_node.get();
     machines_[definition_id] = std::move(machine_node);
     return ptr;
+}
+
+MachineNode* ContainerTree::cloneMachineNode(const std::string& definition_id)
+{
+    MachineNode* machine_node = getMachineNode(definition_id);
+    if (machine_node == nullptr)
+    {
+        return nullptr;
+    }
+    load_machine_node_deep(*machine_node);
+    return machine_node->clone().release();
 }
 
 pybind11::dict ContainerTree::getCurrentQualityGroups()

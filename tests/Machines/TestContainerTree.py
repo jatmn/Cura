@@ -45,21 +45,33 @@ def application():
 def native_tree():
     tree = MagicMock()
     cached = set()
+    cloned_nodes = {}
 
     def get_machine_node(definition_id):
         cached.add(definition_id)
         return MagicMock()
 
+    def clone_machine_node(definition_id):
+        cached.add(definition_id)
+        if definition_id not in cloned_nodes:
+            cloned_nodes[definition_id] = MagicMock()
+        return cloned_nodes[definition_id]
+
     def invalidate_all():
         cached.clear()
+        cloned_nodes.clear()
 
     def remove_container(_container_id):
         cached.clear()
+        cloned_nodes.clear()
 
     def update_container_metadata(_container_id):
         cached.clear()
+        cloned_nodes.clear()
 
     tree.getMachineNode.side_effect = get_machine_node
+    tree.cloneMachineNode.side_effect = clone_machine_node
+    tree._cloned_nodes = cloned_nodes
     tree.invalidateAll.side_effect = invalidate_all
     tree.onContainerRemoved.side_effect = remove_container
     tree.onContainerMetaDataChanged.side_effect = update_container_metadata
@@ -144,38 +156,36 @@ def test_machine_node_lookup_primes_native_cache(container_registry, native_tree
     with patch("UM.Settings.ContainerRegistry.ContainerRegistry.getInstance", MagicMock(return_value = container_registry)):
         with patch("cura.Machines.ContainerTree._container_registry.ContainerTree.instance", MagicMock(return_value = native_tree)):
             with patch("cura.CuraApplication.CuraApplication.getInstance", MagicMock(return_value = application)):
-                with patch("cura.Machines.ContainerTree.MachineNode", MagicMock(return_value = MagicMock(materialsChanged = MagicMock(connect = MagicMock())))) as machine_node_cls:
-                    container_tree = ContainerTree()
-                    container_tree.machines["machine_1"]
+                container_tree = ContainerTree()
+                machine_node = container_tree.machines["machine_1"]
 
-    native_tree.getMachineNode.assert_called_once_with("machine_1")
-    machine_node_cls.assert_called_once_with("machine_1")
+    assert machine_node is native_tree._cloned_nodes["machine_1"]
+    native_tree.cloneMachineNode.assert_called_once_with("machine_1")
     assert container_tree.machines.is_loaded("machine_1")
 
 
 def test_machine_node_lookup_rebuilds_after_native_invalidation(container_registry, native_tree, application):
-    first_machine_node = MagicMock(materialsChanged = MagicMock(connect = MagicMock()))
-    second_machine_node = MagicMock(materialsChanged = MagicMock(connect = MagicMock()))
+    first_machine_node = MagicMock()
+    second_machine_node = MagicMock()
 
     with patch("UM.Settings.ContainerRegistry.ContainerRegistry.getInstance", MagicMock(return_value = container_registry)):
         with patch("cura.Machines.ContainerTree._container_registry.ContainerTree.instance", MagicMock(return_value = native_tree)):
             with patch("cura.CuraApplication.CuraApplication.getInstance", MagicMock(return_value = application)):
-                with patch("cura.Machines.ContainerTree.MachineNode", MagicMock(side_effect = [first_machine_node, second_machine_node])) as machine_node_cls:
-                    container_tree = ContainerTree()
+                native_tree.cloneMachineNode.side_effect = [first_machine_node, second_machine_node]
+                container_tree = ContainerTree()
 
-                    original = container_tree.machines["machine_1"]
-                    assert original is first_machine_node
-                    assert container_tree.machines.is_loaded("machine_1")
+                original = container_tree.machines["machine_1"]
+                assert original is first_machine_node
+                assert container_tree.machines.is_loaded("machine_1")
 
-                    container_tree._onContainerAdded(MagicMock())
+                container_tree._onContainerAdded(MagicMock())
 
-                    assert not container_tree.machines.is_loaded("machine_1")
+                assert not container_tree.machines.is_loaded("machine_1")
 
-                    refreshed = container_tree.machines["machine_1"]
-                    assert refreshed is second_machine_node
+                refreshed = container_tree.machines["machine_1"]
+                assert refreshed is second_machine_node
 
-    assert machine_node_cls.call_count == 2
-    assert native_tree.getMachineNode.call_count == 2
+    assert native_tree.cloneMachineNode.call_count == 2
 
 
 def test_material_add_emits_materials_changed_for_loaded_machine(container_registry, native_tree, application):

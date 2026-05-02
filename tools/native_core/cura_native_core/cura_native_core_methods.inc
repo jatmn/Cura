@@ -154,6 +154,7 @@ PyMethodDef methods[] = {
     {"cloud_output_device_manager_on_get_remote_cluster_failed", cloud_output_device_manager_on_get_remote_cluster_failed, METH_VARARGS, "Handle failed remote UM3 cloud-cluster sync in native code."},
     {"cloud_output_device_manager_update_online_printers", cloud_output_device_manager_update_online_printers, METH_VARARGS, "Update UM3 cloud-printer online metadata in native code."},
     {"cloud_output_device_manager_devices_removed_from_account", cloud_output_device_manager_devices_removed_from_account, METH_VARARGS, "Handle UM3 cloud printers removed from account in native code."},
+    {"cloud_output_device_manager_on_removed_printers_message_action_triggered", cloud_output_device_manager_on_removed_printers_message_action_triggered, METH_VARARGS, "Handle removed-printer confirmation actions in native code."},
     {"cloud_output_device_manager_on_discovered_device_removed", cloud_output_device_manager_on_discovered_device_removed, METH_VARARGS, "Handle offline UM3 cloud-device removal in native code."},
     {"plugin_api_descriptor", plugin_api_descriptor, METH_NOARGS, "Return the native plugin API descriptor."},
     {"bridge_event", bridge_event, METH_VARARGS, "Bridge a native event to the Python/Qt thread boundary."},

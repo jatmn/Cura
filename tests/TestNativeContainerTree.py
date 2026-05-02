@@ -87,6 +87,91 @@ def _build_native_quality_registry(*, include_buildplate_variant = False, includ
     return registry
 
 
+def _build_native_ordered_fallback_registry():
+    registry = MagicMock()
+
+    machine_metadata = {
+        "id": "machine_1",
+        "has_materials": "true",
+        "has_variants": "true",
+        "has_machine_quality": "true",
+        "quality_definition": "machine_1",
+        "preferred_variant_name": "missing_variant",
+        "preferred_material": "missing_material",
+        "preferred_quality_type": "missing_quality",
+    }
+    variants = [
+        {"id": "variant_a", "name": "Variant Alpha", "hardware_type": "nozzle"},
+        {"id": "variant_b", "name": "Variant Beta", "hardware_type": "nozzle"},
+    ]
+    materials_by_variant = {
+        "Variant Alpha": [
+            {"id": "material_first", "base_file": "material_first", "material": "pla", "brand": "generic", "GUID": "guid-first", "approximate_diameter": "3"},
+            {"id": "material_second", "base_file": "material_second", "material": "pla", "brand": "generic", "GUID": "guid-second", "approximate_diameter": "3"},
+        ],
+        "Variant Beta": [
+            {"id": "material_third", "base_file": "material_third", "material": "pla", "brand": "generic", "GUID": "guid-third", "approximate_diameter": "3"},
+        ],
+    }
+    global_qualities = [
+        {"id": "global_quality_first", "quality_type": "draft", "name": "Draft", "global_quality": "True"},
+        {"id": "global_quality_second", "quality_type": "normal", "name": "Normal", "global_quality": "True"},
+    ]
+    qualities_by_material = {
+        "material_first": [
+            {"id": "quality_first", "quality_type": "draft", "material": "material_first", "name": "Draft"},
+            {"id": "quality_second", "quality_type": "normal", "material": "material_first", "name": "Normal"},
+        ],
+        "material_second": [
+            {"id": "quality_third", "quality_type": "draft", "material": "material_second", "name": "Draft"},
+        ],
+        "material_third": [
+            {"id": "quality_fourth", "quality_type": "draft", "material": "material_third", "name": "Draft"},
+        ],
+    }
+    metadata_by_id = {item["id"]: item for group in materials_by_variant.values() for item in group}
+
+    def find_containers_metadata(**kwargs):
+        container_id = kwargs.get("id")
+        if container_id == "machine_1":
+            return [machine_metadata]
+        if container_id in metadata_by_id:
+            return [metadata_by_id[container_id]]
+        return []
+
+    def find_instance_containers_metadata(**kwargs):
+        if kwargs.get("type") == "variant" and kwargs.get("definition") == "machine_1":
+            if kwargs.get("hardware_type") == "nozzle":
+                return list(variants)
+            return list(variants)
+        if kwargs.get("type") == "material":
+            if kwargs.get("definition") == "fdmprinter":
+                return []
+            if kwargs.get("definition") == "machine_1":
+                return list(materials_by_variant.get(kwargs.get("variant_name"), []))
+            return []
+        if kwargs.get("type") == "quality":
+            if kwargs.get("global_quality") in ("True", True):
+                return list(global_qualities)
+            if kwargs.get("definition") == "machine_1":
+                return list(qualities_by_material.get(kwargs.get("material"), []))
+            return []
+        if kwargs.get("type") == "intent":
+            return []
+        return []
+
+    def find_instance_containers(**kwargs):
+        container_id = kwargs.get("id")
+        if container_id in {"global_quality_first", "global_quality_second", "quality_first", "quality_second", "quality_third", "quality_fourth", "empty_quality", "empty_intent"}:
+            return [MagicMock(getId = MagicMock(return_value = container_id))]
+        return []
+
+    registry.findContainersMetadata.side_effect = find_containers_metadata
+    registry.findInstanceContainersMetadata.side_effect = find_instance_containers_metadata
+    registry.findInstanceContainers.side_effect = find_instance_containers
+    return registry
+
+
 def _build_global_stack(variant_name: str = "Variant One", material_base_file: str = "material_1", has_materials = "true"):
     extruder = SimpleNamespace(
         isEnabled = True,
@@ -233,3 +318,63 @@ def test_native_quality_groups_follow_runtime_has_materials_override():
 
     assert "normal" in quality_groups
     assert quality_groups["normal"].nodes_for_extruders[0].container_id == "quality_no_materials"
+
+
+def test_native_cloned_machine_node_exposes_loaded_variant_material_quality_tree():
+    registry = _build_native_quality_registry()
+    application = _build_application(_build_global_stack())
+
+    with patch("UM.Settings.ContainerRegistry.ContainerRegistry.getInstance", MagicMock(return_value = registry)):
+        with patch("cura.CuraApplication.CuraApplication.getInstance", MagicMock(return_value = application)):
+            native_tree = _container_registry.ContainerTree.instance()
+            native_tree.invalidateAll()
+            machine_node = native_tree.cloneMachineNode("machine_1")
+
+    assert machine_node.quality_definition == "machine_1"
+    assert "Variant One" in machine_node.variants
+    variant_node = machine_node.variants["Variant One"]
+    assert variant_node.machine.container_id == "machine_1"
+    assert "material_1" in variant_node.materials
+    material_node = variant_node.preferredMaterial(3)
+    assert material_node.base_file == "material_1"
+    quality_node = material_node.preferredQuality()
+    assert quality_node.container_id == "quality_1"
+    assert machine_node.preferredGlobalQuality().container_id == "global_quality_1"
+
+
+def test_native_cloned_machine_node_preserves_insertion_order_for_fallbacks():
+    registry = _build_native_ordered_fallback_registry()
+    application = _build_application(_build_global_stack("Missing Variant", "material_first"))
+
+    with patch("UM.Settings.ContainerRegistry.ContainerRegistry.getInstance", MagicMock(return_value = registry)):
+        with patch("cura.CuraApplication.CuraApplication.getInstance", MagicMock(return_value = application)):
+            native_tree = _container_registry.ContainerTree.instance()
+            native_tree.invalidateAll()
+            machine_node = native_tree.cloneMachineNode("machine_1")
+
+    assert list(machine_node.variants.keys()) == ["Variant Alpha", "Variant Beta"]
+    variant_node = next(iter(machine_node.variants.values()))
+    assert variant_node.container_id == "variant_a"
+    assert list(variant_node.materials.keys()) == ["material_first", "material_second"]
+    material_node = variant_node.preferredMaterial(3)
+    assert material_node.container_id == "material_first"
+    assert list(material_node.qualities.keys()) == ["quality_first", "quality_second"]
+    assert material_node.preferredQuality().container_id == "quality_first"
+    assert list(machine_node.global_qualities.keys()) == ["draft", "normal"]
+    assert machine_node.preferredGlobalQuality().container_id == "global_quality_first"
+
+
+def test_native_cloned_machine_node_supports_machine_settings_reload_hook():
+    registry = _build_native_quality_registry()
+    application = _build_application(_build_global_stack())
+
+    with patch("UM.Settings.ContainerRegistry.ContainerRegistry.getInstance", MagicMock(return_value = registry)):
+        with patch("cura.CuraApplication.CuraApplication.getInstance", MagicMock(return_value = application)):
+            native_tree = _container_registry.ContainerTree.instance()
+            native_tree.invalidateAll()
+            machine_node = native_tree.cloneMachineNode("machine_1")
+
+    assert "material_1" in machine_node.variants["Variant One"].materials
+    machine_node.has_materials = False
+    machine_node._loadAll()
+    assert list(machine_node.variants["Variant One"].materials.keys()) == ["empty_material"]

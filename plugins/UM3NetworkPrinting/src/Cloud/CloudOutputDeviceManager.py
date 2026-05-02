@@ -2,10 +2,9 @@
 #  Cura is released under the terms of the LGPLv3 or higher.
 
 import os
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Set
 
 from PyQt6.QtNetwork import QNetworkReply
-from PyQt6.QtWidgets import QMessageBox
 
 from UM import i18nCatalog
 from UM.Logger import Logger  # To log errors talking to the API.
@@ -21,7 +20,6 @@ from cura.UltimakerCloud.UltimakerCloudConstants import META_CAPABILITIES, META_
 from .AbstractCloudOutputDevice import AbstractCloudOutputDevice
 from .CloudApiClient import CloudApiClient
 from .CloudOutputDevice import CloudOutputDevice
-from ..Messages.RemovedPrintersMessage import RemovedPrintersMessage
 from ..Models.Http.CloudClusterResponse import CloudClusterResponse
 from ..Messages.NewPrinterDetectedMessage import NewPrinterDetectedMessage
 catalog = i18nCatalog("cura")
@@ -57,7 +55,8 @@ class CloudOutputDeviceManager:
         self._account: Account = CuraApplication.getInstance().getCuraAPI().account
         self._api = CloudApiClient(CuraApplication.getInstance(), on_error = lambda error: Logger.log("e", str(error)))
         self._account.loginStateChanged.connect(self._onLoginStateChanged)
-        self._removed_printers_message: Optional[RemovedPrintersMessage] = None
+        self._removed_printers_message = None
+        self._removed_printers_message_callback = None
 
         # Ensure we don't start twice.
         self._running = False
@@ -164,32 +163,3 @@ class CloudOutputDeviceManager:
             if container_cluster_id in self._remote_clusters.keys():
                 del self._remote_clusters[container_cluster_id]
 
-    def _onRemovedPrintersMessageActionTriggered(self, removed_printers_message: RemovedPrintersMessage, action: str) -> None:
-        if action == "keep_printer_configurations_action":
-            removed_printers_message.hide()
-        elif action == "remove_printers_action":
-            machine_manager = CuraApplication.getInstance().getMachineManager()
-            remove_printers_ids = {self._um_cloud_printers[i].getId() for i in self.reported_device_ids}
-            all_ids = {m.getId() for m in CuraApplication.getInstance().getContainerRegistry().findContainerStacks(type = "machine")}
-
-            question_title = self.i18n_catalog.i18nc("@title:window", "Remove printers?")
-            question_content = self.i18n_catalog.i18ncp(
-                "@label",
-                "You are about to remove {0} printer from Cura. This action cannot be undone.\n"
-                "Are you sure you want to continue?",
-                "You are about to remove {0} printers from Cura. This action cannot be undone.\n"
-                "Are you sure you want to continue?",
-                len(remove_printers_ids)
-            )
-            if remove_printers_ids == all_ids:
-                question_content = self.i18n_catalog.i18nc("@label", "You are about to remove all printers from Cura. "
-                                                                     "This action cannot be undone.\n"
-                                                                     "Are you sure you want to continue?")
-            result = QMessageBox.question(None, question_title, question_content)
-            if result == QMessageBox.StandardButton.No:
-                return
-
-            for machine_cloud_id in self.reported_device_ids:
-                machine_manager.setActiveMachine(self._um_cloud_printers[machine_cloud_id].getId())
-                machine_manager.removeMachine(self._um_cloud_printers[machine_cloud_id].getId())
-            removed_printers_message.hide()
