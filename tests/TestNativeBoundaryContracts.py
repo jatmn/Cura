@@ -25,6 +25,11 @@ class _FakeArcusMessage:
         self.repeated.setdefault(name, []).append(message)
         return message
 
+    def getMessage(self, name):
+        if not hasattr(self, name):
+            setattr(self, name, _FakeArcusMessage())
+        return getattr(self, name)
+
 
 def test_convex_hull_native_wrapper_contract_is_explicit():
     contract = NATIVE_WRAPPER_CONTRACTS["convex_hull.project_unique_rounded_xz"]
@@ -88,7 +93,48 @@ def test_slice_payload_golden_contract_covers_start_slice_job_payload():
     assert "per-object settings" in SLICE_PAYLOAD_CORPUS.parity_inputs
 
 
-def test_start_slice_job_backend_plugin_payload_matches_golden(monkeypatch):
+def test_start_slice_job_backend_plugin_payload_matches_golden():
+    class Metadata:
+        def __init__(self, values):
+            self._values = values
+
+        def getMetaDataEntry(self, key, fallback = ""):
+            return self._values.get(key, fallback)
+
+    class GlobalStack:
+        extruderList = []
+        material = Metadata({"base_file": "mat.xml", "material": "PLA", "name": "Generic PLA", "brand": "Generic"})
+        quality = Metadata({"name": "Fast"})
+        qualityChanges = Metadata({})
+
+        def getProperty(self, key, property_name):
+            if property_name == "limit_to_extruder":
+                return -1
+            assert property_name == "value"
+            return {
+                "print_sequence": "all_at_once",
+                "machine_start_gcode": "G28",
+                "material_bed_temperature": 60,
+                "material_print_temperature": 205,
+                "material_bed_temp_prepend": True,
+                "material_print_temp_prepend": True,
+                "speed_travel": 150,
+            }[key]
+
+        def getAllKeys(self):
+            return [
+                "machine_start_gcode",
+                "material_bed_temperature",
+                "material_print_temperature",
+                "material_bed_temp_prepend",
+                "material_print_temp_prepend",
+                "speed_travel",
+            ]
+
+        def getMetaDataEntry(self, key, fallback = ""):
+            assert key == "nozzle_offsetting_for_disallowed_areas"
+            return False
+
     root = SceneNode()
     node = SceneNode()
     node.setName("cube")
@@ -110,12 +156,12 @@ def test_start_slice_job_backend_plugin_payload_matches_golden(monkeypatch):
     scene.getRoot.return_value = root
     controller = MagicMock()
     controller.getScene.return_value = scene
-    stack = MagicMock()
-    stack.extruderList = []
-    stack.getProperty.return_value = "all_at_once"
+    stack = GlobalStack()
     app = MagicMock()
     app.getController.return_value = controller
     app.getGlobalContainerStack.return_value = stack
+    app.getExtruderManager.return_value.getActiveExtruderStacks.return_value = []
+    app.getExtruderManager.return_value.getInitialExtruderNr.return_value = 0
     app.getBuildVolume.return_value.hasErrors.return_value = False
     app.getMachineErrorChecker.return_value.needToWaitForResult = False
     app.getMachineErrorChecker.return_value.hasError = False
@@ -141,8 +187,6 @@ def test_start_slice_job_backend_plugin_payload_matches_golden(monkeypatch):
             patch("plugins.CuraEngineBackend.StartSliceJob.Job.yieldThread"):
         job = StartSliceJob(slice_message)
         job.setBuildPlate(0)
-        monkeypatch.setattr(job, "_buildGlobalSettingsMessage", lambda stack: None)
-        monkeypatch.setattr(job, "_buildGlobalInheritsStackMessage", lambda stack: None)
 
         job._runMeasured()
 

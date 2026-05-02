@@ -73,7 +73,8 @@ Current golden-scope evidence and gap:
 - `tests/TestNativeBoundaryContracts.py` locks the required golden payload inputs: engine plugins, object ids, extruder settings, global settings, and per-object settings.
 - `tests/TestNativeBoundaryContracts.py::test_start_slice_job_backend_plugin_payload_matches_golden` runs `StartSliceJob._runMeasured()` against a fake Arcus message and verifies backend plugin id, address, port, name, version, and object id payload fields.
 - `_cura_native_core.build_slicing_vertices` is enabled in `plugins/CuraEngineBackend/StartSliceJob.py` and tested against the previous Python transform/flatten behavior. It emits `float32` arrays so Arcus serializes the same three-float vertex byte contract expected by CuraEngine.
-- `StartSliceJob.py` still performs validation, object grouping, settings expansion, Arcus message construction, backend plugin payload transfer, UV/texture payload transfer, per-object settings, and yielding in Python. This is not compliant.
+- `_cura_native_core.prepare_slice_message` now owns build-plate layer cleanup, object grouping/filtering, replacement-token cache generation, global/extruder/backend/object Arcus message construction, per-object settings transfer, and UV/texture payload assignment for the shipped slicing-prep path.
+- `StartSliceJob.py` still performs preflight validation, result routing, and crash/account metadata assignment in Python. This is not compliant.
 - Phase 1 instrumentation remains active in `plugins/CuraEngineBackend/StartSliceJob.py` through the `slicing_prep.start_slice_job.run` metric, and Phase 2 reports include slicing-prep runs for the current corpus.
 
 ## Acceptance Criteria

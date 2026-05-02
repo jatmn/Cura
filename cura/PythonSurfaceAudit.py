@@ -44,9 +44,9 @@ PRODUCTION_PYTHON_SURFACES: Dict[str, PythonSurface] = {
         path = "plugins/CuraEngineBackend/StartSliceJob.py",
         classification = "migration_candidate",
         owner = "slicing",
-        python_work = ("validation", "object grouping", "Arcus payload construction", "settings expansion", "UV/texture payloads"),
+        python_work = ("preflight validation", "job result routing", "engine crash metadata assignment", "account/project metadata assignment"),
         native_task = "native.slice_payload_builder",
-        completion_gate = "C++ owns CuraEngine job payload construction end to end"
+        completion_gate = "C++ owns CuraEngine job preflight and payload construction end to end"
     ),
     "setting_visibility_model": PythonSurface(
         path = "cura/Machines/Models/SettingVisibilityPresetsModel.py",

@@ -1,6 +1,8 @@
 import numpy
 import pytest
 
+from UM.Job import Job
+
 from cura.Native import _cura_native_core
 from cura.Settings.SettingVisibilityPreset import SettingVisibilityPreset
 
@@ -634,6 +636,169 @@ def test_native_slice_object_message_appender_owns_object_payloads():
     assert numpy.array_equal(obj.vertices, numpy.array([[11.0, -33.0, 22.0]], dtype = numpy.float32))
     assert numpy.array_equal(obj.uv_coordinates, numpy.array([0.25, 0.75], dtype = numpy.float32))
     assert obj.texture == b"texture"
+
+
+def test_native_prepare_slice_message_owns_slice_prep_orchestration(monkeypatch):
+    yield_calls = []
+
+    monkeypatch.setattr(Job, "yieldThread", staticmethod(lambda: yield_calls.append(True)))
+
+    class Metadata:
+        def __init__(self, values):
+            self._values = values
+
+        def getMetaDataEntry(self, key, fallback = ""):
+            return self._values.get(key, fallback)
+
+    class GlobalStack:
+        extruderList = []
+        material = Metadata({"base_file": "mat.xml", "material": "PLA", "name": "Generic PLA", "brand": "Generic"})
+        quality = Metadata({"name": "Fast"})
+        qualityChanges = Metadata({})
+
+        def getAllKeys(self):
+            return [
+                "machine_start_gcode",
+                "material_bed_temperature",
+                "material_print_temperature",
+                "material_bed_temp_prepend",
+                "material_print_temp_prepend",
+                "speed_travel",
+            ]
+
+        def getProperty(self, key, property_name):
+            if property_name == "limit_to_extruder":
+                return -1
+            assert property_name == "value"
+            return {
+                "machine_start_gcode": "G28",
+                "material_bed_temperature": 60,
+                "material_print_temperature": 205,
+                "material_bed_temp_prepend": True,
+                "material_print_temp_prepend": True,
+                "speed_travel": 150,
+            }[key]
+
+        def getMetaDataEntry(self, key, fallback = ""):
+            assert key == "nozzle_offsetting_for_disallowed_areas"
+            return False
+
+    class BackendPlugin:
+        def getId(self):
+            return "backend"
+
+        def usePlugin(self):
+            return True
+
+        def getSupportedSlots(self):
+            return ["postprocess"]
+
+        def getAddress(self):
+            return "127.0.0.1"
+
+        def getPort(self):
+            return 12345
+
+        def getPluginId(self):
+            return "NativeBackend"
+
+        def getVersion(self):
+            return "1.0.0"
+
+    class Mesh:
+        def getVertices(self):
+            return numpy.array([[1.0, 2.0, 3.0]], dtype = numpy.float32)
+
+        def getIndices(self):
+            return None
+
+        def getUVCoordinates(self):
+            return numpy.array([[0.25, 0.75]], dtype = numpy.float32)
+
+    class Transform:
+        def __init__(self, data):
+            self._data = data
+
+        def getTransposed(self):
+            return Transform(self._data.transpose())
+
+        def getData(self):
+            return self._data
+
+    class Parent:
+        def callDecoration(self, name):
+            if name == "isGroup":
+                return False
+            raise AssertionError(name)
+
+    class Node:
+        def __init__(self):
+            self._parent = Parent()
+
+        def getParent(self):
+            return self._parent
+
+        def getMeshData(self):
+            return Mesh()
+
+        def getWorldTransformation(self):
+            data = numpy.identity(4, dtype = numpy.float32)
+            data[:3, 3] = [10.0, 20.0, 30.0]
+            return Transform(data)
+
+        def getName(self):
+            return "part"
+
+        def callDecoration(self, name):
+            return {
+                "getLayerData": None,
+                "isSliceable": True,
+                "isNonPrintingMesh": False,
+                "getBuildPlateNumber": 0,
+                "getPaintedExtruders": None,
+                "getActiveExtruderPosition": 0,
+                "isAntiOverhangMesh": False,
+                "packTexture": b"texture",
+                "getStack": None,
+            }[name]
+
+    class Iterator:
+        def __init__(self, root):
+            self._root = root
+
+        def __iter__(self):
+            return iter(self._root)
+
+    message = NativeMessage()
+
+    result = _cura_native_core.prepare_slice_message(
+        message,
+        [Node()],
+        0,
+        False,
+        GlobalStack(),
+        [],
+        0,
+        [BackendPlugin()],
+        object(),
+        Iterator,
+        Iterator,
+    )
+
+    assert result == {
+        "status": "finished",
+        "disabled_extruders": [],
+        "initial_group_count": 1,
+        "filtered_group_count": 1,
+    }
+    assert hasattr(message, "global_settings")
+    assert len(message.engine_plugins) == 1
+    obj = message.object_lists[0].objects[0]
+    assert obj.name == "part"
+    assert numpy.array_equal(obj.vertices, numpy.array([[11.0, -33.0, 22.0]], dtype = numpy.float32))
+    assert numpy.array_equal(obj.uv_coordinates, numpy.array([0.25, 0.75], dtype = numpy.float32))
+    assert obj.texture == b"texture"
+    assert yield_calls
 
 
 def test_native_replacement_token_builder_collects_stack_values_and_metadata():

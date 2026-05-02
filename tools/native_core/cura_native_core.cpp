@@ -80,6 +80,25 @@ PyObject* call_node_method(PyObject* node, const char* method);
 PyObject* call_node_decoration(PyObject* node, const char* decoration);
 PyObject* call_iterator_class(PyObject* iterator_class, PyObject* root);
 PyObject* sort_visibility_presets_fast(PyObject* sequence);
+PyObject* build_extruder_settings_cache(PyObject*, PyObject* args);
+PyObject* update_global_settings_for_start_gcode(PyObject*, PyObject* args);
+
+int yield_python_thread()
+{
+    PyObject* job_module = PyImport_ImportModule("UM.Job");
+    PyObject* job_class = job_module != nullptr ? PyObject_GetAttrString(job_module, "Job") : nullptr;
+    PyObject* yield_result = job_class != nullptr ? PyObject_CallMethod(job_class, "yieldThread", nullptr) : nullptr;
+    if (yield_result == nullptr)
+    {
+        Py_XDECREF(job_class);
+        Py_XDECREF(job_module);
+        return -1;
+    }
+    Py_DECREF(yield_result);
+    Py_DECREF(job_class);
+    Py_DECREF(job_module);
+    return 0;
+}
 
 PyObject* get_item(PyObject* object, const char* key)
 {
@@ -3818,6 +3837,342 @@ PyObject* append_slice_object_messages(PyObject*, PyObject* args)
     Py_RETURN_NONE;
 }
 
+PyObject* build_prepare_slice_message_result(const char* status, PyObject* disabled_extruders,
+                                             Py_ssize_t initial_group_count, Py_ssize_t filtered_group_count)
+{
+    PyObject* result = PyDict_New();
+    PyObject* status_text = PyUnicode_FromString(status);
+    PyObject* initial_count = PyLong_FromSsize_t(initial_group_count);
+    PyObject* filtered_count = PyLong_FromSsize_t(filtered_group_count);
+    PyObject* disabled = disabled_extruders;
+    if (disabled == nullptr)
+    {
+        disabled = PyList_New(0);
+    }
+    else
+    {
+        Py_INCREF(disabled);
+    }
+    if (result == nullptr || status_text == nullptr || initial_count == nullptr || filtered_count == nullptr || disabled == nullptr ||
+        PyDict_SetItemString(result, "status", status_text) < 0 ||
+        PyDict_SetItemString(result, "disabled_extruders", disabled) < 0 ||
+        PyDict_SetItemString(result, "initial_group_count", initial_count) < 0 ||
+        PyDict_SetItemString(result, "filtered_group_count", filtered_count) < 0)
+    {
+        Py_XDECREF(result);
+        Py_XDECREF(status_text);
+        Py_XDECREF(initial_count);
+        Py_XDECREF(filtered_count);
+        Py_XDECREF(disabled);
+        return nullptr;
+    }
+    Py_DECREF(status_text);
+    Py_DECREF(initial_count);
+    Py_DECREF(filtered_count);
+    Py_DECREF(disabled);
+    return result;
+}
+
+PyObject* prepare_slice_message(PyObject*, PyObject* args)
+{
+    PyObject* slice_message = nullptr;
+    PyObject* scene_root = nullptr;
+    long build_plate = 0;
+    int one_at_a_time = 0;
+    PyObject* global_stack = nullptr;
+    PyObject* active_extruder_stacks = nullptr;
+    PyObject* initial_extruder_nr = nullptr;
+    PyObject* backend_plugins = nullptr;
+    PyObject* requires_target_type = nullptr;
+    PyObject* depth_first_iterator_class = nullptr;
+    PyObject* one_at_a_time_iterator_class = nullptr;
+    if (!PyArg_ParseTuple(args, "OOlpOOOOOOO:prepare_slice_message", &slice_message, &scene_root, &build_plate, &one_at_a_time,
+                          &global_stack, &active_extruder_stacks, &initial_extruder_nr, &backend_plugins,
+                          &requires_target_type, &depth_first_iterator_class, &one_at_a_time_iterator_class))
+    {
+        return nullptr;
+    }
+
+    PyObject* build_plate_number = PyLong_FromLong(build_plate);
+    if (build_plate_number == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* layer_iterator = call_iterator_class(depth_first_iterator_class, scene_root);
+    PyObject* remove_args = layer_iterator != nullptr ? PyTuple_Pack(2, layer_iterator, build_plate_number) : nullptr;
+    PyObject* remove_result = remove_args != nullptr ? remove_build_plate_layer_data(nullptr, remove_args) : nullptr;
+    Py_XDECREF(remove_args);
+    Py_XDECREF(layer_iterator);
+    if (remove_result == nullptr)
+    {
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    Py_DECREF(remove_result);
+    if (yield_python_thread() < 0)
+    {
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    PyObject* one_at_a_time_flag = one_at_a_time ? Py_True : Py_False;
+    PyObject* group_args = PyTuple_Pack(5, scene_root, build_plate_number, one_at_a_time_flag, depth_first_iterator_class, one_at_a_time_iterator_class);
+    PyObject* object_groups = group_args != nullptr ? build_slice_object_groups(nullptr, group_args) : nullptr;
+    Py_XDECREF(group_args);
+    if (object_groups == nullptr)
+    {
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    if (yield_python_thread() < 0)
+    {
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    const Py_ssize_t initial_group_count = PySequence_Size(object_groups);
+    if (initial_group_count < 0)
+    {
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    PyObject* filter_args = PyTuple_Pack(2, object_groups, global_stack);
+    PyObject* filter_result = filter_args != nullptr ? filter_slice_object_groups(nullptr, filter_args) : nullptr;
+    Py_XDECREF(filter_args);
+    if (filter_result == nullptr)
+    {
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    if (yield_python_thread() < 0)
+    {
+        Py_DECREF(filter_result);
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    PyObject* filtered_groups = PyDict_GetItemString(filter_result, "groups");
+    PyObject* disabled_extruders = PyDict_GetItemString(filter_result, "disabled_extruders");
+    if (filtered_groups == nullptr || disabled_extruders == nullptr)
+    {
+        PyErr_SetString(PyExc_KeyError, "slice object group filter result is missing required keys");
+        Py_DECREF(filter_result);
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    const Py_ssize_t filtered_group_count = PySequence_Size(filtered_groups);
+    if (filtered_group_count < 0)
+    {
+        Py_DECREF(filter_result);
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    const Py_ssize_t disabled_count = PySequence_Size(disabled_extruders);
+    if (disabled_count < 0)
+    {
+        Py_DECREF(filter_result);
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    if (disabled_count > 0)
+    {
+        PyObject* result = build_prepare_slice_message_result("disabled_extruders", disabled_extruders, initial_group_count, filtered_group_count);
+        Py_DECREF(filter_result);
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return result;
+    }
+
+    if (filtered_group_count == 0)
+    {
+        PyObject* result = build_prepare_slice_message_result("nothing_to_slice", disabled_extruders, initial_group_count, filtered_group_count);
+        Py_DECREF(filter_result);
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return result;
+    }
+
+    PyObject* cache_args = PyTuple_Pack(3, global_stack, active_extruder_stacks, initial_extruder_nr);
+    PyObject* settings_cache = cache_args != nullptr ? build_extruder_settings_cache(nullptr, cache_args) : nullptr;
+    Py_XDECREF(cache_args);
+    if (settings_cache == nullptr)
+    {
+        Py_DECREF(filter_result);
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    if (yield_python_thread() < 0)
+    {
+        Py_DECREF(settings_cache);
+        Py_DECREF(filter_result);
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    PyObject* global_cache_key = PyUnicode_FromString("-1");
+    PyObject* global_settings_source = global_cache_key != nullptr ? PyDict_GetItemWithError(settings_cache, global_cache_key) : nullptr;
+    if (global_cache_key == nullptr || (global_settings_source == nullptr && PyErr_Occurred()))
+    {
+        Py_XDECREF(global_cache_key);
+        Py_DECREF(settings_cache);
+        Py_DECREF(filter_result);
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    if (global_settings_source == nullptr)
+    {
+        PyErr_SetString(PyExc_KeyError, "global settings cache is missing '-1'");
+        Py_DECREF(global_cache_key);
+        Py_DECREF(settings_cache);
+        Py_DECREF(filter_result);
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    PyObject* global_settings = PyDict_Copy(global_settings_source);
+    Py_DECREF(global_cache_key);
+    if (global_settings == nullptr)
+    {
+        Py_DECREF(settings_cache);
+        Py_DECREF(filter_result);
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    PyObject* update_global_args = PyTuple_Pack(2, global_settings, global_stack);
+    PyObject* update_global_result = update_global_args != nullptr ? update_global_settings_for_start_gcode(nullptr, update_global_args) : nullptr;
+    Py_XDECREF(update_global_args);
+    if (update_global_result == nullptr)
+    {
+        Py_DECREF(global_settings);
+        Py_DECREF(settings_cache);
+        Py_DECREF(filter_result);
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    Py_DECREF(update_global_result);
+
+    PyObject* append_global_args = PyTuple_Pack(2, slice_message, global_settings);
+    PyObject* append_global_result = append_global_args != nullptr ? append_global_settings_message(nullptr, append_global_args) : nullptr;
+    Py_XDECREF(append_global_args);
+    Py_DECREF(global_settings);
+    if (append_global_result == nullptr)
+    {
+        Py_DECREF(settings_cache);
+        Py_DECREF(filter_result);
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    Py_DECREF(append_global_result);
+
+    PyObject* inherits_args = PyTuple_Pack(2, slice_message, global_stack);
+    PyObject* inherits_result = inherits_args != nullptr ? append_global_inherits_stack_message(nullptr, inherits_args) : nullptr;
+    Py_XDECREF(inherits_args);
+    if (inherits_result == nullptr)
+    {
+        Py_DECREF(settings_cache);
+        Py_DECREF(filter_result);
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    Py_DECREF(inherits_result);
+
+    PyObject* extruder_list = PyObject_GetAttrString(global_stack, "extruderList");
+    const int has_extruders = extruder_list != nullptr ? as_bool(extruder_list) : -1;
+    Py_XDECREF(extruder_list);
+    if (has_extruders < 0)
+    {
+        Py_DECREF(settings_cache);
+        Py_DECREF(filter_result);
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    if (has_extruders)
+    {
+        PyObject* extruder_args = PyTuple_Pack(3, slice_message, global_stack, settings_cache);
+        PyObject* extruder_result = extruder_args != nullptr ? append_all_extruder_settings_messages(nullptr, extruder_args) : nullptr;
+        Py_XDECREF(extruder_args);
+        if (extruder_result == nullptr)
+        {
+            Py_DECREF(settings_cache);
+            Py_DECREF(filter_result);
+            Py_DECREF(object_groups);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+        Py_DECREF(extruder_result);
+        if (yield_python_thread() < 0)
+        {
+            Py_DECREF(settings_cache);
+            Py_DECREF(filter_result);
+            Py_DECREF(object_groups);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+    }
+
+    PyObject* backend_args = PyTuple_Pack(2, slice_message, backend_plugins);
+    PyObject* backend_result = backend_args != nullptr ? append_backend_plugin_messages(nullptr, backend_args) : nullptr;
+    Py_XDECREF(backend_args);
+    if (backend_result == nullptr)
+    {
+        Py_DECREF(settings_cache);
+        Py_DECREF(filter_result);
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    Py_DECREF(backend_result);
+    if (yield_python_thread() < 0)
+    {
+        Py_DECREF(settings_cache);
+        Py_DECREF(filter_result);
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    PyObject* object_message_args = PyTuple_Pack(3, slice_message, filtered_groups, requires_target_type);
+    PyObject* object_message_result = object_message_args != nullptr ? append_slice_object_messages(nullptr, object_message_args) : nullptr;
+    Py_XDECREF(object_message_args);
+    if (object_message_result == nullptr)
+    {
+        Py_DECREF(settings_cache);
+        Py_DECREF(filter_result);
+        Py_DECREF(object_groups);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    Py_DECREF(object_message_result);
+
+    PyObject* result = build_prepare_slice_message_result("finished", disabled_extruders, initial_group_count, filtered_group_count);
+    Py_DECREF(settings_cache);
+    Py_DECREF(filter_result);
+    Py_DECREF(object_groups);
+    Py_DECREF(build_plate_number);
+    return result;
+}
+
 int set_metadata_entry(PyObject* result, PyObject* container, const char* output_key, const char* metadata_key, const char* fallback = "")
 {
     PyObject* value = PyObject_CallMethod(container, "getMetaDataEntry", "ss", metadata_key, fallback);
@@ -6726,6 +7081,7 @@ PyMethodDef methods[] = {
     {"append_backend_plugin_messages", append_backend_plugin_messages, METH_VARARGS, "Append sorted CuraEngine backend plugin messages."},
     {"append_global_settings_message", append_global_settings_message, METH_VARARGS, "Append global CuraEngine settings messages."},
     {"append_global_inherits_stack_message", append_global_inherits_stack_message, METH_VARARGS, "Append CuraEngine limit-to-extruder inheritance messages."},
+    {"prepare_slice_message", prepare_slice_message, METH_VARARGS, "Build the CuraEngine slice message payload in native code."},
     {"append_extruder_settings_message", append_extruder_settings_message, METH_VARARGS, "Append CuraEngine extruder settings messages."},
     {"append_all_extruder_settings_messages", append_all_extruder_settings_messages, METH_VARARGS, "Append all CuraEngine extruder settings messages."},
     {"check_stack_for_errors", check_stack_for_errors, METH_VARARGS, "Check a Cura settings stack for invalid changed settings."},

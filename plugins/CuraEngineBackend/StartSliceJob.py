@@ -4,13 +4,11 @@ import uuid
 
 from enum import IntEnum
 import time
-from typing import Any, cast, Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 import pyArcus as Arcus  # For typing.
-from PyQt6.QtCore import QCoreApplication
 
 from UM.Job import Job
 from UM.Logger import Logger
-from UM.Settings.ContainerStack import ContainerStack #For typing.
 from UM.Settings.SettingDefinition import SettingDefinition
 
 from UM.Scene.Iterator.DepthFirstIterator import DepthFirstIterator
@@ -22,7 +20,6 @@ from cura.CuraApplication import CuraApplication
 from cura.Native import _cura_native_core
 from cura.Scene.CuraSceneNode import CuraSceneNode
 from cura.OneAtATimeIterator import OneAtATimeIterator
-from cura.Settings.ExtruderManager import ExtruderManager
 from cura.CuraVersion import CuraVersion
 from cura import PerformanceProfiler
 
@@ -52,9 +49,6 @@ class StartSliceJob(Job):
         self._is_cancelled: bool = False
         self._build_plate_number: Optional[int] = None
         self._associated_disabled_extruders: List[int] = []
-
-        # cache for all setting values from all stacks (global & extruder) for the current machine
-        self._all_extruders_settings: Optional[Dict[str, Any]] = None
 
     def getSliceMessage(self) -> Arcus.PythonMessage:
         return self._slice_message
@@ -119,41 +113,38 @@ class StartSliceJob(Job):
             self.setResult(StartJobResult.ObjectSettingError)
             return
 
-        _cura_native_core.remove_build_plate_layer_data(DepthFirstIterator(self._scene.getRoot()), self._build_plate_number)
+        current_stack = CuraApplication.getInstance().getGlobalContainerStack()
+        if not current_stack:
+            self.setResult(StartJobResult.Error)
+            return
 
-        object_groups = _cura_native_core.build_slice_object_groups(
+        extruder_manager = CuraApplication.getInstance().getExtruderManager()
+        one_at_a_time = current_stack.getProperty("print_sequence", "value") == "one_at_a_time"
+        prepare_result = _cura_native_core.prepare_slice_message(
+            self._slice_message,
             self._scene.getRoot(),
             self._build_plate_number,
-            stack.getProperty("print_sequence", "value") == "one_at_a_time",
+            one_at_a_time,
+            current_stack,
+            extruder_manager.getActiveExtruderStacks(),
+            extruder_manager.getInitialExtruderNr(),
+            CuraApplication.getInstance().getBackendPlugins(),
+            RelationType.RequiresTarget,
             DepthFirstIterator,
             OneAtATimeIterator,
         )
-        if stack.getProperty("print_sequence", "value") == "one_at_a_time" and len(object_groups) == 0:
+        if one_at_a_time and prepare_result["initial_group_count"] == 0:
             Logger.log("w", "No objects suitable for one at a time found, or no correct order found")
 
-        global_stack = CuraApplication.getInstance().getGlobalContainerStack()
-        if not global_stack:
-            return
-        object_group_filter = _cura_native_core.filter_slice_object_groups(
-            object_groups,
-            global_stack,
-        )
-        filtered_object_groups = object_group_filter["groups"]
-        associated_disabled_extruders = object_group_filter["disabled_extruders"]
+        associated_disabled_extruders = prepare_result["disabled_extruders"]
         if associated_disabled_extruders:
             self.setResult(StartJobResult.ObjectsWithDisabledExtruder)
             self._associated_disabled_extruders = associated_disabled_extruders
             return
 
-        # There are cases when there is nothing to slice. This can happen due to one at a time slicing not being
-        # able to find a possible sequence or because there are no objects on the build plate (or they are outside
-        # the build volume)
-        if not filtered_object_groups:
+        if prepare_result["status"] == "nothing_to_slice":
             self.setResult(StartJobResult.NothingToSlice)
             return
-
-        self._buildGlobalSettingsMessage(stack)
-        self._buildGlobalInheritsStackMessage(stack)
 
         user_id = uuid.getnode()  # On all of Cura's supported platforms, this returns the MAC address which is pseudonymical information (!= anonymous).
         user_id %= 2 ** 16  # So to make it anonymous, apply a bitmask selecting only the last 16 bits. This prevents it from being traceable to a specific user but still gives somewhat of an idea of whether it's just the same user hitting the same crash over and over again, or if it's widespread.
@@ -166,17 +157,6 @@ class StartSliceJob(Job):
             self._slice_message.project_name = CuraApplication.getInstance().getPrintInformation().baseName
             self._slice_message.user_name = account.userName
 
-        if global_stack.extruderList:
-            if not self._all_extruders_settings:
-                self._cacheAllExtruderSettings()
-            if self._all_extruders_settings is None:
-                return
-            _cura_native_core.append_all_extruder_settings_messages(self._slice_message, global_stack, self._all_extruders_settings)
-
-        _cura_native_core.append_backend_plugin_messages(self._slice_message, CuraApplication.getInstance().getBackendPlugins())
-
-        _cura_native_core.append_slice_object_messages(self._slice_message, filtered_object_groups, RelationType.RequiresTarget)
-
         self.setResult(StartJobResult.Finished)
 
     def cancel(self) -> None:
@@ -188,43 +168,3 @@ class StartSliceJob(Job):
 
     def setIsCancelled(self, value: bool):
         self._is_cancelled = value
-
-    def _cacheAllExtruderSettings(self):
-        global_stack = cast(ContainerStack, CuraApplication.getInstance().getGlobalContainerStack())
-
-        self._all_extruders_settings = _cura_native_core.build_extruder_settings_cache(
-            global_stack,
-            ExtruderManager.getInstance().getActiveExtruderStacks(),
-            CuraApplication.getInstance().getExtruderManager().getInitialExtruderNr(),
-        )
-        QCoreApplication.processEvents()  # Ensure that the GUI does not freeze.
-
-    def _buildGlobalSettingsMessage(self, stack: ContainerStack) -> None:
-        """Sends all global settings to the engine.
-
-        The settings are taken from the global stack. This does not include any
-        per-extruder settings or per-object settings.
-        """
-
-        if not self._all_extruders_settings:
-            self._cacheAllExtruderSettings()
-
-        if self._all_extruders_settings is None:
-            return
-
-        settings = self._all_extruders_settings["-1"].copy()
-
-        _cura_native_core.update_global_settings_for_start_gcode(settings, CuraApplication.getInstance().getGlobalContainerStack())
-        _cura_native_core.append_global_settings_message(self._slice_message, settings)
-
-    def _buildGlobalInheritsStackMessage(self, stack: ContainerStack) -> None:
-        """Sends for some settings which extruder they should fallback to if not set.
-
-        This is only set for settings that have the limit_to_extruder
-        property.
-
-        :param stack: The global stack with all settings, from which to read the
-            limit_to_extruder property.
-        """
-
-        _cura_native_core.append_global_inherits_stack_message(self._slice_message, stack)

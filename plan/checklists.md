@@ -74,7 +74,7 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [ ] Native ownership contract defined without production Python wrappers. Current `cura/Native/NativeContracts.py` defines Python wrapper/fallback contracts and must be redone.
 - [ ] Scene/mesh identity and lifetime rules are C++ owned. Current tests preserve Python object identity, which is not compliant outside Marketplace plugin translation.
 - [x] Settings resolver comparison corpus complete. Evidence: `SETTINGS_RESOLVER_CORPUS` in `cura/Native/NativeContracts.py`.
-- [ ] Slice payload golden tests complete for C++-owned payload construction. Current evidence uses `SLICE_PAYLOAD_CORPUS` and `StartSliceJob._runMeasured()`, but the production payload path is still Python-owned.
+- [ ] Slice payload golden tests complete for C++-owned payload construction. Current evidence uses `SLICE_PAYLOAD_CORPUS`, `_cura_native_core.prepare_slice_message`, and `StartSliceJob._runMeasured()`, but the production preflight path is still Python-owned.
 - [ ] Qt/thread-affinity rules enforced without Python as an internal event middleman. Current evidence preserves Python/Qt boundaries and must be redone for native-owned communication, except Marketplace plugin callbacks.
 - [x] Plugin compatibility tests pass before default enablement. Evidence: `tests/TestPluginCompatibilityMatrix.py`.
 - [ ] Native scene graph data core implemented without Python dict/list middleman payloads. `cura/Native/native_core.py` has been removed, but current `_cura_native_core.build_scene_graph` still consumes Python entries at its callers.
@@ -82,7 +82,7 @@ Use this file as the project tracker. A phase is not complete until every requir
 - [ ] Native build-plate object list or filtered scene index implemented without Python middleman payloads. Current `_cura_native_core.filter_build_plate` consumes Python entries.
 - [ ] Native preview data model implemented end to end. Current `_cura_native_core.summarize_preview_layers` consumes Python layer dictionaries and returns Python summaries.
 - [ ] Native settings/profile resolver implemented end to end. Current `_cura_native_core.resolve_setting` is default-enabled behind Python wrappers and handles only simplified Python stack dictionaries.
-- [ ] Native CuraEngine slicing job payload builders implemented end to end. Current `StartSliceJob.py` still performs validation, grouping, setting expansion, Arcus message construction, per-object settings, UV/texture payloads, and plugin payload assignment in Python.
+- [ ] Native CuraEngine slicing job payload builders implemented end to end. `_cura_native_core.prepare_slice_message` now owns layer cleanup, grouping/filtering, setting expansion, Arcus message construction, per-object settings, UV/texture payloads, and plugin payload assignment, but `StartSliceJob.py` still performs preflight validation, result routing, and metadata assignment in Python.
 
 ## Phase 5: Plugin Compatibility
 
