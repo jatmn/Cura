@@ -98,19 +98,34 @@ Phase 4 is incomplete under the de-Python/C++ optimization requirement. The curr
 
 ## Current Execution Slices
 
-The next implementation slices for the remaining open checklist items are:
+Phase 4 must now execute in dependency order instead of treating the remaining items as an unordered backlog. Scene ownership is the foundation; if thread ownership or payload cleanup lands first, the branch just creates another layer of native helpers around Python-owned production state.
 
-- Scene/mesh native handle ownership:
-  move production identity/lifetime expectations away from Python `SceneNode` and `MeshData` objects in the scene and slicing-prep callers, starting with `cura/Scene/ConvexHullDecorator.py`, `cura/UI/ObjectsModel.py`, and `plugins/CuraEngineBackend/StartSliceJob.py`.
-- Slice payload golden closure:
-  replace the remaining Python-owned `StartSliceJob`/backend shell assumptions in `plugins/CuraEngineBackend/StartSliceJob.py` and `plugins/CuraEngineBackend/CuraEngineBackend.py` with native-owned payload/dispatch expectations, then expand `tests/TestNativeBoundaryContracts.py` beyond handoff-only assertions.
-- Native thread-affinity enforcement:
-  move internal event routing and backend/UI communication ownership out of Python shell methods in `plugins/CuraEngineBackend/CuraEngineBackend.py`, `plugins/CuraEngineBackend/ProcessSlicedLayersJob.py`, and the native event bridge surfaces.
-- Scene graph/build-plate core:
-  either promote `_cura_native_core.build_scene_graph()` and `_cura_native_core.filter_build_plate()` into real production callers or remove/rework the dict-based helper shape so no production path depends on Python-built node-entry payloads.
-- Mesh metadata core:
-  promote `_cura_native_core.mesh_metadata()` from a Python-fed helper into a native consumer of production mesh storage rather than a numpy-array utility.
-- Preview data core:
-  replace Python layer-summary payload shaping with native-owned preview/layer storage around `cura/LayerDataBuilder.py`, `cura/Layer.py`, and `cura/LayerPolygon.py`.
-- Settings resolver core:
-  replace `_cura_native_core.resolve_setting()` dictionary traversal with real native stack/property traversal matching `GlobalStack`, `ExtruderStack`, per-object overrides, and formula behavior.
+1. Scene ownership core:
+   move production identity and lifetime away from Python `SceneNode` and `MeshData` objects by introducing native-owned handles and registries for the real scene path. Start at `cura/Scene/ConvexHullDecorator.py`, `cura/UI/ObjectsModel.py`, `plugins/CuraEngineBackend/StartSliceJob.py`, and the `_cura_native_core.build_scene_graph()`, `_cura_native_core.filter_build_plate()`, and `_cura_native_core.mesh_metadata()` entrypoints so production callers stop building Python dict/list payloads for scene, build-plate, and mesh work.
+2. Settings resolver core:
+   replace `_cura_native_core.resolve_setting()` dictionary traversal with real native stack/property traversal matching `GlobalStack`, `ExtruderStack`, per-object overrides, and formula behavior. This must consume production stack state directly instead of simplified Python dictionaries.
+3. Slice payload closure:
+   rework `plugins/CuraEngineBackend/StartSliceJob.py` and `plugins/CuraEngineBackend/CuraEngineBackend.py` so slice preparation reads native-owned scene, mesh, and settings state directly. Expand `tests/TestNativeBoundaryContracts.py` from handoff assertions to golden coverage that proves the production slice-prep path is no longer Python-fed.
+4. Native thread ownership:
+   move internal event routing and backend/UI communication ownership out of Python shell methods in `plugins/CuraEngineBackend/CuraEngineBackend.py`, `plugins/CuraEngineBackend/ProcessSlicedLayersJob.py`, and the native event bridge surfaces. Python may remain only at Marketplace plugin translation edges, not as an internal event middleman.
+5. Preview data core:
+   replace Python layer-summary payload shaping and Python-owned preview storage with native-owned layer and preview data around `cura/LayerDataBuilder.py`, `cura/Layer.py`, and `cura/LayerPolygon.py`.
+
+## Phase 4 Guardrails
+
+The following rules apply to every remaining Phase 4 slice:
+
+- Do not add new production native APIs that accept Python dict/list payloads as their data model.
+- Do not count preserved Python object identity as success outside Marketplace plugin translation.
+- Do not add Python adapters that gather production scene, mesh, settings, preview, or backend state before handing it to C++.
+- Do not treat a thin Python shell as completion when Python still owns lifetime, fallback behavior, thread routing, or payload construction.
+
+## Phase 4 Completion Shape
+
+Phase 4 is only complete when all of the following are true:
+
+- production scene identity and lifetime are native-owned;
+- production slice preparation reads native scene, mesh, and settings state directly;
+- internal backend thread ownership and event routing are native-owned;
+- preview/model data is native-owned end to end; and
+- remaining Python on this path is limited to Marketplace plugin translation.

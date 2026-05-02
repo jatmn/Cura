@@ -71,17 +71,31 @@ Use this file as the project tracker. A phase is not complete until every requir
 
 ## Phase 4: Native Cores
 
+Execution order for the remaining open work is dependency-driven, not checklist order:
+
+1. Scene ownership core: native scene/mesh identity, scene graph, build-plate filtering, and mesh metadata.
+2. Settings resolver core: native traversal of real stack/property state.
+3. Slice payload closure: native slice prep over native-owned scene/settings state.
+4. Native thread ownership: native event routing and backend/UI communication.
+5. Preview data core: native-owned layer and preview storage.
+
+Guardrails for every Phase 4 item:
+
+- No new production Python dict/list/object middleware for native entrypoints.
+- No Python-owned identity/lifetime counted as completion outside Marketplace plugin translation.
+- No Python internal event middleman counted as completion.
+
 - [x] Native ownership contract defined without production Python wrappers. Evidence: `cura/Native/NativeContracts.py` now defines native ownership contracts and comparison corpora; `tests/TestNativeBoundaryContracts.py` verifies the native ownership/thread contract surface.
-- [ ] Scene/mesh identity and lifetime rules are C++ owned. Contract/tests no longer treat Python object identity as the target state, but production scene and mesh lifetime still need native-owned handles outside Marketplace plugin translation.
+- [ ] Scene/mesh identity and lifetime rules are C++ owned. Slice 1 foundation. Contract/tests no longer treat Python object identity as the target state, but production scene and mesh lifetime still need native-owned handles outside Marketplace plugin translation.
 - [x] Settings resolver comparison corpus complete. Evidence: `SETTINGS_RESOLVER_CORPUS` in `cura/Native/NativeContracts.py`.
-- [ ] Slice payload golden tests complete for C++-owned payload construction. Current evidence uses `SLICE_PAYLOAD_CORPUS`, `_cura_native_core.prepare_slice_message`, `_cura_native_core.run_start_slice_job()`, `_cura_native_core.handle_start_slice_job_completion()`, `_cura_native_core.start_backend_slice()`, the native backend scheduling helpers, the native print/material estimate handler, the native sliced-layer job orchestration helpers, the native `build_layer_data()` helper, the native `run_process_sliced_layers_job()` helper, the native `process_sliced_layers_job_on_active_view_changed()` helper, the native `build_preview_layer_mesh_or_jumps()` helper, the native `layer_polygon_*` preview helpers, the native backend init/engine-command/socket/process/bootstrap helpers, and native G-code/slicing-finished helpers through thin Python shells.
-- [ ] Qt/thread-affinity rules enforced without Python as an internal event middleman. Contract/tests now describe native-owned thread-affinity rules, but production communication still preserves Python/Qt boundaries and must move to native-owned communication except Marketplace plugin callbacks.
+- [ ] Slice payload golden tests complete for C++-owned payload construction. Slice 3 after native scene/settings ownership. Current evidence uses `SLICE_PAYLOAD_CORPUS`, `_cura_native_core.prepare_slice_message`, `_cura_native_core.run_start_slice_job()`, `_cura_native_core.handle_start_slice_job_completion()`, `_cura_native_core.start_backend_slice()`, the native backend scheduling helpers, the native print/material estimate handler, the native sliced-layer job orchestration helpers, the native `build_layer_data()` helper, the native `run_process_sliced_layers_job()` helper, the native `process_sliced_layers_job_on_active_view_changed()` helper, the native `build_preview_layer_mesh_or_jumps()` helper, the native `layer_polygon_*` preview helpers, the native backend init/engine-command/socket/process/bootstrap helpers, and native G-code/slicing-finished helpers through thin Python shells.
+- [ ] Qt/thread-affinity rules enforced without Python as an internal event middleman. Slice 4 after native production ownership exists. Contract/tests now describe native-owned thread-affinity rules, but production communication still preserves Python/Qt boundaries and must move to native-owned communication except Marketplace plugin callbacks.
 - [x] Plugin compatibility tests pass before default enablement. Evidence: `tests/TestPluginCompatibilityMatrix.py`.
-- [ ] Native scene graph data core implemented without Python dict/list middleman payloads. `cura/Native/native_core.py` has been removed, but current `_cura_native_core.build_scene_graph` still consumes Python entries at its callers.
-- [ ] Native mesh metadata/geometry storage implemented end to end. Current `_cura_native_core.mesh_metadata` is only a Python-called helper.
-- [ ] Native build-plate object list or filtered scene index implemented without Python middleman payloads. Current `_cura_native_core.filter_build_plate` consumes Python entries.
-- [ ] Native preview data model implemented end to end. Current `_cura_native_core.summarize_preview_layers` consumes Python layer dictionaries and returns Python summaries.
-- [ ] Native settings/profile resolver implemented end to end. Current `_cura_native_core.resolve_setting` is default-enabled behind Python wrappers and handles only simplified Python stack dictionaries.
+- [ ] Native scene graph data core implemented without Python dict/list middleman payloads. Slice 1 foundation. `cura/Native/native_core.py` has been removed, but current `_cura_native_core.build_scene_graph` still consumes Python entries at its callers.
+- [ ] Native mesh metadata/geometry storage implemented end to end. Slice 1 foundation. Current `_cura_native_core.mesh_metadata` is only a Python-called helper.
+- [ ] Native build-plate object list or filtered scene index implemented without Python middleman payloads. Slice 1 foundation. Current `_cura_native_core.filter_build_plate` consumes Python entries.
+- [ ] Native preview data model implemented end to end. Slice 5 after native thread and payload ownership. Current `_cura_native_core.summarize_preview_layers` consumes Python layer dictionaries and returns Python summaries.
+- [ ] Native settings/profile resolver implemented end to end. Slice 2 after native scene ownership. Current `_cura_native_core.resolve_setting` is default-enabled behind Python wrappers and handles only simplified Python stack dictionaries.
 - [x] Native CuraEngine slicing job payload builders implemented end to end. `_cura_native_core.prepare_slice_message`, `_cura_native_core.run_start_slice_job`, `_cura_native_core.handle_start_slice_job_completion`, `_cura_native_core.start_backend_slice`, the native backend scheduling helpers, the native print/material estimate handler, the native sliced-layer job orchestration helpers, the native `build_layer_data` helper, the native `run_process_sliced_layers_job` helper, the native `process_sliced_layers_job_on_active_view_changed` helper, the native `build_preview_layer_mesh_or_jumps` helper, the native `layer_polygon_*` preview helpers, the native backend init/engine-command/socket/process/bootstrap helpers, and the native G-code/slicing-finished helpers now own layer cleanup, grouping/filtering, preflight validation, Arcus message construction, crash/account metadata assignment, backend queueing, scene-change scheduling, print/material estimate handling, preview-job kickoff/completion routing, `LayerDataBuilder.build()`, `ProcessSlicedLayersJob` execution, `Layer` preview mesh/jump generation, `LayerPolygon` cache/stat math, backend initialization wiring, engine-command construction, engine-path bootstrap, backend process launch/log threads, socket creation/reconnect handling, G-code/UUID bookkeeping, slicing-finished post-processing, result handling, backend plugin lifecycle, timer control, and send/error routing through thin Python shells.
 
 ## Phase 5: Plugin Compatibility
