@@ -15305,6 +15305,801 @@ PyObject* start_network_discovery_now(PyObject*, PyObject* args)
     Py_RETURN_TRUE;
 }
 
+PyObject* zero_conf_client_module_attr(const char* attr_name)
+{
+    return import_attr("plugins.UM3NetworkPrinting.src.Network.ZeroConfClient", attr_name);
+}
+
+int zero_conf_client_info_has_addresses(PyObject* info, PyObject** addresses_out)
+{
+    *addresses_out = nullptr;
+    if (PyObject_HasAttrString(info, "addresses") == 0)
+    {
+        return 0;
+    }
+    PyObject* addresses = PyObject_GetAttrString(info, "addresses");
+    if (addresses == nullptr)
+    {
+        return -1;
+    }
+    const int has_addresses = PyObject_IsTrue(addresses);
+    if (has_addresses <= 0)
+    {
+        Py_DECREF(addresses);
+        return has_addresses < 0 ? -1 : 0;
+    }
+    *addresses_out = addresses;
+    return 1;
+}
+
+PyObject* zero_conf_client_address_to_text(PyObject* address_object)
+{
+    std::string address_text;
+    if (PyBytes_Check(address_object) != 0)
+    {
+        char* buffer = nullptr;
+        Py_ssize_t length = 0;
+        if (PyBytes_AsStringAndSize(address_object, &buffer, &length) != 0)
+        {
+            return nullptr;
+        }
+        for (Py_ssize_t index = 0; index < length; ++index)
+        {
+            if (index > 0)
+            {
+                address_text += '.';
+            }
+            address_text += std::to_string(static_cast<unsigned char>(buffer[index]));
+        }
+    }
+    else
+    {
+        PyObject* octets = PySequence_Fast(address_object, "address octets must be a sequence");
+        if (octets == nullptr)
+        {
+            return nullptr;
+        }
+        const Py_ssize_t octet_count = PySequence_Fast_GET_SIZE(octets);
+        for (Py_ssize_t index = 0; index < octet_count; ++index)
+        {
+            PyObject* octet = PySequence_Fast_GET_ITEM(octets, index);
+            long value = PyLong_AsLong(octet);
+            if (PyErr_Occurred())
+            {
+                Py_DECREF(octets);
+                return nullptr;
+            }
+            if (index > 0)
+            {
+                address_text += '.';
+            }
+            address_text += std::to_string(value);
+        }
+        Py_DECREF(octets);
+    }
+    return PyUnicode_FromStringAndSize(address_text.data(), static_cast<Py_ssize_t>(address_text.size()));
+}
+
+int zero_conf_client_on_service_added_impl(PyObject* client, PyObject* zero_conf, PyObject* service_type, PyObject* name)
+{
+    PyObject* service_info_type = zero_conf_client_module_attr("ServiceInfo");
+    PyObject* info_args = PyTuple_Pack(2, service_type, name);
+    PyObject* empty_properties = PyDict_New();
+    PyObject* info_kwargs = empty_properties != nullptr ? Py_BuildValue("{s:O}", "properties", empty_properties) : nullptr;
+    PyObject* info = (service_info_type != nullptr && info_args != nullptr && info_kwargs != nullptr)
+        ? PyObject_Call(service_info_type, info_args, info_kwargs)
+        : nullptr;
+    Py_XDECREF(service_info_type);
+    Py_XDECREF(info_args);
+    Py_XDECREF(info_kwargs);
+    Py_XDECREF(empty_properties);
+    if (info == nullptr)
+    {
+        return -1;
+    }
+
+    PyObject* zero_conf_cache = PyObject_GetAttrString(zero_conf, "cache");
+    PyObject* lower_name = name != nullptr ? PyObject_CallMethod(name, "lower", nullptr) : nullptr;
+    PyObject* cache_records = (zero_conf_cache != nullptr && lower_name != nullptr)
+        ? PyObject_CallMethod(zero_conf_cache, "entries_with_name", "O", lower_name)
+        : nullptr;
+    Py_XDECREF(lower_name);
+    if (zero_conf_cache == nullptr || cache_records == nullptr)
+    {
+        Py_XDECREF(zero_conf_cache);
+        Py_XDECREF(cache_records);
+        Py_DECREF(info);
+        return -1;
+    }
+    PyObject* record_sequence = PySequence_Fast(cache_records, "zeroconf cache records must be a sequence");
+    Py_DECREF(cache_records);
+    if (record_sequence == nullptr)
+    {
+        Py_DECREF(zero_conf_cache);
+        Py_DECREF(info);
+        return -1;
+    }
+
+    PyObject* time_module = PyImport_ImportModule("time");
+    PyObject* timestamp = time_module != nullptr ? PyObject_CallMethod(time_module, "time", nullptr) : nullptr;
+    Py_XDECREF(time_module);
+    if (timestamp == nullptr)
+    {
+        Py_DECREF(record_sequence);
+        Py_DECREF(zero_conf_cache);
+        Py_DECREF(info);
+        return -1;
+    }
+
+    const Py_ssize_t record_count = PySequence_Fast_GET_SIZE(record_sequence);
+    for (Py_ssize_t index = 0; index < record_count; ++index)
+    {
+        PyObject* record = PySequence_Fast_GET_ITEM(record_sequence, index);
+        PyObject* update_result = PyObject_CallMethod(info, "update_record", "OOO", zero_conf, timestamp, record);
+        if (update_result == nullptr)
+        {
+            Py_DECREF(timestamp);
+            Py_DECREF(record_sequence);
+            Py_DECREF(zero_conf_cache);
+            Py_DECREF(info);
+            return -1;
+        }
+        Py_DECREF(update_result);
+    }
+    Py_DECREF(record_sequence);
+
+    PyObject* server = PyObject_GetAttrString(info, "server");
+    PyObject* server_records = (zero_conf_cache != nullptr && server != nullptr)
+        ? PyObject_CallMethod(zero_conf_cache, "entries_with_name", "O", server)
+        : nullptr;
+    Py_XDECREF(server);
+    Py_DECREF(zero_conf_cache);
+    if (server_records == nullptr)
+    {
+        Py_DECREF(timestamp);
+        Py_DECREF(info);
+        return -1;
+    }
+    PyObject* server_record_sequence = PySequence_Fast(server_records, "zeroconf server records must be a sequence");
+    Py_DECREF(server_records);
+    if (server_record_sequence == nullptr)
+    {
+        Py_DECREF(timestamp);
+        Py_DECREF(info);
+        return -1;
+    }
+
+    const Py_ssize_t server_record_count = PySequence_Fast_GET_SIZE(server_record_sequence);
+    for (Py_ssize_t index = 0; index < server_record_count; ++index)
+    {
+        PyObject* record = PySequence_Fast_GET_ITEM(server_record_sequence, index);
+        PyObject* update_result = PyObject_CallMethod(info, "update_record", "OOO", zero_conf, timestamp, record);
+        if (update_result == nullptr)
+        {
+            Py_DECREF(timestamp);
+            Py_DECREF(server_record_sequence);
+            Py_DECREF(info);
+            return -1;
+        }
+        Py_DECREF(update_result);
+
+        PyObject* addresses = nullptr;
+        const int has_addresses = zero_conf_client_info_has_addresses(info, &addresses);
+        Py_XDECREF(addresses);
+        if (has_addresses < 0)
+        {
+            Py_DECREF(timestamp);
+            Py_DECREF(server_record_sequence);
+            Py_DECREF(info);
+            return -1;
+        }
+        if (has_addresses != 0)
+        {
+            break;
+        }
+    }
+    Py_DECREF(server_record_sequence);
+    Py_DECREF(timestamp);
+
+    PyObject* addresses = nullptr;
+    int has_addresses = zero_conf_client_info_has_addresses(info, &addresses);
+    if (has_addresses < 0)
+    {
+        Py_DECREF(info);
+        return -1;
+    }
+    if (has_addresses == 0)
+    {
+        PyObject* new_info = PyObject_CallMethod(zero_conf, "get_service_info", "OO", service_type, name);
+        if (new_info == nullptr)
+        {
+            Py_DECREF(info);
+            return -1;
+        }
+        if (new_info != Py_None)
+        {
+            Py_DECREF(info);
+            info = new_info;
+        }
+        else
+        {
+            Py_DECREF(new_info);
+        }
+        has_addresses = zero_conf_client_info_has_addresses(info, &addresses);
+        if (has_addresses < 0)
+        {
+            Py_DECREF(info);
+            return -1;
+        }
+    }
+
+    if (has_addresses != 0)
+    {
+        PyObject* properties = PyObject_GetAttrString(info, "properties");
+        PyObject* type_key = PyBytes_FromString("type");
+        PyObject* type_of_device = (properties != nullptr && type_key != nullptr) ? PyObject_CallMethod(properties, "get", "OO", type_key, Py_None) : nullptr;
+        Py_XDECREF(type_key);
+        if (properties == nullptr || type_of_device == nullptr)
+        {
+            Py_XDECREF(properties);
+            Py_XDECREF(type_of_device);
+            Py_DECREF(addresses);
+            Py_DECREF(info);
+            return -1;
+        }
+        const int has_type = PyObject_IsTrue(type_of_device);
+        if (has_type < 0)
+        {
+            Py_DECREF(type_of_device);
+            Py_DECREF(properties);
+            Py_DECREF(addresses);
+            Py_DECREF(info);
+            return -1;
+        }
+        if (has_type != 0)
+        {
+            PyObject* printer_literal = PyBytes_FromString("printer");
+            const int is_printer = printer_literal != nullptr ? PyObject_RichCompareBool(type_of_device, printer_literal, Py_EQ) : -1;
+            Py_XDECREF(printer_literal);
+            if (is_printer < 0)
+            {
+                Py_DECREF(type_of_device);
+                Py_DECREF(properties);
+                Py_DECREF(addresses);
+                Py_DECREF(info);
+                return -1;
+            }
+            if (is_printer != 0)
+            {
+                PyObject* first_address = PySequence_GetItem(addresses, 0);
+                PyObject* address_text = first_address != nullptr ? zero_conf_client_address_to_text(first_address) : nullptr;
+                PyObject* added_signal = PyObject_GetAttrString(client, "addedNetworkCluster");
+                PyObject* name_text = PyObject_Str(name);
+                PyObject* emit_result = (added_signal != nullptr && name_text != nullptr && address_text != nullptr)
+                    ? PyObject_CallMethod(added_signal, "emit", "OOO", name_text, address_text, properties)
+                    : nullptr;
+                Py_XDECREF(first_address);
+                Py_XDECREF(address_text);
+                Py_XDECREF(added_signal);
+                Py_XDECREF(name_text);
+                if (emit_result == nullptr)
+                {
+                    Py_DECREF(type_of_device);
+                    Py_DECREF(properties);
+                    Py_DECREF(addresses);
+                    Py_DECREF(info);
+                    return -1;
+                }
+                Py_DECREF(emit_result);
+            }
+            else
+            {
+                if (call_logger_log("w", "The type of the found device is '%s', not 'printer'.", type_of_device) != 0)
+                {
+                    Py_DECREF(type_of_device);
+                    Py_DECREF(properties);
+                    Py_DECREF(addresses);
+                    Py_DECREF(info);
+                    return -1;
+                }
+            }
+        }
+        Py_DECREF(type_of_device);
+        Py_DECREF(properties);
+        Py_DECREF(addresses);
+        Py_DECREF(info);
+        return 1;
+    }
+
+    PyObject* warned_services = PyObject_GetAttrString(client, "_warn_once_no_address_services");
+    const int warned = warned_services != nullptr ? PySet_Contains(warned_services, name) : -1;
+    if (warned_services == nullptr || warned < 0)
+    {
+        Py_XDECREF(warned_services);
+        Py_XDECREF(addresses);
+        Py_DECREF(info);
+        return -1;
+    }
+    if (warned == 0)
+    {
+        if (PySet_Add(warned_services, name) != 0 || call_logger_log("w", "Could not get information about '%s'.", name) != 0)
+        {
+            Py_DECREF(warned_services);
+            Py_XDECREF(addresses);
+            Py_DECREF(info);
+            return -1;
+        }
+    }
+    Py_DECREF(warned_services);
+    Py_XDECREF(addresses);
+    Py_DECREF(info);
+    return 0;
+}
+
+int zero_conf_client_on_service_removed_impl(PyObject* client, PyObject* name)
+{
+    if (call_logger_log("d", "ZeroConf service removed: %s", name) != 0)
+    {
+        return -1;
+    }
+    PyObject* removed_signal = PyObject_GetAttrString(client, "removedNetworkCluster");
+    PyObject* name_text = PyObject_Str(name);
+    PyObject* emit_result = (removed_signal != nullptr && name_text != nullptr)
+        ? PyObject_CallMethod(removed_signal, "emit", "O", name_text)
+        : nullptr;
+    Py_XDECREF(removed_signal);
+    Py_XDECREF(name_text);
+    if (emit_result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(emit_result);
+    return 1;
+}
+
+int zero_conf_client_on_service_changed_impl(PyObject* client, PyObject* zero_conf, PyObject* service_type, PyObject* name, PyObject* state_change)
+{
+    PyObject* state_change_type = zero_conf_client_module_attr("ServiceStateChange");
+    PyObject* added_state = state_change_type != nullptr ? PyObject_GetAttrString(state_change_type, "Added") : nullptr;
+    PyObject* removed_state = state_change_type != nullptr ? PyObject_GetAttrString(state_change_type, "Removed") : nullptr;
+    const int is_added = added_state != nullptr ? PyObject_RichCompareBool(state_change, added_state, Py_EQ) : -1;
+    const int is_removed = removed_state != nullptr ? PyObject_RichCompareBool(state_change, removed_state, Py_EQ) : -1;
+    Py_XDECREF(state_change_type);
+    Py_XDECREF(added_state);
+    Py_XDECREF(removed_state);
+    if (is_added < 0 || is_removed < 0)
+    {
+        return -1;
+    }
+    if (is_added != 0)
+    {
+        return zero_conf_client_on_service_added_impl(client, zero_conf, service_type, name);
+    }
+    if (is_removed != 0)
+    {
+        return zero_conf_client_on_service_removed_impl(client, name);
+    }
+    return 1;
+}
+
+PyObject* zero_conf_client_start(PyObject*, PyObject* args)
+{
+    PyObject* client = nullptr;
+    if (!PyArg_ParseTuple(args, "O:zero_conf_client_start", &client))
+    {
+        return nullptr;
+    }
+
+    PyObject* queue_type = zero_conf_client_module_attr("Queue");
+    PyObject* event_type = zero_conf_client_module_attr("Event");
+    PyObject* request_queue = queue_type != nullptr ? PyObject_CallNoArgs(queue_type) : nullptr;
+    PyObject* request_event = event_type != nullptr ? PyObject_CallNoArgs(event_type) : nullptr;
+    Py_XDECREF(queue_type);
+    Py_XDECREF(event_type);
+    if (request_queue == nullptr || request_event == nullptr ||
+        PyObject_SetAttrString(client, "_service_changed_request_queue", request_queue) != 0 ||
+        PyObject_SetAttrString(client, "_service_changed_request_event", request_event) != 0)
+    {
+        Py_XDECREF(request_queue);
+        Py_XDECREF(request_event);
+        return nullptr;
+    }
+    Py_DECREF(request_queue);
+    Py_DECREF(request_event);
+
+    PyObject* zeroconf_type = zero_conf_client_module_attr("Zeroconf");
+    PyObject* zero_conf = zeroconf_type != nullptr ? PyObject_CallNoArgs(zeroconf_type) : nullptr;
+    Py_XDECREF(zeroconf_type);
+    if (zero_conf == nullptr)
+    {
+        if (PyErr_ExceptionMatches(PyExc_OSError))
+        {
+            PyErr_Clear();
+            if (call_logger_log("e", "Failed to create zeroconf instance.") != 0)
+            {
+                return nullptr;
+            }
+            Py_RETURN_NONE;
+        }
+        return nullptr;
+    }
+    if (PyObject_SetAttrString(client, "_zero_conf", zero_conf) != 0)
+    {
+        Py_DECREF(zero_conf);
+        return nullptr;
+    }
+
+    PyObject* thread_type = zero_conf_client_module_attr("Thread");
+    PyObject* handle_requests = PyObject_GetAttrString(client, "_handleOnServiceChangedRequests");
+    PyObject* thread_ctor_args = PyTuple_New(0);
+    PyObject* thread_kwargs = (handle_requests != nullptr) ? Py_BuildValue("{s:O,s:O,s:s}", "target", handle_requests, "daemon", Py_True, "name", "ZeroConfServiceChangedThread") : nullptr;
+    PyObject* request_thread = (thread_type != nullptr && thread_ctor_args != nullptr && thread_kwargs != nullptr)
+        ? PyObject_Call(thread_type, thread_ctor_args, thread_kwargs)
+        : nullptr;
+    Py_XDECREF(thread_type);
+    Py_XDECREF(handle_requests);
+    Py_XDECREF(thread_ctor_args);
+    Py_XDECREF(thread_kwargs);
+    if (request_thread == nullptr)
+    {
+        Py_DECREF(zero_conf);
+        return nullptr;
+    }
+    if (PyObject_SetAttrString(client, "_service_changed_request_thread", request_thread) != 0)
+    {
+        Py_DECREF(request_thread);
+        Py_DECREF(zero_conf);
+        return nullptr;
+    }
+    PyObject* thread_start_result = PyObject_CallMethod(request_thread, "start", nullptr);
+    Py_DECREF(request_thread);
+    if (thread_start_result == nullptr)
+    {
+        Py_DECREF(zero_conf);
+        return nullptr;
+    }
+    Py_DECREF(thread_start_result);
+
+    PyObject* browser_type = zero_conf_client_module_attr("ServiceBrowser");
+    PyObject* zero_conf_name = PyObject_GetAttrString(client, "ZERO_CONF_NAME");
+    PyObject* queue_service = PyObject_GetAttrString(client, "_queueService");
+    PyObject* handlers = PyList_New(0);
+    if (browser_type == nullptr || zero_conf_name == nullptr || queue_service == nullptr || handlers == nullptr ||
+        PyList_Append(handlers, queue_service) != 0)
+    {
+        Py_XDECREF(browser_type);
+        Py_XDECREF(zero_conf_name);
+        Py_XDECREF(queue_service);
+        Py_XDECREF(handlers);
+        Py_DECREF(zero_conf);
+        return nullptr;
+    }
+    PyObject* browser_args = PyTuple_Pack(3, zero_conf, zero_conf_name, handlers);
+    PyObject* zero_conf_browser = browser_args != nullptr ? PyObject_CallObject(browser_type, browser_args) : nullptr;
+    Py_XDECREF(browser_type);
+    Py_XDECREF(zero_conf_name);
+    Py_XDECREF(queue_service);
+    Py_XDECREF(handlers);
+    Py_XDECREF(browser_args);
+    if (zero_conf_browser == nullptr || PyObject_SetAttrString(client, "_zero_conf_browser", zero_conf_browser) != 0)
+    {
+        Py_XDECREF(zero_conf_browser);
+        Py_DECREF(zero_conf);
+        return nullptr;
+    }
+    Py_DECREF(zero_conf_browser);
+    Py_DECREF(zero_conf);
+    Py_RETURN_NONE;
+}
+
+PyObject* zero_conf_client_stop(PyObject*, PyObject* args)
+{
+    PyObject* client = nullptr;
+    if (!PyArg_ParseTuple(args, "O:zero_conf_client_stop", &client))
+    {
+        return nullptr;
+    }
+
+    PyObject* zero_conf = PyObject_GetAttrString(client, "_zero_conf");
+    if (zero_conf != nullptr && zero_conf != Py_None)
+    {
+        PyObject* close_result = PyObject_CallMethod(zero_conf, "close", nullptr);
+        if (close_result == nullptr)
+        {
+            Py_DECREF(zero_conf);
+            return nullptr;
+        }
+        Py_DECREF(close_result);
+        if (PyObject_SetAttrString(client, "_zero_conf", Py_None) != 0)
+        {
+            Py_DECREF(zero_conf);
+            return nullptr;
+        }
+    }
+    Py_XDECREF(zero_conf);
+
+    PyObject* zero_conf_browser = PyObject_GetAttrString(client, "_zero_conf_browser");
+    if (zero_conf_browser != nullptr && zero_conf_browser != Py_None)
+    {
+        PyObject* cancel_result = PyObject_CallMethod(zero_conf_browser, "cancel", nullptr);
+        if (cancel_result == nullptr)
+        {
+            Py_DECREF(zero_conf_browser);
+            return nullptr;
+        }
+        Py_DECREF(cancel_result);
+        if (PyObject_SetAttrString(client, "_zero_conf_browser", Py_None) != 0)
+        {
+            Py_DECREF(zero_conf_browser);
+            return nullptr;
+        }
+    }
+    Py_XDECREF(zero_conf_browser);
+    Py_RETURN_NONE;
+}
+
+PyObject* zero_conf_client_queue_service(PyObject*, PyObject* args)
+{
+    PyObject* client = nullptr;
+    PyObject* zeroconf = nullptr;
+    PyObject* service_type = nullptr;
+    PyObject* name = nullptr;
+    PyObject* state_change = nullptr;
+    if (!PyArg_ParseTuple(args, "OOOOO:zero_conf_client_queue_service", &client, &zeroconf, &service_type, &name, &state_change))
+    {
+        return nullptr;
+    }
+
+    PyObject* request_queue = PyObject_GetAttrString(client, "_service_changed_request_queue");
+    PyObject* request_event = PyObject_GetAttrString(client, "_service_changed_request_event");
+    const int has_queue = request_queue != nullptr ? PyObject_IsTrue(request_queue) : -1;
+    const int has_event = request_event != nullptr ? PyObject_IsTrue(request_event) : -1;
+    if (request_queue == nullptr || request_event == nullptr || has_queue < 0 || has_event < 0)
+    {
+        Py_XDECREF(request_queue);
+        Py_XDECREF(request_event);
+        return nullptr;
+    }
+    if (has_queue == 0 || has_event == 0)
+    {
+        Py_DECREF(request_queue);
+        Py_DECREF(request_event);
+        Py_RETURN_NONE;
+    }
+
+    PyObject* item = PyTuple_Pack(4, zeroconf, service_type, name, state_change);
+    PyObject* put_result = item != nullptr ? PyObject_CallMethod(request_queue, "put", "(O)", item) : nullptr;
+    PyObject* set_result = request_event != nullptr ? PyObject_CallMethod(request_event, "set", nullptr) : nullptr;
+    Py_XDECREF(item);
+    Py_DECREF(request_queue);
+    Py_DECREF(request_event);
+    if (put_result == nullptr || set_result == nullptr)
+    {
+        Py_XDECREF(put_result);
+        Py_XDECREF(set_result);
+        return nullptr;
+    }
+    Py_DECREF(put_result);
+    Py_DECREF(set_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* zero_conf_client_handle_on_service_changed_requests(PyObject*, PyObject* args)
+{
+    PyObject* client = nullptr;
+    if (!PyArg_ParseTuple(args, "O:zero_conf_client_handle_on_service_changed_requests", &client))
+    {
+        return nullptr;
+    }
+
+    PyObject* request_queue = PyObject_GetAttrString(client, "_service_changed_request_queue");
+    PyObject* request_event = PyObject_GetAttrString(client, "_service_changed_request_event");
+    const int has_queue = request_queue != nullptr ? PyObject_IsTrue(request_queue) : -1;
+    const int has_event = request_event != nullptr ? PyObject_IsTrue(request_event) : -1;
+    if (request_queue == nullptr || request_event == nullptr || has_queue < 0 || has_event < 0)
+    {
+        Py_XDECREF(request_queue);
+        Py_XDECREF(request_event);
+        return nullptr;
+    }
+    if (has_queue == 0 || has_event == 0)
+    {
+        Py_DECREF(request_queue);
+        Py_DECREF(request_event);
+        Py_RETURN_NONE;
+    }
+
+    while (true)
+    {
+        PyObject* wait_result = PyObject_CallMethod(request_event, "wait", "d", 5.0);
+        if (wait_result == nullptr)
+        {
+            Py_DECREF(request_queue);
+            Py_DECREF(request_event);
+            return nullptr;
+        }
+        Py_DECREF(wait_result);
+
+        PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
+        PyObject* application = app_class != nullptr ? PyObject_CallMethod(app_class, "getInstance", nullptr) : nullptr;
+        PyObject* shutting_down_result = application != nullptr ? PyObject_CallMethod(application, "isShuttingDown", nullptr) : nullptr;
+        const int shutting_down = shutting_down_result != nullptr ? PyObject_IsTrue(shutting_down_result) : -1;
+        Py_XDECREF(app_class);
+        Py_XDECREF(application);
+        Py_XDECREF(shutting_down_result);
+        if (shutting_down < 0)
+        {
+            Py_DECREF(request_queue);
+            Py_DECREF(request_event);
+            return nullptr;
+        }
+        if (shutting_down != 0)
+        {
+            Py_DECREF(request_queue);
+            Py_DECREF(request_event);
+            Py_RETURN_NONE;
+        }
+
+        PyObject* clear_result = PyObject_CallMethod(request_event, "clear", nullptr);
+        if (clear_result == nullptr)
+        {
+            Py_DECREF(request_queue);
+            Py_DECREF(request_event);
+            return nullptr;
+        }
+        Py_DECREF(clear_result);
+
+        PyObject* reschedule_requests = PyList_New(0);
+        if (reschedule_requests == nullptr)
+        {
+            Py_DECREF(request_queue);
+            Py_DECREF(request_event);
+            return nullptr;
+        }
+
+        while (true)
+        {
+            PyObject* empty_result = PyObject_CallMethod(request_queue, "empty", nullptr);
+            const int is_empty = empty_result != nullptr ? PyObject_IsTrue(empty_result) : -1;
+            Py_XDECREF(empty_result);
+            if (is_empty < 0)
+            {
+                Py_DECREF(reschedule_requests);
+                Py_DECREF(request_queue);
+                Py_DECREF(request_event);
+                return nullptr;
+            }
+            if (is_empty != 0)
+            {
+                break;
+            }
+
+            PyObject* request = PyObject_CallMethod(request_queue, "get", nullptr);
+            PyObject* request_parts = request != nullptr ? PySequence_Fast(request, "service change request must be a sequence") : nullptr;
+            if (request == nullptr || request_parts == nullptr || PySequence_Fast_GET_SIZE(request_parts) < 4)
+            {
+                Py_XDECREF(request);
+                Py_XDECREF(request_parts);
+                Py_DECREF(reschedule_requests);
+                Py_DECREF(request_queue);
+                Py_DECREF(request_event);
+                return nullptr;
+            }
+
+            PyObject* zeroconf = PySequence_Fast_GET_ITEM(request_parts, 0);
+            PyObject* service_type = PySequence_Fast_GET_ITEM(request_parts, 1);
+            PyObject* name = PySequence_Fast_GET_ITEM(request_parts, 2);
+            PyObject* state_change = PySequence_Fast_GET_ITEM(request_parts, 3);
+            const int change_result = zero_conf_client_on_service_changed_impl(client, zeroconf, service_type, name, state_change);
+            if (change_result < 0)
+            {
+                PyErr_Clear();
+                if (call_logger_log("e", "Failed to get service info for [%s] [%s], the request will be rescheduled", service_type, name) != 0 ||
+                    PyList_Append(reschedule_requests, request) != 0)
+                {
+                    Py_DECREF(request_parts);
+                    Py_DECREF(request);
+                    Py_DECREF(reschedule_requests);
+                    Py_DECREF(request_queue);
+                    Py_DECREF(request_event);
+                    return nullptr;
+                }
+            }
+            else if (change_result == 0 && PyList_Append(reschedule_requests, request) != 0)
+            {
+                Py_DECREF(request_parts);
+                Py_DECREF(request);
+                Py_DECREF(reschedule_requests);
+                Py_DECREF(request_queue);
+                Py_DECREF(request_event);
+                return nullptr;
+            }
+            Py_DECREF(request_parts);
+            Py_DECREF(request);
+        }
+
+        const Py_ssize_t reschedule_count = PyList_GET_SIZE(reschedule_requests);
+        for (Py_ssize_t index = 0; index < reschedule_count; ++index)
+        {
+            PyObject* request = PyList_GET_ITEM(reschedule_requests, index);
+            PyObject* put_result = PyObject_CallMethod(request_queue, "put", "(O)", request);
+            if (put_result == nullptr)
+            {
+                Py_DECREF(reschedule_requests);
+                Py_DECREF(request_queue);
+                Py_DECREF(request_event);
+                return nullptr;
+            }
+            Py_DECREF(put_result);
+        }
+        Py_DECREF(reschedule_requests);
+    }
+}
+
+PyObject* zero_conf_client_on_service_changed(PyObject*, PyObject* args)
+{
+    PyObject* client = nullptr;
+    PyObject* zero_conf = nullptr;
+    PyObject* service_type = nullptr;
+    PyObject* name = nullptr;
+    PyObject* state_change = nullptr;
+    if (!PyArg_ParseTuple(args, "OOOOO:zero_conf_client_on_service_changed", &client, &zero_conf, &service_type, &name, &state_change))
+    {
+        return nullptr;
+    }
+
+    const int result = zero_conf_client_on_service_changed_impl(client, zero_conf, service_type, name, state_change);
+    if (result < 0)
+    {
+        return nullptr;
+    }
+    if (result == 0)
+    {
+        Py_RETURN_FALSE;
+    }
+    Py_RETURN_TRUE;
+}
+
+PyObject* zero_conf_client_on_service_added(PyObject*, PyObject* args)
+{
+    PyObject* client = nullptr;
+    PyObject* zero_conf = nullptr;
+    PyObject* service_type = nullptr;
+    PyObject* name = nullptr;
+    if (!PyArg_ParseTuple(args, "OOOO:zero_conf_client_on_service_added", &client, &zero_conf, &service_type, &name))
+    {
+        return nullptr;
+    }
+
+    const int result = zero_conf_client_on_service_added_impl(client, zero_conf, service_type, name);
+    if (result < 0)
+    {
+        return nullptr;
+    }
+    if (result == 0)
+    {
+        Py_RETURN_FALSE;
+    }
+    Py_RETURN_TRUE;
+}
+
+PyObject* zero_conf_client_on_service_removed(PyObject*, PyObject* args)
+{
+    PyObject* client = nullptr;
+    PyObject* name = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:zero_conf_client_on_service_removed", &client, &name))
+    {
+        return nullptr;
+    }
+
+    const int result = zero_conf_client_on_service_removed_impl(client, name);
+    if (result < 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_TRUE;
+}
+
 PyObject* local_cluster_output_device_manager_get_stored_manual_addresses_impl(PyObject* manager)
 {
     PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
@@ -16415,6 +17210,570 @@ PyObject* local_cluster_output_device_manager_associate_active_machine_with_prin
     Py_RETURN_NONE;
 }
 
+PyObject* cloud_output_device_manager_get_application_instance()
+{
+    PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* application = app_class != nullptr ? PyObject_CallMethod(app_class, "getInstance", nullptr) : nullptr;
+    Py_XDECREF(app_class);
+    return application;
+}
+
+PyObject* cloud_output_device_manager_find_machine_stacks(PyObject* registry)
+{
+    if (registry == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* empty_args = PyTuple_New(0);
+    PyObject* kwargs = PyDict_New();
+    PyObject* machine_type = PyUnicode_FromString("machine");
+    PyObject* find_stacks = PyObject_GetAttrString(registry, "findContainerStacks");
+    PyObject* result = nullptr;
+    if (empty_args != nullptr && kwargs != nullptr && machine_type != nullptr && find_stacks != nullptr &&
+        PyDict_SetItemString(kwargs, "type", machine_type) == 0)
+    {
+        result = PyObject_Call(find_stacks, empty_args, kwargs);
+    }
+    Py_XDECREF(find_stacks);
+    Py_XDECREF(machine_type);
+    Py_XDECREF(empty_args);
+    Py_XDECREF(kwargs);
+    return result;
+}
+
+int cloud_output_device_manager_parse_bool(PyObject* value)
+{
+    PyObject* parse_bool = import_attr("UM.Util", "parseBool");
+    PyObject* result = parse_bool != nullptr ? PyObject_CallFunctionObjArgs(parse_bool, value, nullptr) : nullptr;
+    Py_XDECREF(parse_bool);
+    if (result == nullptr)
+    {
+        return -1;
+    }
+    const int truth = PyObject_IsTrue(result);
+    Py_DECREF(result);
+    return truth;
+}
+
+int cloud_output_device_manager_set_sync_state(PyObject* manager, const char* state_name)
+{
+    PyObject* account = PyObject_GetAttrString(manager, "_account");
+    PyObject* sync_service_name = PyObject_GetAttrString(manager, "SYNC_SERVICE_NAME");
+    PyObject* sync_state_class = import_attr("cura.API.Account", "SyncState");
+    PyObject* state = sync_state_class != nullptr ? PyObject_GetAttrString(sync_state_class, state_name) : nullptr;
+    PyObject* result = (account != nullptr && sync_service_name != nullptr && state != nullptr)
+        ? PyObject_CallMethod(account, "setSyncState", "OO", sync_service_name, state)
+        : nullptr;
+    Py_XDECREF(account);
+    Py_XDECREF(sync_service_name);
+    Py_XDECREF(sync_state_class);
+    Py_XDECREF(state);
+    if (result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(result);
+    return 0;
+}
+
+PyObject* cloud_output_device_manager_build_um_cloud_printers(PyObject* manager)
+{
+    PyObject* application = cloud_output_device_manager_get_application_instance();
+    PyObject* container_registry = application != nullptr ? PyObject_CallMethod(application, "getContainerRegistry", nullptr) : nullptr;
+    PyObject* machine_stacks = cloud_output_device_manager_find_machine_stacks(container_registry);
+    Py_XDECREF(container_registry);
+    Py_XDECREF(application);
+    if (machine_stacks == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* sequence = PySequence_Fast(machine_stacks, "machine stacks must be a sequence");
+    Py_DECREF(machine_stacks);
+    if (sequence == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* result = PyDict_New();
+    if (result == nullptr)
+    {
+        Py_DECREF(sequence);
+        return nullptr;
+    }
+
+    const Py_ssize_t count = PySequence_Fast_GET_SIZE(sequence);
+    for (Py_ssize_t index = 0; index < count; ++index)
+    {
+        PyObject* machine = PySequence_Fast_GET_ITEM(sequence, index);
+        PyObject* cluster_id = PyObject_CallMethod(machine, "getMetaDataEntry", "sO", "um_cloud_cluster_id", Py_None);
+        const int has_cluster_id = cluster_id != nullptr ? (cluster_id != Py_None && PyObject_IsTrue(cluster_id)) : -1;
+        if (cluster_id == nullptr || has_cluster_id < 0)
+        {
+            Py_XDECREF(cluster_id);
+            Py_DECREF(result);
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        if (has_cluster_id != 0 && PyDict_SetItem(result, cluster_id, machine) != 0)
+        {
+            Py_DECREF(cluster_id);
+            Py_DECREF(result);
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        Py_DECREF(cluster_id);
+    }
+
+    Py_DECREF(sequence);
+    return result;
+}
+
+int cloud_output_device_manager_update_online_printers_impl(PyObject* printer_responses)
+{
+    PyObject* application = cloud_output_device_manager_get_application_instance();
+    PyObject* registry = application != nullptr ? PyObject_CallMethod(application, "getContainerRegistry", nullptr) : nullptr;
+    Py_XDECREF(application);
+    PyObject* machine_stacks = cloud_output_device_manager_find_machine_stacks(registry);
+    Py_XDECREF(registry);
+    if (machine_stacks == nullptr)
+    {
+        return -1;
+    }
+
+    PyObject* sequence = PySequence_Fast(machine_stacks, "machine stacks must be a sequence");
+    Py_DECREF(machine_stacks);
+    if (sequence == nullptr)
+    {
+        return -1;
+    }
+
+    const Py_ssize_t count = PySequence_Fast_GET_SIZE(sequence);
+    for (Py_ssize_t index = 0; index < count; ++index)
+    {
+        PyObject* container_stack = PySequence_Fast_GET_ITEM(sequence, index);
+        PyObject* cluster_id = PyObject_CallMethod(container_stack, "getMetaDataEntry", "ss", "um_cloud_cluster_id", "");
+        if (cluster_id == nullptr)
+        {
+            Py_DECREF(sequence);
+            return -1;
+        }
+        PyObject* response = PyDict_GetItemWithError(printer_responses, cluster_id);
+        if (response == nullptr && PyErr_Occurred())
+        {
+            Py_DECREF(cluster_id);
+            Py_DECREF(sequence);
+            return -1;
+        }
+        if (response != nullptr)
+        {
+            PyObject* is_online = PyObject_GetAttrString(response, "is_online");
+            PyObject* set_result = is_online != nullptr ? PyObject_CallMethod(container_stack, "setMetaDataEntry", "sO", "is_online", is_online) : nullptr;
+            Py_XDECREF(is_online);
+            if (set_result == nullptr)
+            {
+                Py_DECREF(cluster_id);
+                Py_DECREF(sequence);
+                return -1;
+            }
+            Py_DECREF(set_result);
+        }
+        Py_DECREF(cluster_id);
+    }
+
+    Py_DECREF(sequence);
+    return 0;
+}
+
+int cloud_output_device_manager_on_discovered_device_removed_impl(PyObject* manager, PyObject* device_id)
+{
+    PyObject* remote_clusters = PyObject_GetAttrString(manager, "_remote_clusters");
+    if (remote_clusters == nullptr)
+    {
+        return -1;
+    }
+
+    PyObject* device = PyDict_GetItemWithError(remote_clusters, device_id);
+    if (device == nullptr && PyErr_Occurred())
+    {
+        Py_DECREF(remote_clusters);
+        return -1;
+    }
+    if (device == nullptr)
+    {
+        Py_DECREF(remote_clusters);
+        return 0;
+    }
+
+    Py_INCREF(device);
+    if (PyDict_DelItem(remote_clusters, device_id) != 0)
+    {
+        Py_DECREF(device);
+        Py_DECREF(remote_clusters);
+        return -1;
+    }
+    Py_DECREF(remote_clusters);
+
+    PyObject* close_result = PyObject_CallMethod(device, "close", nullptr);
+    if (close_result == nullptr)
+    {
+        Py_DECREF(device);
+        return -1;
+    }
+    Py_DECREF(close_result);
+
+    PyObject* application = cloud_output_device_manager_get_application_instance();
+    PyObject* output_device_manager = application != nullptr ? PyObject_CallMethod(application, "getOutputDeviceManager", nullptr) : nullptr;
+    Py_XDECREF(application);
+    PyObject* output_device_ids = output_device_manager != nullptr ? PyObject_CallMethod(output_device_manager, "getOutputDeviceIds", nullptr) : nullptr;
+    PyObject* device_key = PyObject_GetAttrString(device, "key");
+    const int contains = (output_device_ids != nullptr && device_key != nullptr) ? PySequence_Contains(output_device_ids, device_key) : -1;
+    if (output_device_manager == nullptr || output_device_ids == nullptr || device_key == nullptr || contains < 0)
+    {
+        Py_XDECREF(output_device_manager);
+        Py_XDECREF(output_device_ids);
+        Py_XDECREF(device_key);
+        Py_DECREF(device);
+        return -1;
+    }
+    if (contains != 0)
+    {
+        PyObject* remove_result = PyObject_CallMethod(output_device_manager, "removeOutputDevice", "O", device_key);
+        if (remove_result == nullptr)
+        {
+            Py_DECREF(output_device_manager);
+            Py_DECREF(output_device_ids);
+            Py_DECREF(device_key);
+            Py_DECREF(device);
+            return -1;
+        }
+        Py_DECREF(remove_result);
+    }
+    Py_DECREF(output_device_manager);
+    Py_DECREF(output_device_ids);
+    Py_DECREF(device_key);
+    Py_DECREF(device);
+    return 0;
+}
+
+int cloud_output_device_manager_devices_removed_from_account_impl(PyObject* manager, PyObject* removed_device_ids)
+{
+    PyObject* account = PyObject_GetAttrString(manager, "_account");
+    PyObject* is_logged_in = account != nullptr ? PyObject_GetAttrString(account, "isLoggedIn") : nullptr;
+    const int logged_in = is_logged_in != nullptr ? PyObject_IsTrue(is_logged_in) : -1;
+    Py_XDECREF(is_logged_in);
+    Py_XDECREF(account);
+    if (logged_in < 0)
+    {
+        return -1;
+    }
+    if (logged_in == 0)
+    {
+        return 0;
+    }
+
+    PyObject* um_cloud_printers = PyObject_GetAttrString(manager, "_um_cloud_printers");
+    PyObject* remote_clusters = PyObject_GetAttrString(manager, "_remote_clusters");
+    if (um_cloud_printers == nullptr || remote_clusters == nullptr)
+    {
+        Py_XDECREF(um_cloud_printers);
+        Py_XDECREF(remote_clusters);
+        return -1;
+    }
+
+    PyObject* ignored_device_ids = PySet_New(nullptr);
+    PyObject* removed_ids_sequence = PySequence_Fast(removed_device_ids, "removed device ids must be a sequence");
+    if (ignored_device_ids == nullptr || removed_ids_sequence == nullptr)
+    {
+        Py_XDECREF(ignored_device_ids);
+        Py_XDECREF(removed_ids_sequence);
+        Py_DECREF(um_cloud_printers);
+        Py_DECREF(remote_clusters);
+        return -1;
+    }
+
+    const Py_ssize_t removed_count = PySequence_Fast_GET_SIZE(removed_ids_sequence);
+    for (Py_ssize_t index = 0; index < removed_count; ++index)
+    {
+        PyObject* device_id = PySequence_Fast_GET_ITEM(removed_ids_sequence, index);
+        PyObject* global_stack = PyDict_GetItemWithError(um_cloud_printers, device_id);
+        if (global_stack == nullptr && PyErr_Occurred())
+        {
+            Py_DECREF(ignored_device_ids);
+            Py_DECREF(removed_ids_sequence);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(remote_clusters);
+            return -1;
+        }
+        if (global_stack == nullptr)
+        {
+            continue;
+        }
+        PyObject* linked_to_account = PyObject_CallMethod(global_stack, "getMetaDataEntry", "ss", "um_linked_to_account", "true");
+        const int is_linked = linked_to_account != nullptr ? cloud_output_device_manager_parse_bool(linked_to_account) : -1;
+        Py_XDECREF(linked_to_account);
+        if (is_linked < 0)
+        {
+            Py_DECREF(ignored_device_ids);
+            Py_DECREF(removed_ids_sequence);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(remote_clusters);
+            return -1;
+        }
+        if (is_linked == 0 && PySet_Add(ignored_device_ids, device_id) != 0)
+        {
+            Py_DECREF(ignored_device_ids);
+            Py_DECREF(removed_ids_sequence);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(remote_clusters);
+            return -1;
+        }
+    }
+
+    PyObject* reported_device_ids = PyNumber_Subtract(removed_device_ids, ignored_device_ids);
+    Py_DECREF(ignored_device_ids);
+    if (reported_device_ids == nullptr || PyObject_SetAttrString(manager, "reported_device_ids", reported_device_ids) != 0)
+    {
+        Py_XDECREF(reported_device_ids);
+        Py_DECREF(removed_ids_sequence);
+        Py_DECREF(um_cloud_printers);
+        Py_DECREF(remote_clusters);
+        return -1;
+    }
+
+    const int has_reported = PyObject_IsTrue(reported_device_ids);
+    if (has_reported < 0)
+    {
+        Py_DECREF(reported_device_ids);
+        Py_DECREF(removed_ids_sequence);
+        Py_DECREF(um_cloud_printers);
+        Py_DECREF(remote_clusters);
+        return -1;
+    }
+    if (has_reported == 0)
+    {
+        Py_DECREF(reported_device_ids);
+        Py_DECREF(removed_ids_sequence);
+        Py_DECREF(um_cloud_printers);
+        Py_DECREF(remote_clusters);
+        return 0;
+    }
+
+    PyObject* application = cloud_output_device_manager_get_application_instance();
+    PyObject* output_device_manager = application != nullptr ? PyObject_CallMethod(application, "getOutputDeviceManager", nullptr) : nullptr;
+    PyObject* output_device_ids = output_device_manager != nullptr ? PyObject_CallMethod(output_device_manager, "getOutputDeviceIds", nullptr) : nullptr;
+    if (application == nullptr || output_device_manager == nullptr || output_device_ids == nullptr)
+    {
+        Py_XDECREF(application);
+        Py_XDECREF(output_device_manager);
+        Py_XDECREF(output_device_ids);
+        Py_DECREF(reported_device_ids);
+        Py_DECREF(removed_ids_sequence);
+        Py_DECREF(um_cloud_printers);
+        Py_DECREF(remote_clusters);
+        return -1;
+    }
+
+    for (Py_ssize_t index = 0; index < removed_count; ++index)
+    {
+        PyObject* device_id = PySequence_Fast_GET_ITEM(removed_ids_sequence, index);
+        PyObject* global_stack = PyDict_GetItemWithError(um_cloud_printers, device_id);
+        if (global_stack == nullptr && PyErr_Occurred())
+        {
+            Py_DECREF(application);
+            Py_DECREF(output_device_manager);
+            Py_DECREF(output_device_ids);
+            Py_DECREF(reported_device_ids);
+            Py_DECREF(removed_ids_sequence);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(remote_clusters);
+            return -1;
+        }
+        if (global_stack == nullptr)
+        {
+            continue;
+        }
+        const int has_output_device = PySequence_Contains(output_device_ids, device_id);
+        if (has_output_device < 0)
+        {
+            Py_DECREF(application);
+            Py_DECREF(output_device_manager);
+            Py_DECREF(output_device_ids);
+            Py_DECREF(reported_device_ids);
+            Py_DECREF(removed_ids_sequence);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(remote_clusters);
+            return -1;
+        }
+        if (has_output_device != 0)
+        {
+            PyObject* remove_result = PyObject_CallMethod(output_device_manager, "removeOutputDevice", "O", device_id);
+            if (remove_result == nullptr)
+            {
+                Py_DECREF(application);
+                Py_DECREF(output_device_manager);
+                Py_DECREF(output_device_ids);
+                Py_DECREF(reported_device_ids);
+                Py_DECREF(removed_ids_sequence);
+                Py_DECREF(um_cloud_printers);
+                Py_DECREF(remote_clusters);
+                return -1;
+            }
+            Py_DECREF(remove_result);
+        }
+
+        if (PyDict_Contains(remote_clusters, device_id) < 0)
+        {
+            Py_DECREF(application);
+            Py_DECREF(output_device_manager);
+            Py_DECREF(output_device_ids);
+            Py_DECREF(reported_device_ids);
+            Py_DECREF(removed_ids_sequence);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(remote_clusters);
+            return -1;
+        }
+        if (PyDict_Contains(remote_clusters, device_id) != 0 && PyDict_DelItem(remote_clusters, device_id) != 0)
+        {
+            Py_DECREF(application);
+            Py_DECREF(output_device_manager);
+            Py_DECREF(output_device_ids);
+            Py_DECREF(reported_device_ids);
+            Py_DECREF(removed_ids_sequence);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(remote_clusters);
+            return -1;
+        }
+
+        PyObject* set_result = PyObject_CallMethod(global_stack, "setMetaDataEntry", "sO", "um_linked_to_account", Py_False);
+        if (set_result == nullptr)
+        {
+            Py_DECREF(application);
+            Py_DECREF(output_device_manager);
+            Py_DECREF(output_device_ids);
+            Py_DECREF(reported_device_ids);
+            Py_DECREF(removed_ids_sequence);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(remote_clusters);
+            return -1;
+        }
+        Py_DECREF(set_result);
+    }
+
+    Py_DECREF(application);
+    Py_DECREF(output_device_manager);
+    Py_DECREF(output_device_ids);
+    Py_DECREF(removed_ids_sequence);
+    Py_DECREF(remote_clusters);
+
+    PyObject* reported_sequence = PySequence_Fast(reported_device_ids, "reported device ids must be a sequence");
+    if (reported_sequence == nullptr)
+    {
+        Py_DECREF(reported_device_ids);
+        Py_DECREF(um_cloud_printers);
+        return -1;
+    }
+
+    PyObject* device_names = PyUnicode_FromString("");
+    if (device_names == nullptr)
+    {
+        Py_DECREF(reported_sequence);
+        Py_DECREF(reported_device_ids);
+        Py_DECREF(um_cloud_printers);
+        return -1;
+    }
+
+    const Py_ssize_t reported_count = PySequence_Fast_GET_SIZE(reported_sequence);
+    for (Py_ssize_t index = 0; index < reported_count; ++index)
+    {
+        PyObject* device_id = PySequence_Fast_GET_ITEM(reported_sequence, index);
+        PyObject* global_stack = PyDict_GetItemWithError(um_cloud_printers, device_id);
+        if (global_stack == nullptr && PyErr_Occurred())
+        {
+            Py_DECREF(device_names);
+            Py_DECREF(reported_sequence);
+            Py_DECREF(reported_device_ids);
+            Py_DECREF(um_cloud_printers);
+            return -1;
+        }
+        if (global_stack == nullptr)
+        {
+            continue;
+        }
+        PyObject* printer_name = PyObject_GetAttrString(global_stack, "name");
+        PyObject* definition = PyObject_GetAttrString(global_stack, "definition");
+        PyObject* definition_name = definition != nullptr ? PyObject_GetAttrString(definition, "name") : nullptr;
+        PyObject* list_item = (printer_name != nullptr && definition_name != nullptr)
+            ? PyUnicode_FromFormat("<li>%U (%U)</li>", printer_name, definition_name)
+            : nullptr;
+        Py_XDECREF(printer_name);
+        Py_XDECREF(definition);
+        Py_XDECREF(definition_name);
+        if (list_item == nullptr)
+        {
+            Py_DECREF(device_names);
+            Py_DECREF(reported_sequence);
+            Py_DECREF(reported_device_ids);
+            Py_DECREF(um_cloud_printers);
+            return -1;
+        }
+        PyObject* joined = PyUnicode_Concat(device_names, list_item);
+        Py_DECREF(list_item);
+        if (joined == nullptr)
+        {
+            Py_DECREF(device_names);
+            Py_DECREF(reported_sequence);
+            Py_DECREF(reported_device_ids);
+            Py_DECREF(um_cloud_printers);
+            return -1;
+        }
+        Py_DECREF(device_names);
+        device_names = joined;
+    }
+
+    Py_DECREF(reported_sequence);
+    Py_DECREF(um_cloud_printers);
+
+    PyObject* removed_message_class = import_attr("plugins.UM3NetworkPrinting.src.Cloud.CloudOutputDeviceManager", "RemovedPrintersMessage");
+    PyObject* removed_message = (removed_message_class != nullptr && device_names != nullptr)
+        ? PyObject_CallFunctionObjArgs(removed_message_class, reported_device_ids, device_names, nullptr)
+        : nullptr;
+    Py_XDECREF(removed_message_class);
+    Py_DECREF(device_names);
+    if (removed_message == nullptr || PyObject_SetAttrString(manager, "_removed_printers_message", removed_message) != 0)
+    {
+        Py_XDECREF(removed_message);
+        Py_DECREF(reported_device_ids);
+        return -1;
+    }
+
+    PyObject* action_triggered = PyObject_GetAttrString(removed_message, "actionTriggered");
+    PyObject* callback = PyObject_GetAttrString(manager, "_onRemovedPrintersMessageActionTriggered");
+    PyObject* connect_result = (action_triggered != nullptr && callback != nullptr)
+        ? PyObject_CallMethod(action_triggered, "connect", "O", callback)
+        : nullptr;
+    Py_XDECREF(action_triggered);
+    Py_XDECREF(callback);
+    if (connect_result == nullptr)
+    {
+        Py_DECREF(removed_message);
+        Py_DECREF(reported_device_ids);
+        return -1;
+    }
+    Py_DECREF(connect_result);
+
+    PyObject* show_result = PyObject_CallMethod(removed_message, "show", nullptr);
+    Py_DECREF(removed_message);
+    Py_DECREF(reported_device_ids);
+    if (show_result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(show_result);
+    return 0;
+}
+
 PyObject* cloud_output_device_manager_start(PyObject*, PyObject* args)
 {
     PyObject* manager = nullptr;
@@ -16615,6 +17974,646 @@ PyObject* cloud_output_device_manager_get_remote_clusters(PyObject*, PyObject* a
         return nullptr;
     }
     Py_DECREF(get_clusters_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* cloud_output_device_manager_update_online_printers(PyObject*, PyObject* args)
+{
+    PyObject* printer_responses = nullptr;
+    if (!PyArg_ParseTuple(args, "O:cloud_output_device_manager_update_online_printers", &printer_responses))
+    {
+        return nullptr;
+    }
+
+    if (cloud_output_device_manager_update_online_printers_impl(printer_responses) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* cloud_output_device_manager_on_discovered_device_removed(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    PyObject* device_id = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:cloud_output_device_manager_on_discovered_device_removed", &manager, &device_id))
+    {
+        return nullptr;
+    }
+
+    if (cloud_output_device_manager_on_discovered_device_removed_impl(manager, device_id) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* cloud_output_device_manager_devices_removed_from_account(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    PyObject* removed_device_ids = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:cloud_output_device_manager_devices_removed_from_account", &manager, &removed_device_ids))
+    {
+        return nullptr;
+    }
+
+    if (cloud_output_device_manager_devices_removed_from_account_impl(manager, removed_device_ids) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* cloud_output_device_manager_on_get_remote_cluster_failed(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    PyObject* reply = nullptr;
+    PyObject* error = nullptr;
+    if (!PyArg_ParseTuple(args, "OOO:cloud_output_device_manager_on_get_remote_cluster_failed", &manager, &reply, &error))
+    {
+        return nullptr;
+    }
+    (void) reply;
+    (void) error;
+
+    if (PyObject_SetAttrString(manager, "_syncing", Py_False) != 0)
+    {
+        return nullptr;
+    }
+    if (cloud_output_device_manager_set_sync_state(manager, "ERROR") != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* cloud_output_device_manager_on_get_remote_clusters_finished(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    PyObject* clusters = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:cloud_output_device_manager_on_get_remote_clusters_finished", &manager, &clusters))
+    {
+        return nullptr;
+    }
+
+    PyObject* remote_clusters = PyObject_GetAttrString(manager, "_remote_clusters");
+    PyObject* um_cloud_printers = cloud_output_device_manager_build_um_cloud_printers(manager);
+    if (remote_clusters == nullptr || um_cloud_printers == nullptr || PyObject_SetAttrString(manager, "_um_cloud_printers", um_cloud_printers) != 0)
+    {
+        Py_XDECREF(remote_clusters);
+        Py_XDECREF(um_cloud_printers);
+        return nullptr;
+    }
+
+    PyObject* cluster_sequence = PySequence_Fast(clusters, "clusters must be a sequence");
+    PyObject* new_clusters = PyList_New(0);
+    PyObject* all_clusters = PyDict_New();
+    PyObject* online_clusters = PyDict_New();
+    if (cluster_sequence == nullptr || new_clusters == nullptr || all_clusters == nullptr || online_clusters == nullptr)
+    {
+        Py_XDECREF(cluster_sequence);
+        Py_XDECREF(new_clusters);
+        Py_XDECREF(all_clusters);
+        Py_XDECREF(online_clusters);
+        Py_DECREF(remote_clusters);
+        Py_DECREF(um_cloud_printers);
+        return nullptr;
+    }
+
+    const Py_ssize_t cluster_count = PySequence_Fast_GET_SIZE(cluster_sequence);
+    for (Py_ssize_t index = 0; index < cluster_count; ++index)
+    {
+        PyObject* cluster = PySequence_Fast_GET_ITEM(cluster_sequence, index);
+        PyObject* device_id = PyObject_GetAttrString(cluster, "cluster_id");
+        PyObject* host_guid = PyObject_GetAttrString(cluster, "host_guid");
+        PyObject* is_online = PyObject_GetAttrString(cluster, "is_online");
+        if (device_id == nullptr || host_guid == nullptr || is_online == nullptr)
+        {
+            Py_XDECREF(device_id);
+            Py_XDECREF(host_guid);
+            Py_XDECREF(is_online);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(new_clusters);
+            Py_DECREF(all_clusters);
+            Py_DECREF(online_clusters);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            return nullptr;
+        }
+        if (PyDict_SetItem(all_clusters, device_id, cluster) != 0)
+        {
+            Py_DECREF(device_id);
+            Py_DECREF(host_guid);
+            Py_DECREF(is_online);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(new_clusters);
+            Py_DECREF(all_clusters);
+            Py_DECREF(online_clusters);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            return nullptr;
+        }
+        const int online = PyObject_IsTrue(is_online);
+        Py_DECREF(is_online);
+        if (online < 0)
+        {
+            Py_DECREF(device_id);
+            Py_DECREF(host_guid);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(new_clusters);
+            Py_DECREF(all_clusters);
+            Py_DECREF(online_clusters);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            return nullptr;
+        }
+        if (online != 0 && PyDict_SetItem(online_clusters, device_id, cluster) != 0)
+        {
+            Py_DECREF(device_id);
+            Py_DECREF(host_guid);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(new_clusters);
+            Py_DECREF(all_clusters);
+            Py_DECREF(online_clusters);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            return nullptr;
+        }
+
+        const int known_remote_cluster = PyDict_Contains(remote_clusters, device_id);
+        if (known_remote_cluster < 0)
+        {
+            Py_DECREF(device_id);
+            Py_DECREF(host_guid);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(new_clusters);
+            Py_DECREF(all_clusters);
+            Py_DECREF(online_clusters);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            return nullptr;
+        }
+        if (known_remote_cluster == 0 && PyList_Append(new_clusters, cluster) != 0)
+        {
+            Py_DECREF(device_id);
+            Py_DECREF(host_guid);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(new_clusters);
+            Py_DECREF(all_clusters);
+            Py_DECREF(online_clusters);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            return nullptr;
+        }
+
+        PyObject* machine = PyDict_GetItemWithError(um_cloud_printers, device_id);
+        if (machine == nullptr && PyErr_Occurred())
+        {
+            Py_DECREF(device_id);
+            Py_DECREF(host_guid);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(new_clusters);
+            Py_DECREF(all_clusters);
+            Py_DECREF(online_clusters);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            return nullptr;
+        }
+        if (machine != nullptr)
+        {
+            PyObject* stored_host_guid = PyObject_CallMethod(machine, "getMetaDataEntry", "sO", "host_guid", Py_None);
+            const int has_host_guid = stored_host_guid != nullptr ? (stored_host_guid != Py_None && PyObject_IsTrue(stored_host_guid)) : -1;
+            if (stored_host_guid == nullptr || has_host_guid < 0)
+            {
+                Py_XDECREF(stored_host_guid);
+                Py_DECREF(device_id);
+                Py_DECREF(host_guid);
+                Py_DECREF(cluster_sequence);
+                Py_DECREF(new_clusters);
+                Py_DECREF(all_clusters);
+                Py_DECREF(online_clusters);
+                Py_DECREF(remote_clusters);
+                Py_DECREF(um_cloud_printers);
+                return nullptr;
+            }
+            if (has_host_guid == 0)
+            {
+                PyObject* set_result = PyObject_CallMethod(machine, "setMetaDataEntry", "sO", "host_guid", host_guid);
+                if (set_result == nullptr)
+                {
+                    Py_DECREF(stored_host_guid);
+                    Py_DECREF(device_id);
+                    Py_DECREF(host_guid);
+                    Py_DECREF(cluster_sequence);
+                    Py_DECREF(new_clusters);
+                    Py_DECREF(all_clusters);
+                    Py_DECREF(online_clusters);
+                    Py_DECREF(remote_clusters);
+                    Py_DECREF(um_cloud_printers);
+                    return nullptr;
+                }
+                Py_DECREF(set_result);
+            }
+            Py_DECREF(stored_host_guid);
+
+            PyObject* linked = PyObject_CallMethod(machine, "getMetaDataEntry", "ss", "um_linked_to_account", "true");
+            const int is_linked = linked != nullptr ? cloud_output_device_manager_parse_bool(linked) : -1;
+            Py_XDECREF(linked);
+            if (is_linked < 0)
+            {
+                Py_DECREF(device_id);
+                Py_DECREF(host_guid);
+                Py_DECREF(cluster_sequence);
+                Py_DECREF(new_clusters);
+                Py_DECREF(all_clusters);
+                Py_DECREF(online_clusters);
+                Py_DECREF(remote_clusters);
+                Py_DECREF(um_cloud_printers);
+                return nullptr;
+            }
+            if (is_linked == 0)
+            {
+                PyObject* set_result = PyObject_CallMethod(machine, "setMetaDataEntry", "sO", "um_linked_to_account", Py_True);
+                if (set_result == nullptr)
+                {
+                    Py_DECREF(device_id);
+                    Py_DECREF(host_guid);
+                    Py_DECREF(cluster_sequence);
+                    Py_DECREF(new_clusters);
+                    Py_DECREF(all_clusters);
+                    Py_DECREF(online_clusters);
+                    Py_DECREF(remote_clusters);
+                    Py_DECREF(um_cloud_printers);
+                    return nullptr;
+                }
+                Py_DECREF(set_result);
+            }
+
+            PyObject* capabilities = PyObject_CallMethod(machine, "getMetaDataEntry", "sO", "capabilities", Py_None);
+            const int has_capabilities = capabilities != nullptr ? (capabilities != Py_None && PyObject_IsTrue(capabilities)) : -1;
+            if (capabilities == nullptr || has_capabilities < 0)
+            {
+                Py_XDECREF(capabilities);
+                Py_DECREF(device_id);
+                Py_DECREF(host_guid);
+                Py_DECREF(cluster_sequence);
+                Py_DECREF(new_clusters);
+                Py_DECREF(all_clusters);
+                Py_DECREF(online_clusters);
+                Py_DECREF(remote_clusters);
+                Py_DECREF(um_cloud_printers);
+                return nullptr;
+            }
+            if (has_capabilities == 0)
+            {
+                PyObject* capability_list = PyObject_GetAttrString(cluster, "capabilities");
+                PyObject* separator = PyUnicode_FromString(",");
+                PyObject* joined_capabilities = (capability_list != nullptr && separator != nullptr) ? PyUnicode_Join(separator, capability_list) : nullptr;
+                PyObject* set_result = joined_capabilities != nullptr ? PyObject_CallMethod(machine, "setMetaDataEntry", "sO", "capabilities", joined_capabilities) : nullptr;
+                Py_XDECREF(capability_list);
+                Py_XDECREF(separator);
+                Py_XDECREF(joined_capabilities);
+                if (set_result == nullptr)
+                {
+                    Py_DECREF(capabilities);
+                    Py_DECREF(device_id);
+                    Py_DECREF(host_guid);
+                    Py_DECREF(cluster_sequence);
+                    Py_DECREF(new_clusters);
+                    Py_DECREF(all_clusters);
+                    Py_DECREF(online_clusters);
+                    Py_DECREF(remote_clusters);
+                    Py_DECREF(um_cloud_printers);
+                    return nullptr;
+                }
+                Py_DECREF(set_result);
+            }
+            Py_DECREF(capabilities);
+        }
+
+        Py_DECREF(device_id);
+        Py_DECREF(host_guid);
+    }
+
+    PyObject* create_result = PyObject_CallMethod(manager, "_createMachineStacksForDiscoveredClusters", "O", new_clusters);
+    if (create_result == nullptr)
+    {
+        Py_DECREF(cluster_sequence);
+        Py_DECREF(new_clusters);
+        Py_DECREF(all_clusters);
+        Py_DECREF(online_clusters);
+        Py_DECREF(remote_clusters);
+        Py_DECREF(um_cloud_printers);
+        return nullptr;
+    }
+    Py_DECREF(create_result);
+
+    if (cloud_output_device_manager_update_online_printers_impl(all_clusters) != 0)
+    {
+        Py_DECREF(cluster_sequence);
+        Py_DECREF(new_clusters);
+        Py_DECREF(all_clusters);
+        Py_DECREF(online_clusters);
+        Py_DECREF(remote_clusters);
+        Py_DECREF(um_cloud_printers);
+        return nullptr;
+    }
+
+    PyObject* removed_printers_message = PyObject_GetAttrString(manager, "_removed_printers_message");
+    const int has_removed_message = removed_printers_message != nullptr ? PyObject_IsTrue(removed_printers_message) : -1;
+    if (removed_printers_message == nullptr || has_removed_message < 0)
+    {
+        Py_XDECREF(removed_printers_message);
+        Py_DECREF(cluster_sequence);
+        Py_DECREF(new_clusters);
+        Py_DECREF(all_clusters);
+        Py_DECREF(online_clusters);
+        Py_DECREF(remote_clusters);
+        Py_DECREF(um_cloud_printers);
+        return nullptr;
+    }
+    if (has_removed_message != 0)
+    {
+        PyObject* action_triggered = PyObject_GetAttrString(removed_printers_message, "actionTriggered");
+        PyObject* callback = PyObject_GetAttrString(manager, "_onRemovedPrintersMessageActionTriggered");
+        PyObject* disconnect_result = (action_triggered != nullptr && callback != nullptr)
+            ? PyObject_CallMethod(action_triggered, "disconnect", "O", callback)
+            : nullptr;
+        Py_XDECREF(action_triggered);
+        Py_XDECREF(callback);
+        if (disconnect_result == nullptr)
+        {
+            Py_DECREF(removed_printers_message);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(new_clusters);
+            Py_DECREF(all_clusters);
+            Py_DECREF(online_clusters);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            return nullptr;
+        }
+        Py_DECREF(disconnect_result);
+        PyObject* hide_result = PyObject_CallMethod(removed_printers_message, "hide", nullptr);
+        if (hide_result == nullptr)
+        {
+            Py_DECREF(removed_printers_message);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(new_clusters);
+            Py_DECREF(all_clusters);
+            Py_DECREF(online_clusters);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            return nullptr;
+        }
+        Py_DECREF(hide_result);
+    }
+    Py_DECREF(removed_printers_message);
+
+    PyObject* offline_device_keys = PySet_New(nullptr);
+    PyObject* removed_device_keys = PySet_New(nullptr);
+    if (offline_device_keys == nullptr || removed_device_keys == nullptr)
+    {
+        Py_XDECREF(offline_device_keys);
+        Py_XDECREF(removed_device_keys);
+        Py_DECREF(cluster_sequence);
+        Py_DECREF(new_clusters);
+        Py_DECREF(all_clusters);
+        Py_DECREF(online_clusters);
+        Py_DECREF(remote_clusters);
+        Py_DECREF(um_cloud_printers);
+        return nullptr;
+    }
+
+    PyObject* remote_keys = PyMapping_Keys(remote_clusters);
+    PyObject* remote_key_sequence = remote_keys != nullptr ? PySequence_Fast(remote_keys, "remote keys must be a sequence") : nullptr;
+    Py_XDECREF(remote_keys);
+    if (remote_key_sequence == nullptr)
+    {
+        Py_DECREF(offline_device_keys);
+        Py_DECREF(removed_device_keys);
+        Py_DECREF(cluster_sequence);
+        Py_DECREF(new_clusters);
+        Py_DECREF(all_clusters);
+        Py_DECREF(online_clusters);
+        Py_DECREF(remote_clusters);
+        Py_DECREF(um_cloud_printers);
+        return nullptr;
+    }
+    const Py_ssize_t remote_key_count = PySequence_Fast_GET_SIZE(remote_key_sequence);
+    for (Py_ssize_t index = 0; index < remote_key_count; ++index)
+    {
+        PyObject* device_id = PySequence_Fast_GET_ITEM(remote_key_sequence, index);
+        const int is_online = PyDict_Contains(online_clusters, device_id);
+        if (is_online < 0)
+        {
+            Py_DECREF(remote_key_sequence);
+            Py_DECREF(offline_device_keys);
+            Py_DECREF(removed_device_keys);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(new_clusters);
+            Py_DECREF(all_clusters);
+            Py_DECREF(online_clusters);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            return nullptr;
+        }
+        if (is_online == 0 && PySet_Add(offline_device_keys, device_id) != 0)
+        {
+            Py_DECREF(remote_key_sequence);
+            Py_DECREF(offline_device_keys);
+            Py_DECREF(removed_device_keys);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(new_clusters);
+            Py_DECREF(all_clusters);
+            Py_DECREF(online_clusters);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            return nullptr;
+        }
+    }
+    Py_DECREF(remote_key_sequence);
+
+    PyObject* printer_keys = PyMapping_Keys(um_cloud_printers);
+    PyObject* printer_key_sequence = printer_keys != nullptr ? PySequence_Fast(printer_keys, "cloud printer keys must be a sequence") : nullptr;
+    Py_XDECREF(printer_keys);
+    if (printer_key_sequence == nullptr)
+    {
+        Py_DECREF(offline_device_keys);
+        Py_DECREF(removed_device_keys);
+        Py_DECREF(cluster_sequence);
+        Py_DECREF(new_clusters);
+        Py_DECREF(all_clusters);
+        Py_DECREF(online_clusters);
+        Py_DECREF(remote_clusters);
+        Py_DECREF(um_cloud_printers);
+        return nullptr;
+    }
+    const Py_ssize_t printer_key_count = PySequence_Fast_GET_SIZE(printer_key_sequence);
+    for (Py_ssize_t index = 0; index < printer_key_count; ++index)
+    {
+        PyObject* device_id = PySequence_Fast_GET_ITEM(printer_key_sequence, index);
+        const int exists_in_account = PyDict_Contains(all_clusters, device_id);
+        if (exists_in_account < 0)
+        {
+            Py_DECREF(printer_key_sequence);
+            Py_DECREF(offline_device_keys);
+            Py_DECREF(removed_device_keys);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(new_clusters);
+            Py_DECREF(all_clusters);
+            Py_DECREF(online_clusters);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            return nullptr;
+        }
+        if (exists_in_account == 0 && PySet_Add(removed_device_keys, device_id) != 0)
+        {
+            Py_DECREF(printer_key_sequence);
+            Py_DECREF(offline_device_keys);
+            Py_DECREF(removed_device_keys);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(new_clusters);
+            Py_DECREF(all_clusters);
+            Py_DECREF(online_clusters);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            return nullptr;
+        }
+    }
+    Py_DECREF(printer_key_sequence);
+
+    PyObject* offline_sequence = PySequence_Fast(offline_device_keys, "offline device ids must be a sequence");
+    if (offline_sequence == nullptr)
+    {
+        Py_DECREF(offline_device_keys);
+        Py_DECREF(removed_device_keys);
+        Py_DECREF(cluster_sequence);
+        Py_DECREF(new_clusters);
+        Py_DECREF(all_clusters);
+        Py_DECREF(online_clusters);
+        Py_DECREF(remote_clusters);
+        Py_DECREF(um_cloud_printers);
+        return nullptr;
+    }
+    const Py_ssize_t offline_count = PySequence_Fast_GET_SIZE(offline_sequence);
+    for (Py_ssize_t index = 0; index < offline_count; ++index)
+    {
+        PyObject* device_id = PySequence_Fast_GET_ITEM(offline_sequence, index);
+        if (cloud_output_device_manager_on_discovered_device_removed_impl(manager, device_id) != 0)
+        {
+            Py_DECREF(offline_sequence);
+            Py_DECREF(offline_device_keys);
+            Py_DECREF(removed_device_keys);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(new_clusters);
+            Py_DECREF(all_clusters);
+            Py_DECREF(online_clusters);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            return nullptr;
+        }
+    }
+    Py_DECREF(offline_sequence);
+
+    const int has_removed_devices = PyObject_IsTrue(removed_device_keys);
+    if (has_removed_devices < 0)
+    {
+        Py_DECREF(offline_device_keys);
+        Py_DECREF(removed_device_keys);
+        Py_DECREF(cluster_sequence);
+        Py_DECREF(new_clusters);
+        Py_DECREF(all_clusters);
+        Py_DECREF(online_clusters);
+        Py_DECREF(remote_clusters);
+        Py_DECREF(um_cloud_printers);
+        return nullptr;
+    }
+    if (has_removed_devices != 0 && cloud_output_device_manager_devices_removed_from_account_impl(manager, removed_device_keys) != 0)
+    {
+        Py_DECREF(offline_device_keys);
+        Py_DECREF(removed_device_keys);
+        Py_DECREF(cluster_sequence);
+        Py_DECREF(new_clusters);
+        Py_DECREF(all_clusters);
+        Py_DECREF(online_clusters);
+        Py_DECREF(remote_clusters);
+        Py_DECREF(um_cloud_printers);
+        return nullptr;
+    }
+
+    const int has_new_clusters = PyObject_IsTrue(new_clusters);
+    const int has_offline_devices = PyObject_IsTrue(offline_device_keys);
+    if (has_new_clusters < 0 || has_offline_devices < 0)
+    {
+        Py_DECREF(offline_device_keys);
+        Py_DECREF(removed_device_keys);
+        Py_DECREF(cluster_sequence);
+        Py_DECREF(new_clusters);
+        Py_DECREF(all_clusters);
+        Py_DECREF(online_clusters);
+        Py_DECREF(remote_clusters);
+        Py_DECREF(um_cloud_printers);
+        return nullptr;
+    }
+    if (has_new_clusters != 0 || has_offline_devices != 0 || has_removed_devices != 0)
+    {
+        PyObject* signal = PyObject_GetAttrString(manager, "discoveredDevicesChanged");
+        PyObject* emit_result = signal != nullptr ? PyObject_CallMethod(signal, "emit", nullptr) : nullptr;
+        Py_XDECREF(signal);
+        if (emit_result == nullptr)
+        {
+            Py_DECREF(offline_device_keys);
+            Py_DECREF(removed_device_keys);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(new_clusters);
+            Py_DECREF(all_clusters);
+            Py_DECREF(online_clusters);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            return nullptr;
+        }
+        Py_DECREF(emit_result);
+    }
+
+    if (has_offline_devices != 0)
+    {
+        PyObject* reconnect_result = PyObject_CallMethod(manager, "_connectToActiveMachine", nullptr);
+        if (reconnect_result == nullptr)
+        {
+            Py_DECREF(offline_device_keys);
+            Py_DECREF(removed_device_keys);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(new_clusters);
+            Py_DECREF(all_clusters);
+            Py_DECREF(online_clusters);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            return nullptr;
+        }
+        Py_DECREF(reconnect_result);
+    }
+
+    Py_DECREF(offline_device_keys);
+    Py_DECREF(removed_device_keys);
+    Py_DECREF(cluster_sequence);
+    Py_DECREF(new_clusters);
+    Py_DECREF(all_clusters);
+    Py_DECREF(online_clusters);
+    Py_DECREF(remote_clusters);
+    Py_DECREF(um_cloud_printers);
+
+    if (PyObject_SetAttrString(manager, "_syncing", Py_False) != 0)
+    {
+        return nullptr;
+    }
+    if (cloud_output_device_manager_set_sync_state(manager, "SUCCESS") != 0)
+    {
+        return nullptr;
+    }
+    if (call_logger_log("d", "Synced cloud printers with account.") != 0)
+    {
+        return nullptr;
+    }
     Py_RETURN_NONE;
 }
 
@@ -17956,6 +19955,13 @@ PyMethodDef methods[] = {
     {"run_network_discovery_deferred_start", run_network_discovery_deferred_start, METH_VARARGS, "Run deferred UM3 network discovery startup once with native state tracking."},
     {"stop_network_discovery", stop_network_discovery, METH_VARARGS, "Stop UM3 network discovery and clear native startup state."},
     {"start_network_discovery_now", start_network_discovery_now, METH_VARARGS, "Start or restart UM3 network discovery immediately using native startup state."},
+    {"zero_conf_client_start", zero_conf_client_start, METH_VARARGS, "Start ZeroConf local printer discovery in native code."},
+    {"zero_conf_client_stop", zero_conf_client_stop, METH_VARARGS, "Stop ZeroConf local printer discovery in native code."},
+    {"zero_conf_client_queue_service", zero_conf_client_queue_service, METH_VARARGS, "Queue a ZeroConf service change request in native code."},
+    {"zero_conf_client_handle_on_service_changed_requests", zero_conf_client_handle_on_service_changed_requests, METH_VARARGS, "Handle queued ZeroConf service changes in native code."},
+    {"zero_conf_client_on_service_changed", zero_conf_client_on_service_changed, METH_VARARGS, "Dispatch a ZeroConf service state change in native code."},
+    {"zero_conf_client_on_service_added", zero_conf_client_on_service_added, METH_VARARGS, "Resolve and emit an added ZeroConf printer service in native code."},
+    {"zero_conf_client_on_service_removed", zero_conf_client_on_service_removed, METH_VARARGS, "Emit a removed ZeroConf printer service in native code."},
     {"local_cluster_output_device_manager_start", local_cluster_output_device_manager_start, METH_VARARGS, "Start local UM3 cluster discovery orchestration in native code."},
     {"local_cluster_output_device_manager_stop", local_cluster_output_device_manager_stop, METH_VARARGS, "Stop local UM3 cluster discovery orchestration in native code."},
     {"local_cluster_output_device_manager_start_discovery", local_cluster_output_device_manager_start_discovery, METH_VARARGS, "Restart local UM3 cluster discovery orchestration in native code."},
@@ -17976,6 +19982,11 @@ PyMethodDef methods[] = {
     {"cloud_output_device_manager_refresh_connections", cloud_output_device_manager_refresh_connections, METH_VARARGS, "Refresh cloud UM3 connections in native code."},
     {"cloud_output_device_manager_on_login_state_changed", cloud_output_device_manager_on_login_state_changed, METH_VARARGS, "Handle cloud UM3 login-state transitions in native code."},
     {"cloud_output_device_manager_get_remote_clusters", cloud_output_device_manager_get_remote_clusters, METH_VARARGS, "Request remote UM3 cloud clusters in native code."},
+    {"cloud_output_device_manager_on_get_remote_clusters_finished", cloud_output_device_manager_on_get_remote_clusters_finished, METH_VARARGS, "Handle completed remote UM3 cloud-cluster sync in native code."},
+    {"cloud_output_device_manager_on_get_remote_cluster_failed", cloud_output_device_manager_on_get_remote_cluster_failed, METH_VARARGS, "Handle failed remote UM3 cloud-cluster sync in native code."},
+    {"cloud_output_device_manager_update_online_printers", cloud_output_device_manager_update_online_printers, METH_VARARGS, "Update UM3 cloud-printer online metadata in native code."},
+    {"cloud_output_device_manager_devices_removed_from_account", cloud_output_device_manager_devices_removed_from_account, METH_VARARGS, "Handle UM3 cloud printers removed from account in native code."},
+    {"cloud_output_device_manager_on_discovered_device_removed", cloud_output_device_manager_on_discovered_device_removed, METH_VARARGS, "Handle offline UM3 cloud-device removal in native code."},
     {"plugin_api_descriptor", plugin_api_descriptor, METH_NOARGS, "Return the native plugin API descriptor."},
     {"bridge_event", bridge_event, METH_VARARGS, "Bridge a native event to the Python/Qt thread boundary."},
     {"wrap_native_handle", wrap_native_handle, METH_VARARGS, "Return a native-backed compatibility wrapper handle."},

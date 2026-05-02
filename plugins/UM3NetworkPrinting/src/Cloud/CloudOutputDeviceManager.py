@@ -90,66 +90,10 @@ class CloudOutputDeviceManager:
 
     def _onGetRemoteClustersFinished(self, clusters: List[CloudClusterResponse]) -> None:
         """Callback for when the request for getting the clusters is successful and finished."""
-
-        self._um_cloud_printers = {m.getMetaDataEntry(self.META_CLUSTER_ID): m for m in
-                                   CuraApplication.getInstance().getContainerRegistry().findContainerStacks(
-                                       type = "machine") if m.getMetaDataEntry(self.META_CLUSTER_ID, None)}
-        new_clusters = []
-        all_clusters: Dict[str, CloudClusterResponse] = {c.cluster_id: c for c in clusters}
-        online_clusters: Dict[str, CloudClusterResponse] = {c.cluster_id: c for c in clusters if c.is_online}
-
-        # Add the new printers in Cura.
-        for device_id, cluster_data in all_clusters.items():
-            if device_id not in self._remote_clusters:
-                new_clusters.append(cluster_data)
-            if device_id in self._um_cloud_printers:
-                # Existing cloud printers may not have the host_guid meta-data entry. If that's the case, add it.
-                if not self._um_cloud_printers[device_id].getMetaDataEntry(self.META_HOST_GUID, None):
-                    self._um_cloud_printers[device_id].setMetaDataEntry(self.META_HOST_GUID, cluster_data.host_guid)
-                # If a printer was previously not linked to the account and is rediscovered, mark the printer as linked
-                # to the current account
-                if not parseBool(self._um_cloud_printers[device_id].getMetaDataEntry(META_UM_LINKED_TO_ACCOUNT, "true")):
-                    self._um_cloud_printers[device_id].setMetaDataEntry(META_UM_LINKED_TO_ACCOUNT, True)
-                if not self._um_cloud_printers[device_id].getMetaDataEntry(META_CAPABILITIES, None):
-                    self._um_cloud_printers[device_id].setMetaDataEntry(META_CAPABILITIES, ",".join(cluster_data.capabilities))
-
-        # We want a machine stack per remote printer that we discovered. Create them now!
-        self._createMachineStacksForDiscoveredClusters(new_clusters)
-
-        # Update the online vs offline status for all found devices
-        self._updateOnlinePrinters(all_clusters)
-
-        # Hide the current removed_printers_message, if there is any
-        if self._removed_printers_message:
-            self._removed_printers_message.actionTriggered.disconnect(self._onRemovedPrintersMessageActionTriggered)
-            self._removed_printers_message.hide()
-
-        # Remove the CloudOutput device for offline printers
-        offline_device_keys = set(self._remote_clusters.keys()) - set(online_clusters.keys())
-        for device_id in offline_device_keys:
-            self._onDiscoveredDeviceRemoved(device_id)
-
-        # Handle devices that were previously added in Cura but do not exist in the account anymore (i.e. they were
-        # removed from the account)
-        removed_device_keys = set(self._um_cloud_printers.keys()) - set(all_clusters.keys())
-        if removed_device_keys:
-            self._devicesRemovedFromAccount(removed_device_keys)
-
-        if new_clusters or offline_device_keys or removed_device_keys:
-            self.discoveredDevicesChanged.emit()
-
-        if offline_device_keys:
-            # If the removed device was active we should connect to the new active device
-            self._connectToActiveMachine()
-
-        self._syncing = False
-        self._account.setSyncState(self.SYNC_SERVICE_NAME, SyncState.SUCCESS)
-
-        Logger.debug("Synced cloud printers with account.")
+        _cura_native_core.cloud_output_device_manager_on_get_remote_clusters_finished(self, clusters)
 
     def _onGetRemoteClusterFailed(self, reply: QNetworkReply, error: QNetworkReply.NetworkError) -> None:
-        self._syncing = False
-        self._account.setSyncState(self.SYNC_SERVICE_NAME, SyncState.ERROR)
+        _cura_native_core.cloud_output_device_manager_on_get_remote_cluster_failed(self, reply, error)
 
     def _requestWrite(self, unique_id: str, nodes: List["SceneNode"]):
         for remote in self._remote_clusters.values():
@@ -258,10 +202,7 @@ class CloudOutputDeviceManager:
         Update the metadata of the printers to store whether they are online or not.
         :param printer_responses: The responses received from the API about the printer statuses.
         """
-        for container_stack in CuraContainerRegistry.getInstance().findContainerStacks(type = "machine"):
-            cluster_id = container_stack.getMetaDataEntry("um_cloud_cluster_id", "")
-            if cluster_id in printer_responses:
-                container_stack.setMetaDataEntry("is_online", printer_responses[cluster_id].is_online)
+        _cura_native_core.cloud_output_device_manager_update_online_printers(printer_responses)
 
     def _updateOutdatedMachine(self, outdated_machine: GlobalStack, new_cloud_output_device: CloudOutputDevice) -> None:
         """
@@ -298,54 +239,11 @@ class CloudOutputDeviceManager:
         :param removed_device_ids: Set of device ids, whose CloudOutputDevice needs to be removed
         :return: None
         """
-
-        if not CuraApplication.getInstance().getCuraAPI().account.isLoggedIn:
-            return
-
-        # Do not report device ids which have been previously marked as non-linked to the account
-        ignored_device_ids = set()
-        for device_id in removed_device_ids:
-            if not parseBool(self._um_cloud_printers[device_id].getMetaDataEntry(META_UM_LINKED_TO_ACCOUNT, "true")):
-                ignored_device_ids.add(device_id)
-
-        # Keep the reported_device_ids list in a class variable, so that the message button actions can access it and
-        # take the necessary steps to fulfill their purpose.
-        self.reported_device_ids = removed_device_ids - ignored_device_ids
-        if not self.reported_device_ids:
-            return
-
-        output_device_manager = CuraApplication.getInstance().getOutputDeviceManager()
-
-        # Remove the output device from the printers
-        for device_id in removed_device_ids:
-            global_stack: Optional[GlobalStack] = self._um_cloud_printers.get(device_id, None)
-            if not global_stack:
-                continue
-            if device_id in output_device_manager.getOutputDeviceIds():
-                output_device_manager.removeOutputDevice(device_id)
-            if device_id in self._remote_clusters:
-                del self._remote_clusters[device_id]
-
-            # Update the printer's metadata to mark it as not linked to the account
-            global_stack.setMetaDataEntry(META_UM_LINKED_TO_ACCOUNT, False)
-
-        # Generate message to show
-        device_names = "".join(["<li>{} ({})</li>".format(self._um_cloud_printers[device].name,
-                                                          self._um_cloud_printers[device].definition.name) for device in
-                                self.reported_device_ids])
-        self._removed_printers_message = RemovedPrintersMessage(self.reported_device_ids, device_names)
-        self._removed_printers_message.actionTriggered.connect(self._onRemovedPrintersMessageActionTriggered)
-        self._removed_printers_message.show()
+        _cura_native_core.cloud_output_device_manager_devices_removed_from_account(self, removed_device_ids)
 
     def _onDiscoveredDeviceRemoved(self, device_id: str) -> None:
         """ Remove the CloudOutputDevices for printers that are offline"""
-        device: Optional[CloudOutputDevice] = self._remote_clusters.pop(device_id, None)
-        if not device:
-            return
-        device.close()
-        output_device_manager = CuraApplication.getInstance().getOutputDeviceManager()
-        if device.key in output_device_manager.getOutputDeviceIds():
-            output_device_manager.removeOutputDevice(device.key)
+        _cura_native_core.cloud_output_device_manager_on_discovered_device_removed(self, device_id)
 
     def _createMachineFromDiscoveredDevice(self, key: str, activate: bool = True) -> bool:
         device = self._remote_clusters.get(key)

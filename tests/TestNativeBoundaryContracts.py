@@ -21,6 +21,7 @@ from plugins.CuraEngineBackend import CuraEngineBackend as CuraEngineBackendModu
 from plugins.CuraEngineBackend import ProcessSlicedLayersJob as ProcessSlicedLayersJobModule
 from plugins.UM3NetworkPrinting.src.Cloud import CloudOutputDeviceManager as CloudOutputDeviceManagerModule
 from plugins.UM3NetworkPrinting.src.Network import LocalClusterOutputDeviceManager as LocalClusterOutputDeviceManagerModule
+from plugins.UM3NetworkPrinting.src.Network import ZeroConfClient as ZeroConfClientModule
 from plugins.CuraEngineBackend.StartSliceJob import StartJobResult, StartSliceJob
 
 
@@ -477,26 +478,33 @@ def test_um3_manager_public_entrypoints_are_native_handoffs():
     status = MagicMock()
     properties = {b"machine": b"S5"}
 
-    with patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_start") as native_local_start, \
-            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_stop") as native_local_stop, \
-            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_start_discovery") as native_local_restart, \
-            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_add_manual_device") as native_local_add, \
-            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_remove_manual_device") as native_local_remove, \
-            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_refresh_connections") as native_local_refresh, \
-            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_get_discovered_devices", return_value = {"device": object()}) as native_local_get, \
-            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_get_stored_manual_addresses", return_value = ["10.0.0.8"]) as native_local_get_stored, \
-            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_store_manual_address") as native_local_store, \
-            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_remove_stored_manual_address") as native_local_remove_stored, \
-            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_get_printer_type_identifiers", return_value = {"S5": "ultimaker_s5"}) as native_local_types, \
-            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_on_device_discovered") as native_local_discovered, \
-            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_on_discovered_device_removed") as native_local_removed, \
-            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_on_check_manual_device_response") as native_local_manual_response, \
-            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_associate_active_machine_with_printer_device") as native_local_associate, \
-            patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_start") as native_cloud_start, \
-            patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_stop") as native_cloud_stop, \
-            patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_refresh_connections") as native_cloud_refresh, \
-            patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_on_login_state_changed") as native_cloud_login, \
-            patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_get_remote_clusters") as native_cloud_clusters:
+    with ExitStack() as stack:
+        native_local_start = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_start"))
+        native_local_stop = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_stop"))
+        native_local_restart = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_start_discovery"))
+        native_local_add = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_add_manual_device"))
+        native_local_remove = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_remove_manual_device"))
+        native_local_refresh = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_refresh_connections"))
+        native_local_get = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_get_discovered_devices", return_value = {"device": object()}))
+        native_local_get_stored = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_get_stored_manual_addresses", return_value = ["10.0.0.8"]))
+        native_local_store = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_store_manual_address"))
+        native_local_remove_stored = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_remove_stored_manual_address"))
+        native_local_types = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_get_printer_type_identifiers", return_value = {"S5": "ultimaker_s5"}))
+        native_local_discovered = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_on_device_discovered"))
+        native_local_removed = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_on_discovered_device_removed"))
+        native_local_manual_response = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_on_check_manual_device_response"))
+        native_local_associate = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_associate_active_machine_with_printer_device"))
+        native_cloud_start = stack.enter_context(patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_start"))
+        native_cloud_stop = stack.enter_context(patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_stop"))
+        native_cloud_refresh = stack.enter_context(patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_refresh_connections"))
+        native_cloud_login = stack.enter_context(patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_on_login_state_changed"))
+        native_cloud_clusters = stack.enter_context(patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_get_remote_clusters"))
+        native_cloud_finished = stack.enter_context(patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_on_get_remote_clusters_finished"))
+        native_cloud_failed = stack.enter_context(patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_on_get_remote_cluster_failed"))
+        native_cloud_update_online = stack.enter_context(patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_update_online_printers"))
+        native_cloud_removed_from_account = stack.enter_context(patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_devices_removed_from_account"))
+        native_cloud_removed = stack.enter_context(patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_on_discovered_device_removed"))
+
         LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager.start(local_manager)
         LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager.stop(local_manager)
         LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager.startDiscovery(local_manager)
@@ -518,6 +526,11 @@ def test_um3_manager_public_entrypoints_are_native_handoffs():
         CloudOutputDeviceManagerModule.CloudOutputDeviceManager.refreshConnections(cloud_manager)
         CloudOutputDeviceManagerModule.CloudOutputDeviceManager._onLoginStateChanged(cloud_manager, True)
         CloudOutputDeviceManagerModule.CloudOutputDeviceManager._getRemoteClusters(cloud_manager)
+        CloudOutputDeviceManagerModule.CloudOutputDeviceManager._onGetRemoteClustersFinished(cloud_manager, [object()])
+        CloudOutputDeviceManagerModule.CloudOutputDeviceManager._onGetRemoteClusterFailed(cloud_manager, MagicMock(), MagicMock())
+        CloudOutputDeviceManagerModule.CloudOutputDeviceManager._updateOnlinePrinters({"cluster": object()})
+        CloudOutputDeviceManagerModule.CloudOutputDeviceManager._devicesRemovedFromAccount(cloud_manager, {"cluster"})
+        CloudOutputDeviceManagerModule.CloudOutputDeviceManager._onDiscoveredDeviceRemoved(cloud_manager, "cluster")
 
     native_local_start.assert_called_once_with(local_manager)
     native_local_stop.assert_called_once_with(local_manager)
@@ -539,6 +552,42 @@ def test_um3_manager_public_entrypoints_are_native_handoffs():
     native_cloud_refresh.assert_called_once_with(cloud_manager)
     native_cloud_login.assert_called_once_with(cloud_manager, True)
     native_cloud_clusters.assert_called_once_with(cloud_manager)
+    native_cloud_finished.assert_called_once_with(cloud_manager, [ANY])
+    native_cloud_failed.assert_called_once_with(cloud_manager, ANY, ANY)
+    native_cloud_update_online.assert_called_once_with({"cluster": ANY})
+    native_cloud_removed_from_account.assert_called_once_with(cloud_manager, {"cluster"})
+    native_cloud_removed.assert_called_once_with(cloud_manager, "cluster")
+
+
+def test_zero_conf_client_entrypoints_are_native_handoffs():
+    zero_conf_client = object.__new__(ZeroConfClientModule.ZeroConfClient)
+    zeroconf = MagicMock()
+    service_type = "_ultimaker._tcp.local."
+    name = "office-s5._ultimaker._tcp.local."
+    state_change = MagicMock()
+
+    with patch.object(ZeroConfClientModule._cura_native_core, "zero_conf_client_start") as native_start, \
+            patch.object(ZeroConfClientModule._cura_native_core, "zero_conf_client_stop") as native_stop, \
+            patch.object(ZeroConfClientModule._cura_native_core, "zero_conf_client_queue_service") as native_queue, \
+            patch.object(ZeroConfClientModule._cura_native_core, "zero_conf_client_handle_on_service_changed_requests") as native_handle, \
+            patch.object(ZeroConfClientModule._cura_native_core, "zero_conf_client_on_service_changed", return_value = True) as native_changed, \
+            patch.object(ZeroConfClientModule._cura_native_core, "zero_conf_client_on_service_added", return_value = True) as native_added, \
+            patch.object(ZeroConfClientModule._cura_native_core, "zero_conf_client_on_service_removed", return_value = True) as native_removed:
+        ZeroConfClientModule.ZeroConfClient.start(zero_conf_client)
+        ZeroConfClientModule.ZeroConfClient.stop(zero_conf_client)
+        ZeroConfClientModule.ZeroConfClient._queueService(zero_conf_client, zeroconf, service_type, name, state_change)
+        ZeroConfClientModule.ZeroConfClient._handleOnServiceChangedRequests(zero_conf_client)
+        assert ZeroConfClientModule.ZeroConfClient._onServiceChanged(zero_conf_client, zeroconf, service_type, name, state_change) is True
+        assert ZeroConfClientModule.ZeroConfClient._onServiceAdded(zero_conf_client, zeroconf, service_type, name) is True
+        assert ZeroConfClientModule.ZeroConfClient._onServiceRemoved(zero_conf_client, name) is True
+
+    native_start.assert_called_once_with(zero_conf_client)
+    native_stop.assert_called_once_with(zero_conf_client)
+    native_queue.assert_called_once_with(zero_conf_client, zeroconf, service_type, name, state_change)
+    native_handle.assert_called_once_with(zero_conf_client)
+    native_changed.assert_called_once_with(zero_conf_client, zeroconf, service_type, name, state_change)
+    native_added.assert_called_once_with(zero_conf_client, zeroconf, service_type, name)
+    native_removed.assert_called_once_with(zero_conf_client, name)
 
 
 def test_qt_thread_affinity_stays_out_of_native_helper_contract():

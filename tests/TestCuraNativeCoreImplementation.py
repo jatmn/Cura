@@ -12,6 +12,7 @@ from plugins.CuraEngineBackend import ProcessSlicedLayersJob as ProcessSlicedLay
 from plugins.CuraEngineBackend.StartSliceJob import StartJobResult, StartSliceJob
 from plugins.UM3NetworkPrinting.src.Cloud import CloudOutputDeviceManager as CloudOutputDeviceManagerModule
 from plugins.UM3NetworkPrinting.src.Network import LocalClusterOutputDeviceManager as LocalClusterOutputDeviceManagerModule
+from plugins.UM3NetworkPrinting.src.Network import ZeroConfClient as ZeroConfClientModule
 
 
 def test_cura_native_core_module_is_built_and_loaded():
@@ -2796,6 +2797,214 @@ def test_native_local_cluster_manager_discovery_bookkeeping_moves_to_native():
     assert local_manager._connectToActiveMachine.call_count == 3
 
 
+def test_native_zero_conf_client_start_stop_and_queue_helpers():
+    class FakeQueue:
+        def __init__(self):
+            self.items = []
+
+        def put(self, item):
+            self.items.append(item)
+
+        def get(self):
+            return self.items.pop(0)
+
+        def empty(self):
+            return len(self.items) == 0
+
+    class FakeEvent:
+        def __init__(self):
+            self.set_count = 0
+            self.clear_count = 0
+            self.wait_calls = []
+
+        def set(self):
+            self.set_count += 1
+
+        def clear(self):
+            self.clear_count += 1
+
+        def wait(self, timeout = None):
+            self.wait_calls.append(timeout)
+
+    class FakeThread:
+        last_instance = None
+
+        def __init__(self, target = None, daemon = None, name = None):
+            self.target = target
+            self.daemon = daemon
+            self.name = name
+            self.started = False
+            FakeThread.last_instance = self
+
+        def start(self):
+            self.started = True
+
+    class FakeZeroconf:
+        def __init__(self):
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    class FakeServiceBrowser:
+        last_instance = None
+
+        def __init__(self, zeroconf, service_name, handlers):
+            self.zeroconf = zeroconf
+            self.service_name = service_name
+            self.handlers = handlers
+            self.cancelled = False
+            FakeServiceBrowser.last_instance = self
+
+        def cancel(self):
+            self.cancelled = True
+
+    client = type("ZeroConfShell", (), {})()
+    client.ZERO_CONF_NAME = ZeroConfClientModule.ZeroConfClient.ZERO_CONF_NAME
+    client._handleOnServiceChangedRequests = MagicMock()
+    client._queueService = MagicMock()
+
+    with patch.object(ZeroConfClientModule, "Queue", FakeQueue), \
+            patch.object(ZeroConfClientModule, "Event", FakeEvent), \
+            patch.object(ZeroConfClientModule, "Thread", FakeThread), \
+            patch.object(ZeroConfClientModule, "Zeroconf", FakeZeroconf), \
+            patch.object(ZeroConfClientModule, "ServiceBrowser", FakeServiceBrowser):
+        _cura_native_core.zero_conf_client_start(client)
+        _cura_native_core.zero_conf_client_queue_service(client, "zeroconf", "_ultimaker._tcp.local.", "office-s5", "added")
+        _cura_native_core.zero_conf_client_stop(client)
+
+    assert isinstance(client._service_changed_request_queue, FakeQueue)
+    assert isinstance(client._service_changed_request_event, FakeEvent)
+    assert isinstance(client._service_changed_request_thread, FakeThread)
+    assert FakeThread.last_instance.target is client._handleOnServiceChangedRequests
+    assert FakeThread.last_instance.daemon is True
+    assert FakeThread.last_instance.name == "ZeroConfServiceChangedThread"
+    assert FakeThread.last_instance.started is True
+    assert FakeServiceBrowser.last_instance.service_name == ZeroConfClientModule.ZeroConfClient.ZERO_CONF_NAME
+    assert FakeServiceBrowser.last_instance.handlers == [client._queueService]
+    assert client._service_changed_request_event.set_count == 1
+    assert client._service_changed_request_queue.items == [("zeroconf", "_ultimaker._tcp.local.", "office-s5", "added")]
+    assert client._zero_conf is None
+    assert client._zero_conf_browser is None
+    assert FakeServiceBrowser.last_instance.cancelled is True
+
+
+def test_native_zero_conf_client_service_callbacks_and_reschedule_move_to_native():
+    class FakeStateChange:
+        Added = "added"
+        Removed = "removed"
+
+    class FakeSignal:
+        def __init__(self):
+            self.emit = MagicMock()
+
+    class FakeInfo:
+        def __init__(self, service_type, name, properties):
+            self.service_type = service_type
+            self.name = name
+            self.properties = properties
+            self.server = "server.local."
+            self.addresses = []
+
+        def update_record(self, zeroconf, timestamp, record):
+            pass
+
+    class FakeCache:
+        def __init__(self, records_by_name):
+            self.records_by_name = records_by_name
+
+        def entries_with_name(self, name):
+            return list(self.records_by_name.get(name, []))
+
+    class FakeZeroconf:
+        def __init__(self, new_info = None):
+            self.cache = FakeCache({
+                "office-s5._ultimaker._tcp.local.": ["cached-record"],
+                "server.local.": ["server-record"],
+            })
+            self._new_info = new_info
+
+        def get_service_info(self, service_type, name):
+            return self._new_info
+
+    class FakeResolvedInfo:
+        def __init__(self):
+            self.properties = {b"type": b"printer", b"name": b"Office S5"}
+            self.addresses = [bytes([10, 0, 0, 8])]
+            self.server = "server.local."
+
+    class FakeNoAddressInfo:
+        def __init__(self):
+            self.properties = {}
+            self.addresses = []
+            self.server = "server.local."
+
+    class FakeQueue:
+        def __init__(self, initial = None):
+            self.items = list(initial or [])
+
+        def put(self, item):
+            self.items.append(item)
+
+        def get(self):
+            return self.items.pop(0)
+
+        def empty(self):
+            return len(self.items) == 0
+
+    class FakeEvent:
+        def __init__(self):
+            self.wait_calls = []
+            self.clear_count = 0
+
+        def wait(self, timeout = None):
+            self.wait_calls.append(timeout)
+
+        def clear(self):
+            self.clear_count += 1
+
+    resolved_client = type("ZeroConfShell", (), {})()
+    resolved_client.addedNetworkCluster = FakeSignal()
+    resolved_client.removedNetworkCluster = FakeSignal()
+    resolved_client._warn_once_no_address_services = set()
+
+    with patch.object(ZeroConfClientModule, "ServiceStateChange", FakeStateChange), \
+            patch.object(ZeroConfClientModule, "ServiceInfo", FakeInfo):
+        resolved_zeroconf = FakeZeroconf(new_info = FakeResolvedInfo())
+        assert _cura_native_core.zero_conf_client_on_service_added(resolved_client, resolved_zeroconf, "_ultimaker._tcp.local.", "office-s5._ultimaker._tcp.local.") is True
+        assert _cura_native_core.zero_conf_client_on_service_changed(resolved_client, resolved_zeroconf, "_ultimaker._tcp.local.", "office-s5._ultimaker._tcp.local.", FakeStateChange.Added) is True
+        assert _cura_native_core.zero_conf_client_on_service_removed(resolved_client, "office-s5._ultimaker._tcp.local.") is True
+
+    resolved_client.addedNetworkCluster.emit.assert_called_with("office-s5._ultimaker._tcp.local.", "10.0.0.8", {b"type": b"printer", b"name": b"Office S5"})
+    resolved_client.removedNetworkCluster.emit.assert_called_once_with("office-s5._ultimaker._tcp.local.")
+
+    retry_client = type("ZeroConfShell", (), {})()
+    retry_client._warn_once_no_address_services = set()
+    retry_client.addedNetworkCluster = FakeSignal()
+    retry_client.removedNetworkCluster = FakeSignal()
+    retry_client._service_changed_request_queue = FakeQueue([
+        ("zeroconf", "_ultimaker._tcp.local.", "office-s7._ultimaker._tcp.local.", FakeStateChange.Added)
+    ])
+    retry_client._service_changed_request_event = FakeEvent()
+
+    application = MagicMock()
+    application.isShuttingDown.side_effect = [False, True]
+
+    with patch.object(ZeroConfClientModule, "ServiceStateChange", FakeStateChange), \
+            patch.object(ZeroConfClientModule, "ServiceInfo", FakeInfo), \
+            patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application):
+        retry_zeroconf = FakeZeroconf(new_info = FakeNoAddressInfo())
+        retry_client._service_changed_request_queue.items[0] = (retry_zeroconf, "_ultimaker._tcp.local.", "office-s7._ultimaker._tcp.local.", FakeStateChange.Added)
+        _cura_native_core.zero_conf_client_handle_on_service_changed_requests(retry_client)
+
+    assert retry_client._service_changed_request_queue.items == [
+        (retry_zeroconf, "_ultimaker._tcp.local.", "office-s7._ultimaker._tcp.local.", FakeStateChange.Added)
+    ]
+    assert "office-s7._ultimaker._tcp.local." in retry_client._warn_once_no_address_services
+    assert retry_client._service_changed_request_event.wait_calls == [5.0, 5.0]
+    assert retry_client._service_changed_request_event.clear_count == 1
+
+
 def test_native_cloud_output_device_manager_helpers_manage_running_and_sync_state():
     class FakeSignal:
         def __init__(self):
@@ -2841,6 +3050,142 @@ def test_native_cloud_output_device_manager_helpers_manage_running_and_sync_stat
     assert manager._syncing is True
     account.setSyncState.assert_called_with(manager.SYNC_SERVICE_NAME, CloudOutputDeviceManagerModule.SyncState.SYNCING)
     manager._api.getClusters.assert_called_once_with(manager._onGetRemoteClustersFinished, manager._onGetRemoteClusterFailed)
+
+
+def test_native_cloud_output_device_manager_finished_sync_reconciles_devices_and_account_state():
+    class FakeSignal:
+        def __init__(self):
+            self.connect = MagicMock()
+            self.disconnect = MagicMock()
+            self.emit = MagicMock()
+
+    class FakeStack:
+        def __init__(self, name, definition_name, metadata):
+            self.name = name
+            self.definition = type("Definition", (), {"name": definition_name})()
+            self._metadata = dict(metadata)
+
+        def getMetaDataEntry(self, key, default = None):
+            return self._metadata.get(key, default)
+
+        def setMetaDataEntry(self, key, value):
+            self._metadata[key] = value
+
+    class FakeRegistry:
+        def __init__(self, machines):
+            self._machines = list(machines)
+
+        def findContainerStacks(self, *, type):
+            assert type == "machine"
+            return list(self._machines)
+
+    class FakeRemovedMessage:
+        instances = []
+
+        def __init__(self, reported_device_ids, device_names):
+            self.reported_device_ids = reported_device_ids
+            self.device_names = device_names
+            self.actionTriggered = FakeSignal()
+            self.show = MagicMock()
+            self.hide = MagicMock()
+            FakeRemovedMessage.instances.append(self)
+
+    cluster_stack = FakeStack("Cloud S5", "Ultimaker S5", {
+        "um_cloud_cluster_id": "cluster-1",
+        "um_linked_to_account": "false",
+    })
+    removed_stack = FakeStack("Removed S3", "Ultimaker S3", {
+        "um_cloud_cluster_id": "cluster-2",
+        "um_linked_to_account": "true",
+    })
+    old_removed_message = type("OldRemovedMessage", (), {
+        "actionTriggered": FakeSignal(),
+        "hide": MagicMock(),
+    })()
+    offline_device = type("OfflineDevice", (), {
+        "key": "offline-device",
+        "close": MagicMock(),
+    })()
+    removed_device = type("RemovedDevice", (), {
+        "key": "cluster-2",
+        "close": MagicMock(),
+    })()
+    output_device_manager = MagicMock()
+    output_device_manager.getOutputDeviceIds.return_value = ["offline-device", "cluster-2"]
+
+    application = MagicMock()
+    application.getContainerRegistry.return_value = FakeRegistry([cluster_stack, removed_stack])
+    application.getOutputDeviceManager.return_value = output_device_manager
+
+    manager = type("CloudManagerShell", (), {})()
+    manager._remote_clusters = {
+        "offline-device": offline_device,
+        "cluster-2": removed_device,
+    }
+    manager._um_cloud_printers = {}
+    manager._removed_printers_message = old_removed_message
+    manager._account = MagicMock()
+    manager._account.isLoggedIn = True
+    manager._syncing = True
+    manager._createMachineStacksForDiscoveredClusters = MagicMock()
+    manager._connectToActiveMachine = MagicMock()
+    manager._onRemovedPrintersMessageActionTriggered = MagicMock()
+    manager.discoveredDevicesChanged = FakeSignal()
+    manager.SYNC_SERVICE_NAME = CloudOutputDeviceManagerModule.CloudOutputDeviceManager.SYNC_SERVICE_NAME
+
+    cluster = CloudOutputDeviceManagerModule.CloudClusterResponse(
+        cluster_id = "cluster-1",
+        host_guid = "host-guid-1",
+        host_name = "cluster-one",
+        is_online = True,
+        status = "active",
+        display_status = "active",
+        friendly_name = "Cloud S5",
+        printer_type = "ultimaker_s5",
+        capabilities = ["monitoring", "queue"],
+    )
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application), \
+            patch.object(CloudOutputDeviceManagerModule.CuraApplication, "getInstance", return_value = application), \
+            patch("cura.Settings.CuraContainerRegistry.CuraContainerRegistry.getInstance", return_value = application.getContainerRegistry.return_value), \
+            patch.object(CloudOutputDeviceManagerModule, "RemovedPrintersMessage", FakeRemovedMessage):
+        _cura_native_core.cloud_output_device_manager_on_get_remote_clusters_finished(manager, [cluster])
+
+    assert manager._syncing is False
+    manager._account.setSyncState.assert_called_with(manager.SYNC_SERVICE_NAME, CloudOutputDeviceManagerModule.SyncState.SUCCESS)
+    manager._createMachineStacksForDiscoveredClusters.assert_called_once()
+    [new_cluster] = manager._createMachineStacksForDiscoveredClusters.call_args.args[0]
+    assert new_cluster.cluster_id == "cluster-1"
+    assert cluster_stack.getMetaDataEntry("host_guid") == "host-guid-1"
+    assert cluster_stack.getMetaDataEntry("um_linked_to_account") is True
+    assert cluster_stack.getMetaDataEntry("capabilities") == "monitoring,queue"
+    assert removed_stack.getMetaDataEntry("um_linked_to_account") is False
+    offline_device.close.assert_called_once_with()
+    output_device_manager.removeOutputDevice.assert_any_call("offline-device")
+    output_device_manager.removeOutputDevice.assert_any_call("cluster-2")
+    manager.discoveredDevicesChanged.emit.assert_called_once_with()
+    manager._connectToActiveMachine.assert_called_once_with()
+    old_removed_message.actionTriggered.disconnect.assert_called_once_with(manager._onRemovedPrintersMessageActionTriggered)
+    old_removed_message.hide.assert_called_once_with()
+    assert set(manager.reported_device_ids) == {"cluster-2"}
+    assert manager._remote_clusters == {}
+    assert set(manager._um_cloud_printers.keys()) == {"cluster-1", "cluster-2"}
+    assert len(FakeRemovedMessage.instances) == 1
+    assert FakeRemovedMessage.instances[0].device_names == "<li>Removed S3 (Ultimaker S3)</li>"
+    FakeRemovedMessage.instances[0].actionTriggered.connect.assert_called_once_with(manager._onRemovedPrintersMessageActionTriggered)
+    FakeRemovedMessage.instances[0].show.assert_called_once_with()
+
+
+def test_native_cloud_output_device_manager_failed_sync_sets_error_state():
+    manager = type("CloudManagerShell", (), {})()
+    manager._syncing = True
+    manager._account = MagicMock()
+    manager.SYNC_SERVICE_NAME = CloudOutputDeviceManagerModule.CloudOutputDeviceManager.SYNC_SERVICE_NAME
+
+    _cura_native_core.cloud_output_device_manager_on_get_remote_cluster_failed(manager, MagicMock(), MagicMock())
+
+    assert manager._syncing is False
+    manager._account.setSyncState.assert_called_once_with(manager.SYNC_SERVICE_NAME, CloudOutputDeviceManagerModule.SyncState.ERROR)
 
 
 def test_native_backend_gcode_handlers_and_slice_uuid_update_native_state():
