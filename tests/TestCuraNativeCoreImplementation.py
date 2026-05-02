@@ -2024,6 +2024,262 @@ def test_native_build_layer_data_packs_preview_mesh_attributes():
     assert numpy.allclose(FakeLayerData.last_kwargs["attributes"]["colors"]["value"][2], [0.05, 0.1, 0.15, 1.0])
 
 
+def test_native_layer_polygon_helpers_and_preview_mesh_builds_in_native_code():
+    class FakeMeshData:
+        last_kwargs = None
+
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            FakeMeshData.last_kwargs = kwargs
+
+    class FakePolygon:
+        def __init__(self):
+            self.types = numpy.array([[3], [8]], dtype = numpy.int32)
+            self.data = numpy.array(
+                [
+                    [0.0, 0.2, 0.0],
+                    [1.0, 0.2, 0.0],
+                    [2.0, 0.2, 0.0],
+                ],
+                dtype = numpy.float32,
+            )
+            self.lineWidths = numpy.array([[0.4], [0.1]], dtype = numpy.float32)
+            self._jump_mask = numpy.array([[False], [True]], dtype = numpy.bool_)
+            self._color_map = numpy.array(
+                [[0.0, 0.0, 0.0, 1.0]] * 15,
+                dtype = numpy.float32,
+            )
+            self._color_map[3] = [0.2, 0.4, 0.6, 1.0]
+            self._color_map[8] = [0.9, 0.1, 0.2, 1.0]
+            self._is_infill_or_skin_type_map = numpy.array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], dtype = numpy.bool_)
+            self._vertex_begin = 0
+            self._vertex_end = 0
+            self._index_begin = 0
+            self._index_end = 0
+
+        @property
+        def jumpMask(self):
+            return self._jump_mask
+
+        @property
+        def meshLineCount(self):
+            return 1
+
+        @property
+        def jumpCount(self):
+            return 1
+
+    class FakeLayer:
+        def __init__(self):
+            self.polygons = [FakePolygon()]
+
+    polygon = FakePolygon()
+    layer = FakeLayer()
+
+    _cura_native_core.layer_polygon_build_cache(polygon)
+    line_lengths = _cura_native_core.layer_polygon_line_lengths(polygon)
+    normals = _cura_native_core.layer_polygon_get_normals(polygon)
+
+    with patch("UM.Mesh.MeshData.MeshData", FakeMeshData):
+        mesh = _cura_native_core.build_preview_layer_mesh_or_jumps(layer, True)
+        jump_mesh = _cura_native_core.build_preview_layer_mesh_or_jumps(layer, False)
+
+    assert polygon._vertex_end == 4
+    assert polygon._index_end == 2
+    assert numpy.allclose(line_lengths, [1.0, 1.0])
+    assert numpy.allclose(normals, [[0.0, 0.0, 1.0], [0.0, 0.0, 1.0]])
+    assert isinstance(mesh, FakeMeshData)
+    assert isinstance(jump_mesh, FakeMeshData)
+    assert numpy.allclose(FakeMeshData.last_kwargs["vertices"], [[1.0, 0.21, -0.05], [2.0, 0.21, -0.05], [1.0, 0.21, 0.05], [2.0, 0.21, 0.05]])
+    assert numpy.allclose(FakeMeshData.last_kwargs["indices"], [[0, 3, 2], [0, 1, 3]])
+    assert numpy.allclose(FakeMeshData.last_kwargs["colors"][0], [0.9, 0.1, 0.2, 1.0])
+
+
+def test_native_layer_line_mesh_counters_sum_polygon_cache_ranges():
+    class FakePolygon:
+        def __init__(self, vertex_begin, vertex_end, index_begin, index_end):
+            self._vertex_begin = vertex_begin
+            self._vertex_end = vertex_end
+            self._index_begin = index_begin
+            self._index_end = index_end
+
+        def lineMeshVertexCount(self):
+            return self._vertex_end - self._vertex_begin
+
+        def lineMeshElementCount(self):
+            return self._index_end - self._index_begin
+
+    layer = type("Layer", (), {
+        "polygons": [
+            FakePolygon(0, 3, 0, 2),
+            FakePolygon(10, 14, 20, 25),
+        ]
+    })()
+
+    assert _cura_native_core.layer_line_mesh_vertex_count(layer) == 7
+    assert _cura_native_core.layer_line_mesh_element_count(layer) == 7
+
+
+def test_native_backend_lifecycle_helpers_manage_plugins_timer_and_stack_wiring():
+    class FakeSignal:
+        def __init__(self):
+            self.connect = MagicMock()
+            self.disconnect = MagicMock()
+            self.emit = MagicMock()
+
+    class FakePlugin:
+        def __init__(self, port, running):
+            self._port = port
+            self._running = running
+            self.setAvailablePort = MagicMock()
+            self.start = MagicMock()
+            self.stop = MagicMock()
+
+        def getPort(self):
+            return self._port
+
+        def isRunning(self):
+            return self._running
+
+    class FakeExtruder:
+        def __init__(self):
+            self.propertyChanged = FakeSignal()
+            self.containersChanged = FakeSignal()
+
+    class FakeStack:
+        def __init__(self):
+            self.propertyChanged = FakeSignal()
+            self.containersChanged = FakeSignal()
+            self.extruderList = [FakeExtruder()]
+
+    plugin_a = FakePlugin(0, True)
+    plugin_b = FakePlugin(1234, False)
+    backend_plugins = [plugin_a, plugin_b]
+    old_stack = FakeStack()
+    new_stack = FakeStack()
+    backend = type("BackendShell", (), {})()
+    backend._global_container_stack = old_stack
+    backend._onSettingChanged = MagicMock()
+    backend._onChanged = MagicMock()
+    backend.stopPlugins = MagicMock()
+    backend.disableTimer = MagicMock()
+    backend._use_timer = False
+    backend._change_timer = type("Timer", (), {"timeout": FakeSignal(), "start": MagicMock()})()
+    backend.slice = MagicMock()
+    backend.determineAutoSlicing = MagicMock(return_value = True)
+    backend._postponed_scene_change_sources = ["a", "b"]
+    backend._onSceneChanged = MagicMock()
+    backend._engine_is_fresh = True
+
+    application = MagicMock()
+    application.getBackendPlugins.return_value = backend_plugins
+    application.getMachineManager.return_value.activeMachine = new_stack
+    application.getPreferences.return_value.getValue.return_value = True
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application):
+        _cura_native_core.backend_start_plugins(backend)
+        _cura_native_core.backend_stop_plugins(backend)
+        _cura_native_core.backend_enable_timer(backend)
+        _cura_native_core.backend_tickle(backend)
+        _cura_native_core.backend_disable_timer(backend)
+        _cura_native_core.backend_on_tool_operation_started(backend)
+        _cura_native_core.backend_on_tool_operation_stopped(backend)
+        _cura_native_core.backend_on_global_stack_changed(backend)
+        _cura_native_core.backend_on_preferences_changed(backend, "general/auto_slice")
+
+    plugin_a.setAvailablePort.assert_called_once_with()
+    plugin_a.start.assert_called_once_with()
+    plugin_b.start.assert_called_once_with()
+    plugin_a.stop.assert_called()
+    backend._change_timer.timeout.connect.assert_called_once_with(backend.slice)
+    backend._change_timer.start.assert_called()
+    backend._change_timer.timeout.disconnect.assert_called_once_with(backend.slice)
+    backend._onSceneChanged.assert_any_call("a")
+    backend._onSceneChanged.assert_any_call("b")
+    old_stack.propertyChanged.disconnect.assert_called_once_with(backend._onSettingChanged)
+    new_stack.propertyChanged.connect.assert_called_once_with(backend._onSettingChanged)
+    backend._onChanged.assert_called()
+    assert backend._global_container_stack is new_stack
+
+
+def test_native_backend_terminate_and_quit_cleanup_process_state():
+    class FakeSignal:
+        def __init__(self):
+            self.emit = MagicMock()
+
+    class FakeProcess:
+        def __init__(self):
+            self.terminate = MagicMock()
+            self.wait = MagicMock(return_value = 7)
+
+    backend = type("BackendShell", (), {})()
+    backend._slicing = True
+    backend._stored_layer_data = ["layer"]
+    backend._stored_optimized_layer_data = {3: ["optimized"]}
+    backend._start_slice_job_build_plate = 3
+    backend._start_slice_job = MagicMock()
+    backend.stopPlugins = MagicMock()
+    backend.slicingCancelled = FakeSignal()
+    backend.processingProgress = FakeSignal()
+    backend._process = FakeProcess()
+    backend._restart = False
+    backend._slicing_error_message = MagicMock()
+    backend.setState = MagicMock()
+    backend.stopSlicing = MagicMock()
+
+    application = MagicMock()
+    application.getUseExternalBackend.return_value = False
+
+    from UM.Backend.Backend import BackendState
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application):
+        _cura_native_core.backend_terminate(backend)
+        backend._process = FakeProcess()
+        _cura_native_core.backend_on_quit(backend)
+
+    backend._start_slice_job.cancel.assert_called_once_with()
+    backend.stopPlugins.assert_called()
+    backend.slicingCancelled.emit.assert_called_once_with()
+    backend.processingProgress.emit.assert_called_once_with(0)
+    backend.setState.assert_called_once_with(BackendState.Error)
+    backend.stopSlicing.assert_called_once_with()
+    backend._slicing_error_message.show.assert_called_once_with()
+    assert backend._stored_layer_data == []
+    assert 3 not in backend._stored_optimized_layer_data
+    assert backend._process is None
+
+
+def test_native_backend_terminate_ignores_wait_race_during_shutdown():
+    class FakeSignal:
+        def __init__(self):
+            self.emit = MagicMock()
+
+    class FakeProcess:
+        def __init__(self):
+            self.terminate = MagicMock()
+            self.wait = MagicMock(side_effect = RuntimeError("already exiting"))
+
+    backend = type("BackendShell", (), {})()
+    backend._slicing = False
+    backend._stored_layer_data = []
+    backend._stored_optimized_layer_data = {}
+    backend._start_slice_job_build_plate = 0
+    backend._start_slice_job = None
+    backend.stopPlugins = MagicMock()
+    backend.slicingCancelled = FakeSignal()
+    backend.processingProgress = FakeSignal()
+    backend._process = FakeProcess()
+
+    application = MagicMock()
+    application.getUseExternalBackend.return_value = False
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application):
+        _cura_native_core.backend_terminate(backend)
+
+    backend._process.terminate.assert_called_once_with()
+    backend._process.wait.assert_called_once_with()
+
+
 def test_native_backend_gcode_handlers_and_slice_uuid_update_native_state():
     backend = type("BackendShell", (), {})()
     backend._scene = type("Scene", (), {"gcode_dict": {0: []}})()

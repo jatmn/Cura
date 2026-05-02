@@ -214,22 +214,13 @@ class CuraEngineBackend(QObject, Backend):
         It assigns unique ports to each plugin to avoid conflicts.
         :return:
         """
-        self.stopPlugins()
-        backend_plugins = CuraApplication.getInstance().getBackendPlugins()
-        for backend_plugin in backend_plugins:
-            # Set the port to prevent plugins from using the same one.
-            if backend_plugin.getPort() < 1:
-                backend_plugin.setAvailablePort()
-            backend_plugin.start()
+        _cura_native_core.backend_start_plugins(self)
 
     def stopPlugins(self) -> None:
         """
         Ensure that all backend plugins will be terminated.
         """
-        backend_plugins = CuraApplication.getInstance().getBackendPlugins()
-        for backend_plugin in backend_plugins:
-            if backend_plugin.isRunning():
-                backend_plugin.stop()
+        _cura_native_core.backend_stop_plugins(self)
 
     def _resetLastSliceTimeStats(self) -> None:
         self._time_start_process = None
@@ -355,32 +346,7 @@ class CuraEngineBackend(QObject, Backend):
 
         Start the engine process by calling _createSocket()
         """
-        self._slicing = False
-        self._stored_layer_data = []
-        if self._start_slice_job_build_plate in self._stored_optimized_layer_data:
-            del self._stored_optimized_layer_data[self._start_slice_job_build_plate]
-        if self._start_slice_job is not None:
-            self._start_slice_job.cancel()
-
-        self.stopPlugins()
-
-        self.slicingCancelled.emit()
-        self.processingProgress.emit(0)
-        Logger.log("d", "Attempting to kill the engine process")
-
-        if CuraApplication.getInstance().getUseExternalBackend():
-            return
-
-        if self._process is not None:  # type: ignore
-            Logger.log("d", "Killing engine process")
-            try:
-                self._process.terminate()  # type: ignore
-                Logger.log("d", "Engine process is killed. Received return code %s", self._process.wait())  # type: ignore
-                self._process = None  # type: ignore
-
-            except Exception as e:
-                # Terminating a process that is already terminating causes an exception, silently ignore this.
-                Logger.log("d", "Exception occurred while trying to kill the engine %s", str(e))
+        _cura_native_core.backend_terminate(self)
 
     def _onStartSliceCompleted(self, job: StartSliceJob) -> None:
         """Event handler to call when the job to initiate the slicing process is
@@ -587,12 +553,7 @@ class CuraEngineBackend(QObject, Backend):
         :param tool: The tool that the user is using.
         """
 
-        self._tool_active = True  # Do not react on scene change
-        self.disableTimer()
-        # Restart engine as soon as possible, we know we want to slice afterwards
-        if not self._engine_is_fresh:
-            self._terminate()
-            self._createSocket()
+        _cura_native_core.backend_on_tool_operation_started(self)
 
     def _onToolOperationStopped(self, tool: Tool) -> None:
         """Called when the user stops using some tool.
@@ -602,12 +563,7 @@ class CuraEngineBackend(QObject, Backend):
         :param tool: The tool that the user was using.
         """
 
-        self._tool_active = False  # React on scene change again
-        self.determineAutoSlicing()  # Switch timer on if appropriate
-        # Process all the postponed scene changes
-        while self._postponed_scene_change_sources:
-            source = self._postponed_scene_change_sources.pop(0)
-            self._onSceneChanged(source)
+        _cura_native_core.backend_on_tool_operation_stopped(self)
 
     def _startProcessSlicedLayersJob(self, build_plate_number: int) -> None:
         _cura_native_core.start_backend_process_sliced_layers_job(self, build_plate_number)
@@ -621,18 +577,7 @@ class CuraEngineBackend(QObject, Backend):
 
         We should reset our state and start listening for new connections.
         """
-        if not self._restart:
-            if self._process: # type: ignore
-                return_code = self._process.wait()
-                if return_code != 0:
-                    Logger.log("e", f"Backend exited abnormally with return code {return_code}!")
-                    self._slicing_error_message.show()
-                    self.setState(BackendState.Error)
-                    self.stopSlicing()
-                else:
-                    Logger.log("d", "Backend finished slicing. Resetting process and socket.")
-                    self.stopPlugins()
-                self._process = None # type: ignore
+        _cura_native_core.backend_on_quit(self)
 
     def _reportBackendError(self, _message_id: str, _action_id: str) -> None:
         """
@@ -642,61 +587,28 @@ class CuraEngineBackend(QObject, Backend):
 
     def _onGlobalStackChanged(self) -> None:
         """Called when the global container stack changes"""
-
-        if self._global_container_stack:
-            self._global_container_stack.propertyChanged.disconnect(self._onSettingChanged)
-            self._global_container_stack.containersChanged.disconnect(self._onChanged)
-
-            for extruder in self._global_container_stack.extruderList:
-                extruder.propertyChanged.disconnect(self._onSettingChanged)
-                extruder.containersChanged.disconnect(self._onChanged)
-
-        self._global_container_stack = CuraApplication.getInstance().getMachineManager().activeMachine
-
-        if self._global_container_stack:
-            # Note: Only starts slicing when the value changed.
-            self._global_container_stack.propertyChanged.connect(self._onSettingChanged)
-            self._global_container_stack.containersChanged.connect(self._onChanged)
-
-            for extruder in self._global_container_stack.extruderList:
-                extruder.propertyChanged.connect(self._onSettingChanged)
-                extruder.containersChanged.connect(self._onChanged)
-            self._onChanged()
+        _cura_native_core.backend_on_global_stack_changed(self)
 
     def _onProcessLayersFinished(self, job: ProcessSlicedLayersJob) -> None:
         _cura_native_core.backend_on_process_layers_finished(self, job)
 
     def enableTimer(self) -> None:
         """Connect slice function to timer."""
-
-        if not self._use_timer:
-            self._change_timer.timeout.connect(self.slice)
-            self._use_timer = True
+        _cura_native_core.backend_enable_timer(self)
 
     def disableTimer(self) -> None:
         """Disconnect slice function from timer.
 
         This means that slicing will not be triggered automatically
         """
-        if self._use_timer:
-            self._use_timer = False
-            self._change_timer.timeout.disconnect(self.slice)
+        _cura_native_core.backend_disable_timer(self)
 
     def _onPreferencesChanged(self, preference: str) -> None:
-        if preference != "general/auto_slice" and preference != "info/send_engine_crash" and preference != "info/anonymous_engine_crash_report":
-            return
-        if preference == "general/auto_slice":
-            auto_slice = self.determineAutoSlicing()
-            if auto_slice:
-                self._change_timer.start()
-        elif preference == "info/send_engine_crash":
-            os.environ["USE_SENTRY"] = "1" if CuraApplication.getInstance().getPreferences().getValue("info/send_engine_crash") else "0"
+        _cura_native_core.backend_on_preferences_changed(self, preference)
 
     def tickle(self) -> None:
         """Tickle the backend so in case of auto slicing, it starts the timer."""
-
-        if self._use_timer:
-            self._change_timer.start()
+        _cura_native_core.backend_tickle(self)
 
     def _extruderChanged(self) -> None:
         _cura_native_core.backend_on_extruder_changed(self)

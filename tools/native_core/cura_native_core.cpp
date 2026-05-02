@@ -1221,6 +1221,168 @@ PyObject* build_layer_data_internal(PyObject* builder, PyObject* material_color_
     return layer_data;
 }
 
+PyObject* build_mesh_data_object(PyObject* vertices, PyObject* colors, PyObject* indices)
+{
+    PyObject* mesh_data_type = import_attr("UM.Mesh.MeshData", "MeshData");
+    PyObject* mesh_kwargs = PyDict_New();
+    PyObject* mesh = nullptr;
+    if (mesh_data_type == nullptr || mesh_kwargs == nullptr ||
+        PyDict_SetItemString(mesh_kwargs, "vertices", vertices) != 0 ||
+        PyDict_SetItemString(mesh_kwargs, "colors", colors) != 0 ||
+        PyDict_SetItemString(mesh_kwargs, "indices", indices) != 0)
+    {
+        Py_XDECREF(mesh_data_type);
+        Py_XDECREF(mesh_kwargs);
+        return nullptr;
+    }
+
+    PyObject* empty_args = PyTuple_New(0);
+    mesh = empty_args != nullptr ? PyObject_Call(mesh_data_type, empty_args, mesh_kwargs) : nullptr;
+    Py_XDECREF(empty_args);
+    Py_DECREF(mesh_data_type);
+    Py_DECREF(mesh_kwargs);
+    return mesh;
+}
+
+int layer_polygon_build_cache_internal(PyObject* polygon)
+{
+    PyObject* types_object = PyObject_GetAttrString(polygon, "types");
+    PyObject* types_array = types_object != nullptr ? PyArray_FROM_OTF(types_object, NPY_INT32, NPY_ARRAY_IN_ARRAY) : nullptr;
+    Py_XDECREF(types_object);
+    if (types_array == nullptr)
+    {
+        return -1;
+    }
+
+    const npy_intp type_count = PyArray_SIZE(reinterpret_cast<PyArrayObject*>(types_array));
+    npy_intp line_mask_dims[2] = { type_count, 1 };
+    npy_intp needed_points_dims[2] = { type_count, 2 };
+    PyObject* line_mesh_mask = PyArray_SimpleNew(2, line_mask_dims, NPY_BOOL);
+    PyObject* needed_points = PyArray_SimpleNew(2, needed_points_dims, NPY_BOOL);
+    if (line_mesh_mask == nullptr || needed_points == nullptr)
+    {
+        Py_XDECREF(line_mesh_mask);
+        Py_XDECREF(needed_points);
+        Py_DECREF(types_array);
+        return -1;
+    }
+
+    auto* line_mesh_mask_data = reinterpret_cast<npy_bool*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(line_mesh_mask)));
+    auto* needed_points_data = reinterpret_cast<npy_bool*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(needed_points)));
+    const auto* types_data = reinterpret_cast<const int32_t*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(types_array)));
+
+    npy_intp needed_point_count = 0;
+    for (npy_intp type_index = 0; type_index < type_count; ++type_index)
+    {
+        line_mesh_mask_data[type_index] = 1;
+        const bool include_start = type_index == 0 || types_data[type_index] != types_data[type_index - 1];
+        needed_points_data[type_index * 2] = include_start ? 1 : 0;
+        needed_points_data[type_index * 2 + 1] = 1;
+        needed_point_count += include_start ? 2 : 1;
+    }
+
+    PyObject* index_begin = PyLong_FromLong(0);
+    PyObject* index_end = PyLong_FromLong(static_cast<long>(type_count));
+    PyObject* vertex_begin = PyLong_FromLong(0);
+    PyObject* vertex_end = PyLong_FromLong(static_cast<long>(needed_point_count));
+    const int result =
+        index_begin != nullptr &&
+        index_end != nullptr &&
+        vertex_begin != nullptr &&
+        vertex_end != nullptr &&
+        PyObject_SetAttrString(polygon, "_build_cache_line_mesh_mask", line_mesh_mask) == 0 &&
+        PyObject_SetAttrString(polygon, "_build_cache_needed_points", needed_points) == 0 &&
+        PyObject_SetAttrString(polygon, "_index_begin", index_begin) == 0 &&
+        PyObject_SetAttrString(polygon, "_index_end", index_end) == 0 &&
+        PyObject_SetAttrString(polygon, "_vertex_begin", vertex_begin) == 0 &&
+        PyObject_SetAttrString(polygon, "_vertex_end", vertex_end) == 0
+        ? 0
+        : -1;
+
+    Py_XDECREF(index_begin);
+    Py_XDECREF(index_end);
+    Py_XDECREF(vertex_begin);
+    Py_XDECREF(vertex_end);
+    Py_DECREF(line_mesh_mask);
+    Py_DECREF(needed_points);
+    Py_DECREF(types_array);
+    return result;
+}
+
+PyObject* layer_polygon_line_lengths_internal(PyObject* polygon)
+{
+    PyObject* data_object = PyObject_GetAttrString(polygon, "data");
+    PyObject* data_array = data_object != nullptr ? PyArray_FROM_OTF(data_object, NPY_FLOAT32, NPY_ARRAY_IN_ARRAY) : nullptr;
+    Py_XDECREF(data_object);
+    if (data_array == nullptr)
+    {
+        return nullptr;
+    }
+
+    const auto* data = reinterpret_cast<const float*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(data_array)));
+    const npy_intp point_count = PyArray_NDIM(reinterpret_cast<PyArrayObject*>(data_array)) == 2
+        ? PyArray_DIMS(reinterpret_cast<PyArrayObject*>(data_array))[0]
+        : 0;
+    npy_intp result_dims[1] = { std::max<npy_intp>(0, point_count - 1) };
+    PyObject* result = PyArray_SimpleNew(1, result_dims, NPY_FLOAT32);
+    if (result == nullptr)
+    {
+        Py_DECREF(data_array);
+        return nullptr;
+    }
+
+    auto* result_data = reinterpret_cast<float*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(result)));
+    for (npy_intp point_index = 0; point_index < point_count - 1; ++point_index)
+    {
+        const float dx = data[(point_index + 1) * 3] - data[point_index * 3];
+        const float dy = data[(point_index + 1) * 3 + 1] - data[point_index * 3 + 1];
+        const float dz = data[(point_index + 1) * 3 + 2] - data[point_index * 3 + 2];
+        result_data[point_index] = std::sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    Py_DECREF(data_array);
+    return result;
+}
+
+PyObject* layer_polygon_normals_internal(PyObject* polygon)
+{
+    PyObject* data_object = PyObject_GetAttrString(polygon, "data");
+    PyObject* data_array = data_object != nullptr ? PyArray_FROM_OTF(data_object, NPY_FLOAT32, NPY_ARRAY_IN_ARRAY) : nullptr;
+    Py_XDECREF(data_object);
+    if (data_array == nullptr)
+    {
+        return nullptr;
+    }
+
+    const auto* data = reinterpret_cast<const float*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(data_array)));
+    const npy_intp point_count = PyArray_NDIM(reinterpret_cast<PyArrayObject*>(data_array)) == 2
+        ? PyArray_DIMS(reinterpret_cast<PyArrayObject*>(data_array))[0]
+        : 0;
+    npy_intp result_dims[2] = { std::max<npy_intp>(0, point_count - 1), 3 };
+    PyObject* result = PyArray_SimpleNew(2, result_dims, NPY_FLOAT32);
+    if (result == nullptr)
+    {
+        Py_DECREF(data_array);
+        return nullptr;
+    }
+
+    auto* result_data = reinterpret_cast<float*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(result)));
+    for (npy_intp point_index = 0; point_index < point_count - 1; ++point_index)
+    {
+        const float dx = data[(point_index + 1) * 3] - data[point_index * 3];
+        const float dz = data[(point_index + 1) * 3 + 2] - data[point_index * 3 + 2];
+        const float length = std::sqrt(dx * dx + dz * dz);
+        const float nx = length > 0.0f ? -dz / length : 0.0f;
+        const float nz = length > 0.0f ? dx / length : 0.0f;
+        result_data[point_index * 3] = nx;
+        result_data[point_index * 3 + 1] = 0.0f;
+        result_data[point_index * 3 + 2] = nz;
+    }
+
+    Py_DECREF(data_array);
+    return result;
+}
+
 std::string join_labels(const std::set<std::string>& labels)
 {
     std::ostringstream output;
@@ -7557,6 +7719,334 @@ PyObject* start_backend_process_sliced_layers_job(PyObject*, PyObject* args)
     Py_RETURN_NONE;
 }
 
+PyObject* build_preview_layer_mesh_or_jumps_internal(PyObject* layer, bool make_mesh)
+{
+    PyObject* polygons_object = PyObject_GetAttrString(layer, "polygons");
+    PyObject* polygon_sequence = polygons_object != nullptr ? PySequence_Fast(polygons_object, "layer polygons must be a sequence") : nullptr;
+    Py_XDECREF(polygons_object);
+    if (polygon_sequence == nullptr)
+    {
+        return nullptr;
+    }
+
+    const Py_ssize_t polygon_count = PySequence_Fast_GET_SIZE(polygon_sequence);
+    npy_intp line_count = 0;
+    for (Py_ssize_t polygon_index = 0; polygon_index < polygon_count; ++polygon_index)
+    {
+        PyObject* polygon = PySequence_Fast_GET_ITEM(polygon_sequence, polygon_index);
+        PyObject* count_object = PyObject_GetAttrString(polygon, make_mesh ? "meshLineCount" : "jumpCount");
+        const long count = count_object != nullptr ? PyLong_AsLong(count_object) : 0;
+        Py_XDECREF(count_object);
+        if (PyErr_Occurred())
+        {
+            Py_DECREF(polygon_sequence);
+            return nullptr;
+        }
+        line_count += count;
+    }
+
+    npy_intp vertex_dims[2] = { line_count * 4, 3 };
+    npy_intp color_dims[2] = { line_count * 4, 4 };
+    npy_intp index_dims[2] = { line_count * 2, 3 };
+    PyObject* vertices = PyArray_SimpleNew(2, vertex_dims, NPY_FLOAT32);
+    PyObject* colors = PyArray_SimpleNew(2, color_dims, NPY_FLOAT32);
+    PyObject* indices = PyArray_SimpleNew(2, index_dims, NPY_INT32);
+    if (vertices == nullptr || colors == nullptr || indices == nullptr)
+    {
+        Py_XDECREF(vertices);
+        Py_XDECREF(colors);
+        Py_XDECREF(indices);
+        Py_DECREF(polygon_sequence);
+        return nullptr;
+    }
+
+    auto* vertices_data = reinterpret_cast<float*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(vertices)));
+    auto* colors_data = reinterpret_cast<float*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(colors)));
+    auto* indices_data = reinterpret_cast<int32_t*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(indices)));
+
+    npy_intp current_line = 0;
+    for (Py_ssize_t polygon_index = 0; polygon_index < polygon_count; ++polygon_index)
+    {
+        PyObject* polygon = PySequence_Fast_GET_ITEM(polygon_sequence, polygon_index);
+        PyObject* data_object = PyObject_GetAttrString(polygon, "data");
+        PyObject* types_object = PyObject_GetAttrString(polygon, "types");
+        PyObject* widths_object = PyObject_GetAttrString(polygon, "lineWidths");
+        PyObject* jump_mask_object = PyObject_GetAttrString(polygon, "jumpMask");
+        PyObject* color_map_object = PyObject_GetAttrString(polygon, "_color_map");
+        PyObject* infill_skin_map_object = PyObject_GetAttrString(polygon, "_is_infill_or_skin_type_map");
+        PyObject* data_array = data_object != nullptr ? PyArray_FROM_OTF(data_object, NPY_FLOAT32, NPY_ARRAY_IN_ARRAY) : nullptr;
+        PyObject* types_array = types_object != nullptr ? PyArray_FROM_OTF(types_object, NPY_INT32, NPY_ARRAY_IN_ARRAY) : nullptr;
+        PyObject* widths_array = widths_object != nullptr ? PyArray_FROM_OTF(widths_object, NPY_FLOAT32, NPY_ARRAY_IN_ARRAY) : nullptr;
+        PyObject* jump_mask_array = jump_mask_object != nullptr ? PyArray_FROM_OTF(jump_mask_object, NPY_BOOL, NPY_ARRAY_IN_ARRAY) : nullptr;
+        PyObject* color_map_array = color_map_object != nullptr ? PyArray_FROM_OTF(color_map_object, NPY_FLOAT32, NPY_ARRAY_IN_ARRAY) : nullptr;
+        PyObject* infill_skin_map_array = infill_skin_map_object != nullptr ? PyArray_FROM_OTF(infill_skin_map_object, NPY_BOOL, NPY_ARRAY_IN_ARRAY) : nullptr;
+        Py_XDECREF(data_object);
+        Py_XDECREF(types_object);
+        Py_XDECREF(widths_object);
+        Py_XDECREF(jump_mask_object);
+        Py_XDECREF(color_map_object);
+        Py_XDECREF(infill_skin_map_object);
+        if (data_array == nullptr || types_array == nullptr || widths_array == nullptr ||
+            jump_mask_array == nullptr || color_map_array == nullptr || infill_skin_map_array == nullptr)
+        {
+            Py_XDECREF(data_array);
+            Py_XDECREF(types_array);
+            Py_XDECREF(widths_array);
+            Py_XDECREF(jump_mask_array);
+            Py_XDECREF(color_map_array);
+            Py_XDECREF(infill_skin_map_array);
+            Py_DECREF(vertices);
+            Py_DECREF(colors);
+            Py_DECREF(indices);
+            Py_DECREF(polygon_sequence);
+            return nullptr;
+        }
+
+        const auto* point_data = reinterpret_cast<const float*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(data_array)));
+        const auto* type_data = reinterpret_cast<const int32_t*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(types_array)));
+        const auto* width_data = reinterpret_cast<const float*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(widths_array)));
+        const auto* jump_mask_data = reinterpret_cast<const npy_bool*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(jump_mask_array)));
+        const auto* color_map_data = reinterpret_cast<const float*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(color_map_array)));
+        const auto* infill_skin_map_data = reinterpret_cast<const npy_bool*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(infill_skin_map_array)));
+        const npy_intp type_count = PyArray_SIZE(reinterpret_cast<PyArrayObject*>(types_array));
+
+        for (npy_intp type_index = 0; type_index < type_count; ++type_index)
+        {
+            const bool is_jump = jump_mask_data[type_index] != 0;
+            if ((make_mesh && is_jump) || (!make_mesh && !is_jump))
+            {
+                continue;
+            }
+
+            const int line_type = type_data[type_index];
+            const float line_width = width_data[type_index];
+            const float* start_point = point_data + type_index * 3;
+            const float* end_point = point_data + (type_index + 1) * 3;
+            const float dx = end_point[0] - start_point[0];
+            const float dz = end_point[2] - start_point[2];
+            const float length = std::sqrt(dx * dx + dz * dz);
+            const float nx = length > 0.0f ? (-dz / length) * (line_width / 2.0f) : 0.0f;
+            const float nz = length > 0.0f ? (dx / length) * (line_width / 2.0f) : 0.0f;
+            float start_y = start_point[1];
+            float end_y = end_point[1];
+            if (make_mesh)
+            {
+                if (line_type >= 0 && static_cast<npy_intp>(line_type) < PyArray_SIZE(reinterpret_cast<PyArrayObject*>(infill_skin_map_array)) &&
+                    infill_skin_map_data[line_type] != 0)
+                {
+                    start_y -= 0.01f;
+                    end_y -= 0.01f;
+                }
+            }
+            else
+            {
+                start_y += 0.01f;
+                end_y += 0.01f;
+            }
+
+            const npy_intp vertex_offset = current_line * 4;
+            vertices_data[(vertex_offset + 0) * 3] = start_point[0] - nx;
+            vertices_data[(vertex_offset + 0) * 3 + 1] = start_y;
+            vertices_data[(vertex_offset + 0) * 3 + 2] = start_point[2] - nz;
+            vertices_data[(vertex_offset + 1) * 3] = end_point[0] - nx;
+            vertices_data[(vertex_offset + 1) * 3 + 1] = end_y;
+            vertices_data[(vertex_offset + 1) * 3 + 2] = end_point[2] - nz;
+            vertices_data[(vertex_offset + 2) * 3] = start_point[0] + nx;
+            vertices_data[(vertex_offset + 2) * 3 + 1] = start_y;
+            vertices_data[(vertex_offset + 2) * 3 + 2] = start_point[2] + nz;
+            vertices_data[(vertex_offset + 3) * 3] = end_point[0] + nx;
+            vertices_data[(vertex_offset + 3) * 3 + 1] = end_y;
+            vertices_data[(vertex_offset + 3) * 3 + 2] = end_point[2] + nz;
+
+            const float* color = color_map_data + line_type * 4;
+            for (int vertex_index = 0; vertex_index < 4; ++vertex_index)
+            {
+                std::memcpy(colors_data + (vertex_offset + vertex_index) * 4, color, sizeof(float) * 4);
+            }
+
+            const npy_intp index_offset = current_line * 2;
+            indices_data[(index_offset + 0) * 3] = static_cast<int32_t>(vertex_offset + 0);
+            indices_data[(index_offset + 0) * 3 + 1] = static_cast<int32_t>(vertex_offset + 3);
+            indices_data[(index_offset + 0) * 3 + 2] = static_cast<int32_t>(vertex_offset + 2);
+            indices_data[(index_offset + 1) * 3] = static_cast<int32_t>(vertex_offset + 0);
+            indices_data[(index_offset + 1) * 3 + 1] = static_cast<int32_t>(vertex_offset + 1);
+            indices_data[(index_offset + 1) * 3 + 2] = static_cast<int32_t>(vertex_offset + 3);
+            ++current_line;
+        }
+
+        Py_DECREF(data_array);
+        Py_DECREF(types_array);
+        Py_DECREF(widths_array);
+        Py_DECREF(jump_mask_array);
+        Py_DECREF(color_map_array);
+        Py_DECREF(infill_skin_map_array);
+    }
+
+    Py_DECREF(polygon_sequence);
+    PyObject* mesh = build_mesh_data_object(vertices, colors, indices);
+    Py_DECREF(vertices);
+    Py_DECREF(colors);
+    Py_DECREF(indices);
+    return mesh;
+}
+
+PyObject* layer_polygon_build_cache(PyObject*, PyObject* args)
+{
+    PyObject* polygon = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_polygon_build_cache", &polygon))
+    {
+        return nullptr;
+    }
+    if (layer_polygon_build_cache_internal(polygon) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* layer_polygon_line_lengths(PyObject*, PyObject* args)
+{
+    PyObject* polygon = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_polygon_line_lengths", &polygon))
+    {
+        return nullptr;
+    }
+    return layer_polygon_line_lengths_internal(polygon);
+}
+
+PyObject* layer_polygon_get_normals(PyObject*, PyObject* args)
+{
+    PyObject* polygon = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_polygon_get_normals", &polygon))
+    {
+        return nullptr;
+    }
+    return layer_polygon_normals_internal(polygon);
+}
+
+PyObject* layer_line_mesh_vertex_count(PyObject*, PyObject* args)
+{
+    PyObject* layer = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_line_mesh_vertex_count", &layer))
+    {
+        return nullptr;
+    }
+
+    PyObject* polygons_object = PyObject_GetAttrString(layer, "polygons");
+    PyObject* polygon_sequence = polygons_object != nullptr ? PySequence_Fast(polygons_object, "layer polygons must be a sequence") : nullptr;
+    Py_XDECREF(polygons_object);
+    if (polygon_sequence == nullptr)
+    {
+        return nullptr;
+    }
+
+    long total = 0;
+    const Py_ssize_t polygon_count = PySequence_Fast_GET_SIZE(polygon_sequence);
+    for (Py_ssize_t polygon_index = 0; polygon_index < polygon_count; ++polygon_index)
+    {
+        PyObject* polygon = PySequence_Fast_GET_ITEM(polygon_sequence, polygon_index);
+        PyObject* begin_object = PyObject_GetAttrString(polygon, "_vertex_begin");
+        PyObject* end_object = PyObject_GetAttrString(polygon, "_vertex_end");
+        if (begin_object != nullptr && end_object != nullptr && PyLong_Check(begin_object) != 0 && PyLong_Check(end_object) != 0)
+        {
+            const long begin = PyLong_AsLong(begin_object);
+            const long end = PyLong_AsLong(end_object);
+            Py_DECREF(begin_object);
+            Py_DECREF(end_object);
+            if (PyErr_Occurred())
+            {
+                Py_DECREF(polygon_sequence);
+                return nullptr;
+            }
+            total += end - begin;
+            continue;
+        }
+        PyErr_Clear();
+        Py_XDECREF(begin_object);
+        Py_XDECREF(end_object);
+
+        PyObject* count_object = PyObject_CallMethod(polygon, "lineMeshVertexCount", nullptr);
+        const long count = count_object != nullptr ? PyLong_AsLong(count_object) : 0;
+        Py_XDECREF(count_object);
+        if (PyErr_Occurred())
+        {
+            Py_DECREF(polygon_sequence);
+            return nullptr;
+        }
+        total += count;
+    }
+
+    Py_DECREF(polygon_sequence);
+    return PyLong_FromLong(total);
+}
+
+PyObject* layer_line_mesh_element_count(PyObject*, PyObject* args)
+{
+    PyObject* layer = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_line_mesh_element_count", &layer))
+    {
+        return nullptr;
+    }
+
+    PyObject* polygons_object = PyObject_GetAttrString(layer, "polygons");
+    PyObject* polygon_sequence = polygons_object != nullptr ? PySequence_Fast(polygons_object, "layer polygons must be a sequence") : nullptr;
+    Py_XDECREF(polygons_object);
+    if (polygon_sequence == nullptr)
+    {
+        return nullptr;
+    }
+
+    long total = 0;
+    const Py_ssize_t polygon_count = PySequence_Fast_GET_SIZE(polygon_sequence);
+    for (Py_ssize_t polygon_index = 0; polygon_index < polygon_count; ++polygon_index)
+    {
+        PyObject* polygon = PySequence_Fast_GET_ITEM(polygon_sequence, polygon_index);
+        PyObject* begin_object = PyObject_GetAttrString(polygon, "_index_begin");
+        PyObject* end_object = PyObject_GetAttrString(polygon, "_index_end");
+        if (begin_object != nullptr && end_object != nullptr && PyLong_Check(begin_object) != 0 && PyLong_Check(end_object) != 0)
+        {
+            const long begin = PyLong_AsLong(begin_object);
+            const long end = PyLong_AsLong(end_object);
+            Py_DECREF(begin_object);
+            Py_DECREF(end_object);
+            if (PyErr_Occurred())
+            {
+                Py_DECREF(polygon_sequence);
+                return nullptr;
+            }
+            total += end - begin;
+            continue;
+        }
+        PyErr_Clear();
+        Py_XDECREF(begin_object);
+        Py_XDECREF(end_object);
+
+        PyObject* count_object = PyObject_CallMethod(polygon, "lineMeshElementCount", nullptr);
+        const long count = count_object != nullptr ? PyLong_AsLong(count_object) : 0;
+        Py_XDECREF(count_object);
+        if (PyErr_Occurred())
+        {
+            Py_DECREF(polygon_sequence);
+            return nullptr;
+        }
+        total += count;
+    }
+
+    Py_DECREF(polygon_sequence);
+    return PyLong_FromLong(total);
+}
+
+PyObject* build_preview_layer_mesh_or_jumps(PyObject*, PyObject* args)
+{
+    PyObject* layer = nullptr;
+    int make_mesh = 0;
+    if (!PyArg_ParseTuple(args, "Op:build_preview_layer_mesh_or_jumps", &layer, &make_mesh))
+    {
+        return nullptr;
+    }
+    return build_preview_layer_mesh_or_jumps_internal(layer, make_mesh != 0);
+}
+
 PyObject* build_layer_data(PyObject*, PyObject* args)
 {
     PyObject* builder = nullptr;
@@ -7727,6 +8217,785 @@ PyObject* backend_on_process_layers_finished(PyObject*, PyObject* args)
         return nullptr;
     }
     Py_DECREF(invoke_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_start_plugins(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_start_plugins", &backend))
+    {
+        return nullptr;
+    }
+
+    PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* app = app_class != nullptr ? PyObject_CallMethod(app_class, "getInstance", nullptr) : nullptr;
+    PyObject* backend_plugins = app != nullptr ? PyObject_CallMethod(app, "getBackendPlugins", nullptr) : nullptr;
+    Py_XDECREF(app_class);
+    Py_XDECREF(app);
+    if (backend_plugins == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* stop_result = PyObject_CallMethod(backend, "stopPlugins", nullptr);
+    if (stop_result == nullptr)
+    {
+        Py_DECREF(backend_plugins);
+        return nullptr;
+    }
+    Py_DECREF(stop_result);
+
+    PyObject* plugin_sequence = PySequence_Fast(backend_plugins, "backend plugins must be a sequence");
+    Py_DECREF(backend_plugins);
+    if (plugin_sequence == nullptr)
+    {
+        return nullptr;
+    }
+
+    const Py_ssize_t plugin_count = PySequence_Fast_GET_SIZE(plugin_sequence);
+    for (Py_ssize_t plugin_index = 0; plugin_index < plugin_count; ++plugin_index)
+    {
+        PyObject* backend_plugin = PySequence_Fast_GET_ITEM(plugin_sequence, plugin_index);
+        PyObject* port_object = PyObject_CallMethod(backend_plugin, "getPort", nullptr);
+        const long port = port_object != nullptr ? PyLong_AsLong(port_object) : 0;
+        Py_XDECREF(port_object);
+        if (port < 1)
+        {
+            PyObject* set_port_result = PyObject_CallMethod(backend_plugin, "setAvailablePort", nullptr);
+            if (set_port_result == nullptr)
+            {
+                Py_DECREF(plugin_sequence);
+                return nullptr;
+            }
+            Py_DECREF(set_port_result);
+        }
+        PyObject* start_result = PyObject_CallMethod(backend_plugin, "start", nullptr);
+        if (start_result == nullptr)
+        {
+            Py_DECREF(plugin_sequence);
+            return nullptr;
+        }
+        Py_DECREF(start_result);
+    }
+
+    Py_DECREF(plugin_sequence);
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_stop_plugins(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_stop_plugins", &backend))
+    {
+        return nullptr;
+    }
+
+    PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* app = app_class != nullptr ? PyObject_CallMethod(app_class, "getInstance", nullptr) : nullptr;
+    PyObject* backend_plugins = app != nullptr ? PyObject_CallMethod(app, "getBackendPlugins", nullptr) : nullptr;
+    Py_XDECREF(app_class);
+    Py_XDECREF(app);
+    if (backend_plugins == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* plugin_sequence = PySequence_Fast(backend_plugins, "backend plugins must be a sequence");
+    Py_DECREF(backend_plugins);
+    if (plugin_sequence == nullptr)
+    {
+        return nullptr;
+    }
+
+    const Py_ssize_t plugin_count = PySequence_Fast_GET_SIZE(plugin_sequence);
+    for (Py_ssize_t plugin_index = 0; plugin_index < plugin_count; ++plugin_index)
+    {
+        PyObject* backend_plugin = PySequence_Fast_GET_ITEM(plugin_sequence, plugin_index);
+        PyObject* is_running_object = PyObject_CallMethod(backend_plugin, "isRunning", nullptr);
+        const int is_running = is_running_object != nullptr ? PyObject_IsTrue(is_running_object) : 0;
+        Py_XDECREF(is_running_object);
+        if (is_running < 0)
+        {
+            Py_DECREF(plugin_sequence);
+            return nullptr;
+        }
+        if (is_running != 0)
+        {
+            PyObject* stop_result = PyObject_CallMethod(backend_plugin, "stop", nullptr);
+            if (stop_result == nullptr)
+            {
+                Py_DECREF(plugin_sequence);
+                return nullptr;
+            }
+            Py_DECREF(stop_result);
+        }
+    }
+
+    Py_DECREF(plugin_sequence);
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_terminate(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_terminate", &backend))
+    {
+        return nullptr;
+    }
+
+    if (PyObject_SetAttrString(backend, "_slicing", Py_False) != 0)
+    {
+        return nullptr;
+    }
+
+    PyObject* empty_layers = PyList_New(0);
+    if (empty_layers == nullptr || PyObject_SetAttrString(backend, "_stored_layer_data", empty_layers) != 0)
+    {
+        Py_XDECREF(empty_layers);
+        return nullptr;
+    }
+    Py_DECREF(empty_layers);
+
+    PyObject* optimized_layers = PyObject_GetAttrString(backend, "_stored_optimized_layer_data");
+    PyObject* start_slice_job_build_plate = PyObject_GetAttrString(backend, "_start_slice_job_build_plate");
+    if (optimized_layers == nullptr || start_slice_job_build_plate == nullptr)
+    {
+        Py_XDECREF(optimized_layers);
+        Py_XDECREF(start_slice_job_build_plate);
+        return nullptr;
+    }
+    if (PyDict_Check(optimized_layers) != 0 && PyDict_Contains(optimized_layers, start_slice_job_build_plate) == 1)
+    {
+        PyDict_DelItem(optimized_layers, start_slice_job_build_plate);
+    }
+    Py_DECREF(optimized_layers);
+
+    PyObject* start_slice_job = PyObject_GetAttrString(backend, "_start_slice_job");
+    if (start_slice_job == nullptr)
+    {
+        Py_DECREF(start_slice_job_build_plate);
+        return nullptr;
+    }
+    if (start_slice_job != Py_None)
+    {
+        PyObject* cancel_result = PyObject_CallMethod(start_slice_job, "cancel", nullptr);
+        if (cancel_result == nullptr)
+        {
+            Py_DECREF(start_slice_job);
+            Py_DECREF(start_slice_job_build_plate);
+            return nullptr;
+        }
+        Py_DECREF(cancel_result);
+    }
+    Py_DECREF(start_slice_job);
+    Py_DECREF(start_slice_job_build_plate);
+
+    PyObject* stop_plugins_result = PyObject_CallMethod(backend, "stopPlugins", nullptr);
+    if (stop_plugins_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(stop_plugins_result);
+
+    PyObject* slicing_cancelled = PyObject_GetAttrString(backend, "slicingCancelled");
+    PyObject* processing_progress = PyObject_GetAttrString(backend, "processingProgress");
+    PyObject* cancel_emit = slicing_cancelled != nullptr ? PyObject_CallMethod(slicing_cancelled, "emit", nullptr) : nullptr;
+    PyObject* progress_emit = processing_progress != nullptr ? PyObject_CallMethod(processing_progress, "emit", "i", 0) : nullptr;
+    Py_XDECREF(slicing_cancelled);
+    Py_XDECREF(processing_progress);
+    if (cancel_emit == nullptr || progress_emit == nullptr)
+    {
+        Py_XDECREF(cancel_emit);
+        Py_XDECREF(progress_emit);
+        return nullptr;
+    }
+    Py_DECREF(cancel_emit);
+    Py_DECREF(progress_emit);
+
+    PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* app = app_class != nullptr ? PyObject_CallMethod(app_class, "getInstance", nullptr) : nullptr;
+    Py_XDECREF(app_class);
+    if (app == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* external_backend_result = PyObject_CallMethod(app, "getUseExternalBackend", nullptr);
+    const int use_external_backend = external_backend_result != nullptr ? PyObject_IsTrue(external_backend_result) : -1;
+    Py_XDECREF(external_backend_result);
+    Py_DECREF(app);
+    if (use_external_backend < 0)
+    {
+        return nullptr;
+    }
+    if (use_external_backend != 0)
+    {
+        Py_RETURN_NONE;
+    }
+
+    PyObject* process = PyObject_GetAttrString(backend, "_process");
+    if (process == nullptr)
+    {
+        return nullptr;
+    }
+    if (process != Py_None)
+    {
+        PyObject* terminate_result = PyObject_CallMethod(process, "terminate", nullptr);
+        if (terminate_result != nullptr)
+        {
+            Py_DECREF(terminate_result);
+            PyObject* wait_result = PyObject_CallMethod(process, "wait", nullptr);
+            if (wait_result == nullptr)
+            {
+                PyErr_Clear();
+                Py_DECREF(process);
+                Py_RETURN_NONE;
+            }
+            Py_DECREF(wait_result);
+            if (PyObject_SetAttrString(backend, "_process", Py_None) != 0)
+            {
+                Py_DECREF(process);
+                return nullptr;
+            }
+        }
+        else
+        {
+            PyErr_Clear();
+        }
+    }
+    Py_DECREF(process);
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_on_tool_operation_started(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_on_tool_operation_started", &backend))
+    {
+        return nullptr;
+    }
+
+    if (PyObject_SetAttrString(backend, "_tool_active", Py_True) != 0)
+    {
+        return nullptr;
+    }
+    PyObject* disable_timer_result = PyObject_CallMethod(backend, "disableTimer", nullptr);
+    if (disable_timer_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(disable_timer_result);
+
+    PyObject* engine_is_fresh = PyObject_GetAttrString(backend, "_engine_is_fresh");
+    const int is_fresh = engine_is_fresh != nullptr ? PyObject_IsTrue(engine_is_fresh) : -1;
+    Py_XDECREF(engine_is_fresh);
+    if (is_fresh < 0)
+    {
+        return nullptr;
+    }
+    if (is_fresh == 0)
+    {
+        PyObject* terminate_result = PyObject_CallMethod(backend, "_terminate", nullptr);
+        PyObject* create_socket_result = terminate_result != nullptr ? PyObject_CallMethod(backend, "_createSocket", nullptr) : nullptr;
+        Py_XDECREF(terminate_result);
+        if (create_socket_result == nullptr)
+        {
+            return nullptr;
+        }
+        Py_DECREF(create_socket_result);
+    }
+
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_on_tool_operation_stopped(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_on_tool_operation_stopped", &backend))
+    {
+        return nullptr;
+    }
+
+    if (PyObject_SetAttrString(backend, "_tool_active", Py_False) != 0)
+    {
+        return nullptr;
+    }
+    PyObject* determine_result = PyObject_CallMethod(backend, "determineAutoSlicing", nullptr);
+    if (determine_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(determine_result);
+
+    PyObject* postponed_sources = PyObject_GetAttrString(backend, "_postponed_scene_change_sources");
+    if (postponed_sources == nullptr)
+    {
+        return nullptr;
+    }
+    while (PyList_GET_SIZE(postponed_sources) > 0)
+    {
+        PyObject* source = PyList_GetItem(postponed_sources, 0);
+        Py_INCREF(source);
+        if (PySequence_DelItem(postponed_sources, 0) != 0)
+        {
+            Py_DECREF(source);
+            Py_DECREF(postponed_sources);
+            return nullptr;
+        }
+        PyObject* scene_change_result = PyObject_CallMethod(backend, "_onSceneChanged", "O", source);
+        Py_DECREF(source);
+        if (scene_change_result == nullptr)
+        {
+            Py_DECREF(postponed_sources);
+            return nullptr;
+        }
+        Py_DECREF(scene_change_result);
+    }
+    Py_DECREF(postponed_sources);
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_on_quit(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_on_quit", &backend))
+    {
+        return nullptr;
+    }
+
+    PyObject* restart_object = PyObject_GetAttrString(backend, "_restart");
+    const int restart = restart_object != nullptr ? PyObject_IsTrue(restart_object) : -1;
+    Py_XDECREF(restart_object);
+    if (restart < 0)
+    {
+        return nullptr;
+    }
+    if (restart != 0)
+    {
+        Py_RETURN_NONE;
+    }
+
+    PyObject* process = PyObject_GetAttrString(backend, "_process");
+    if (process == nullptr)
+    {
+        return nullptr;
+    }
+    if (process == Py_None)
+    {
+        Py_DECREF(process);
+        Py_RETURN_NONE;
+    }
+
+    PyObject* return_code_object = PyObject_CallMethod(process, "wait", nullptr);
+    if (return_code_object == nullptr)
+    {
+        Py_DECREF(process);
+        return nullptr;
+    }
+    const long return_code = PyLong_AsLong(return_code_object);
+    Py_DECREF(return_code_object);
+    if (PyErr_Occurred())
+    {
+        Py_DECREF(process);
+        return nullptr;
+    }
+
+    if (return_code != 0)
+    {
+        PyObject* slicing_error_message = PyObject_GetAttrString(backend, "_slicing_error_message");
+        PyObject* show_result = slicing_error_message != nullptr ? PyObject_CallMethod(slicing_error_message, "show", nullptr) : nullptr;
+        Py_XDECREF(slicing_error_message);
+        if (show_result == nullptr)
+        {
+            Py_DECREF(process);
+            return nullptr;
+        }
+        Py_DECREF(show_result);
+
+        PyObject* backend_state = import_attr("UM.Backend.Backend", "BackendState");
+        PyObject* error_state = backend_state != nullptr ? PyObject_GetAttrString(backend_state, "Error") : nullptr;
+        PyObject* set_state_result = error_state != nullptr ? PyObject_CallMethod(backend, "setState", "O", error_state) : nullptr;
+        Py_XDECREF(backend_state);
+        Py_XDECREF(error_state);
+        if (set_state_result == nullptr)
+        {
+            Py_DECREF(process);
+            return nullptr;
+        }
+        Py_DECREF(set_state_result);
+
+        PyObject* stop_slicing_result = PyObject_CallMethod(backend, "stopSlicing", nullptr);
+        if (stop_slicing_result == nullptr)
+        {
+            Py_DECREF(process);
+            return nullptr;
+        }
+        Py_DECREF(stop_slicing_result);
+    }
+    else
+    {
+        PyObject* stop_plugins_result = PyObject_CallMethod(backend, "stopPlugins", nullptr);
+        if (stop_plugins_result == nullptr)
+        {
+            Py_DECREF(process);
+            return nullptr;
+        }
+        Py_DECREF(stop_plugins_result);
+    }
+
+    Py_DECREF(process);
+    if (PyObject_SetAttrString(backend, "_process", Py_None) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_on_global_stack_changed(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_on_global_stack_changed", &backend))
+    {
+        return nullptr;
+    }
+
+    PyObject* on_setting_changed = PyObject_GetAttrString(backend, "_onSettingChanged");
+    PyObject* on_changed = PyObject_GetAttrString(backend, "_onChanged");
+    PyObject* global_container_stack = PyObject_GetAttrString(backend, "_global_container_stack");
+    if (on_setting_changed == nullptr || on_changed == nullptr || global_container_stack == nullptr)
+    {
+        Py_XDECREF(on_setting_changed);
+        Py_XDECREF(on_changed);
+        Py_XDECREF(global_container_stack);
+        return nullptr;
+    }
+
+    if (global_container_stack != Py_None)
+    {
+        PyObject* property_changed = PyObject_GetAttrString(global_container_stack, "propertyChanged");
+        PyObject* containers_changed = PyObject_GetAttrString(global_container_stack, "containersChanged");
+        PyObject* disconnect_property_result = property_changed != nullptr ? PyObject_CallMethod(property_changed, "disconnect", "O", on_setting_changed) : nullptr;
+        PyObject* disconnect_containers_result = containers_changed != nullptr ? PyObject_CallMethod(containers_changed, "disconnect", "O", on_changed) : nullptr;
+        Py_XDECREF(property_changed);
+        Py_XDECREF(containers_changed);
+        if (disconnect_property_result == nullptr || disconnect_containers_result == nullptr)
+        {
+            Py_XDECREF(disconnect_property_result);
+            Py_XDECREF(disconnect_containers_result);
+            Py_DECREF(on_setting_changed);
+            Py_DECREF(on_changed);
+            Py_DECREF(global_container_stack);
+            return nullptr;
+        }
+        Py_DECREF(disconnect_property_result);
+        Py_DECREF(disconnect_containers_result);
+
+        PyObject* extruder_list = PyObject_GetAttrString(global_container_stack, "extruderList");
+        PyObject* extruder_sequence = extruder_list != nullptr ? PySequence_Fast(extruder_list, "extruderList must be a sequence") : nullptr;
+        Py_XDECREF(extruder_list);
+        if (extruder_sequence == nullptr)
+        {
+            Py_DECREF(on_setting_changed);
+            Py_DECREF(on_changed);
+            Py_DECREF(global_container_stack);
+            return nullptr;
+        }
+        const Py_ssize_t extruder_count = PySequence_Fast_GET_SIZE(extruder_sequence);
+        for (Py_ssize_t extruder_index = 0; extruder_index < extruder_count; ++extruder_index)
+        {
+            PyObject* extruder = PySequence_Fast_GET_ITEM(extruder_sequence, extruder_index);
+            PyObject* property_changed = PyObject_GetAttrString(extruder, "propertyChanged");
+            PyObject* containers_changed = PyObject_GetAttrString(extruder, "containersChanged");
+            PyObject* disconnect_property_result = property_changed != nullptr ? PyObject_CallMethod(property_changed, "disconnect", "O", on_setting_changed) : nullptr;
+            PyObject* disconnect_containers_result = containers_changed != nullptr ? PyObject_CallMethod(containers_changed, "disconnect", "O", on_changed) : nullptr;
+            Py_XDECREF(property_changed);
+            Py_XDECREF(containers_changed);
+            if (disconnect_property_result == nullptr || disconnect_containers_result == nullptr)
+            {
+                Py_XDECREF(disconnect_property_result);
+                Py_XDECREF(disconnect_containers_result);
+                Py_DECREF(extruder_sequence);
+                Py_DECREF(on_setting_changed);
+                Py_DECREF(on_changed);
+                Py_DECREF(global_container_stack);
+                return nullptr;
+            }
+            Py_DECREF(disconnect_property_result);
+            Py_DECREF(disconnect_containers_result);
+        }
+        Py_DECREF(extruder_sequence);
+    }
+    Py_DECREF(global_container_stack);
+
+    PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* app = app_class != nullptr ? PyObject_CallMethod(app_class, "getInstance", nullptr) : nullptr;
+    PyObject* machine_manager = app != nullptr ? PyObject_CallMethod(app, "getMachineManager", nullptr) : nullptr;
+    PyObject* active_machine = machine_manager != nullptr ? PyObject_GetAttrString(machine_manager, "activeMachine") : nullptr;
+    Py_XDECREF(app_class);
+    Py_XDECREF(app);
+    Py_XDECREF(machine_manager);
+    if (active_machine == nullptr)
+    {
+        Py_DECREF(on_setting_changed);
+        Py_DECREF(on_changed);
+        return nullptr;
+    }
+    if (PyObject_SetAttrString(backend, "_global_container_stack", active_machine) != 0)
+    {
+        Py_DECREF(active_machine);
+        Py_DECREF(on_setting_changed);
+        Py_DECREF(on_changed);
+        return nullptr;
+    }
+
+    if (active_machine != Py_None)
+    {
+        PyObject* property_changed = PyObject_GetAttrString(active_machine, "propertyChanged");
+        PyObject* containers_changed = PyObject_GetAttrString(active_machine, "containersChanged");
+        PyObject* connect_property_result = property_changed != nullptr ? PyObject_CallMethod(property_changed, "connect", "O", on_setting_changed) : nullptr;
+        PyObject* connect_containers_result = containers_changed != nullptr ? PyObject_CallMethod(containers_changed, "connect", "O", on_changed) : nullptr;
+        Py_XDECREF(property_changed);
+        Py_XDECREF(containers_changed);
+        if (connect_property_result == nullptr || connect_containers_result == nullptr)
+        {
+            Py_XDECREF(connect_property_result);
+            Py_XDECREF(connect_containers_result);
+            Py_DECREF(active_machine);
+            Py_DECREF(on_setting_changed);
+            Py_DECREF(on_changed);
+            return nullptr;
+        }
+        Py_DECREF(connect_property_result);
+        Py_DECREF(connect_containers_result);
+
+        PyObject* extruder_list = PyObject_GetAttrString(active_machine, "extruderList");
+        PyObject* extruder_sequence = extruder_list != nullptr ? PySequence_Fast(extruder_list, "extruderList must be a sequence") : nullptr;
+        Py_XDECREF(extruder_list);
+        if (extruder_sequence == nullptr)
+        {
+            Py_DECREF(active_machine);
+            Py_DECREF(on_setting_changed);
+            Py_DECREF(on_changed);
+            return nullptr;
+        }
+        const Py_ssize_t extruder_count = PySequence_Fast_GET_SIZE(extruder_sequence);
+        for (Py_ssize_t extruder_index = 0; extruder_index < extruder_count; ++extruder_index)
+        {
+            PyObject* extruder = PySequence_Fast_GET_ITEM(extruder_sequence, extruder_index);
+            PyObject* property_changed = PyObject_GetAttrString(extruder, "propertyChanged");
+            PyObject* containers_changed = PyObject_GetAttrString(extruder, "containersChanged");
+            PyObject* connect_property_result = property_changed != nullptr ? PyObject_CallMethod(property_changed, "connect", "O", on_setting_changed) : nullptr;
+            PyObject* connect_containers_result = containers_changed != nullptr ? PyObject_CallMethod(containers_changed, "connect", "O", on_changed) : nullptr;
+            Py_XDECREF(property_changed);
+            Py_XDECREF(containers_changed);
+            if (connect_property_result == nullptr || connect_containers_result == nullptr)
+            {
+                Py_XDECREF(connect_property_result);
+                Py_XDECREF(connect_containers_result);
+                Py_DECREF(extruder_sequence);
+                Py_DECREF(active_machine);
+                Py_DECREF(on_setting_changed);
+                Py_DECREF(on_changed);
+                return nullptr;
+            }
+            Py_DECREF(connect_property_result);
+            Py_DECREF(connect_containers_result);
+        }
+        Py_DECREF(extruder_sequence);
+
+        PyObject* changed_result = PyObject_CallNoArgs(on_changed);
+        if (changed_result == nullptr)
+        {
+            Py_DECREF(active_machine);
+            Py_DECREF(on_setting_changed);
+            Py_DECREF(on_changed);
+            return nullptr;
+        }
+        Py_DECREF(changed_result);
+    }
+
+    Py_DECREF(active_machine);
+    Py_DECREF(on_setting_changed);
+    Py_DECREF(on_changed);
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_enable_timer(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_enable_timer", &backend))
+    {
+        return nullptr;
+    }
+
+    PyObject* use_timer = PyObject_GetAttrString(backend, "_use_timer");
+    const int timer_enabled = use_timer != nullptr ? PyObject_IsTrue(use_timer) : -1;
+    Py_XDECREF(use_timer);
+    if (timer_enabled < 0)
+    {
+        return nullptr;
+    }
+    if (timer_enabled == 0)
+    {
+        PyObject* change_timer = PyObject_GetAttrString(backend, "_change_timer");
+        PyObject* timeout = change_timer != nullptr ? PyObject_GetAttrString(change_timer, "timeout") : nullptr;
+        PyObject* slice_method = PyObject_GetAttrString(backend, "slice");
+        PyObject* connect_result = timeout != nullptr && slice_method != nullptr ? PyObject_CallMethod(timeout, "connect", "O", slice_method) : nullptr;
+        Py_XDECREF(change_timer);
+        Py_XDECREF(timeout);
+        Py_XDECREF(slice_method);
+        if (connect_result == nullptr)
+        {
+            return nullptr;
+        }
+        Py_DECREF(connect_result);
+        if (PyObject_SetAttrString(backend, "_use_timer", Py_True) != 0)
+        {
+            return nullptr;
+        }
+    }
+
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_disable_timer(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_disable_timer", &backend))
+    {
+        return nullptr;
+    }
+
+    PyObject* use_timer = PyObject_GetAttrString(backend, "_use_timer");
+    const int timer_enabled = use_timer != nullptr ? PyObject_IsTrue(use_timer) : -1;
+    Py_XDECREF(use_timer);
+    if (timer_enabled < 0)
+    {
+        return nullptr;
+    }
+    if (timer_enabled != 0)
+    {
+        if (PyObject_SetAttrString(backend, "_use_timer", Py_False) != 0)
+        {
+            return nullptr;
+        }
+        PyObject* change_timer = PyObject_GetAttrString(backend, "_change_timer");
+        PyObject* timeout = change_timer != nullptr ? PyObject_GetAttrString(change_timer, "timeout") : nullptr;
+        PyObject* slice_method = PyObject_GetAttrString(backend, "slice");
+        PyObject* disconnect_result = timeout != nullptr && slice_method != nullptr ? PyObject_CallMethod(timeout, "disconnect", "O", slice_method) : nullptr;
+        Py_XDECREF(change_timer);
+        Py_XDECREF(timeout);
+        Py_XDECREF(slice_method);
+        if (disconnect_result == nullptr)
+        {
+            return nullptr;
+        }
+        Py_DECREF(disconnect_result);
+    }
+
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_on_preferences_changed(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    const char* preference = nullptr;
+    if (!PyArg_ParseTuple(args, "Os:backend_on_preferences_changed", &backend, &preference))
+    {
+        return nullptr;
+    }
+
+    const std::string preference_name(preference);
+    if (preference_name != "general/auto_slice" &&
+        preference_name != "info/send_engine_crash" &&
+        preference_name != "info/anonymous_engine_crash_report")
+    {
+        Py_RETURN_NONE;
+    }
+
+    if (preference_name == "general/auto_slice")
+    {
+        PyObject* auto_slice_result = PyObject_CallMethod(backend, "determineAutoSlicing", nullptr);
+        const int auto_slice = auto_slice_result != nullptr ? PyObject_IsTrue(auto_slice_result) : -1;
+        Py_XDECREF(auto_slice_result);
+        if (auto_slice < 0)
+        {
+            return nullptr;
+        }
+        if (auto_slice != 0)
+        {
+            PyObject* change_timer = PyObject_GetAttrString(backend, "_change_timer");
+            PyObject* start_result = change_timer != nullptr ? PyObject_CallMethod(change_timer, "start", nullptr) : nullptr;
+            Py_XDECREF(change_timer);
+            if (start_result == nullptr)
+            {
+                return nullptr;
+            }
+            Py_DECREF(start_result);
+        }
+    }
+    else if (preference_name == "info/send_engine_crash")
+    {
+        PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
+        PyObject* app = app_class != nullptr ? PyObject_CallMethod(app_class, "getInstance", nullptr) : nullptr;
+        PyObject* preferences = app != nullptr ? PyObject_CallMethod(app, "getPreferences", nullptr) : nullptr;
+        PyObject* enabled_value = preferences != nullptr ? PyObject_CallMethod(preferences, "getValue", "s", "info/send_engine_crash") : nullptr;
+        const int enabled = enabled_value != nullptr ? PyObject_IsTrue(enabled_value) : -1;
+        Py_XDECREF(app_class);
+        Py_XDECREF(app);
+        Py_XDECREF(preferences);
+        Py_XDECREF(enabled_value);
+        if (enabled < 0)
+        {
+            return nullptr;
+        }
+
+        PyObject* os_module = PyImport_ImportModule("os");
+        PyObject* env_mapping = os_module != nullptr ? PyObject_GetAttrString(os_module, "environ") : nullptr;
+        Py_XDECREF(os_module);
+        PyObject* sentry_value = PyUnicode_FromString(enabled != 0 ? "1" : "0");
+        PyObject* env_key = PyUnicode_FromString("USE_SENTRY");
+        const int set_result = env_mapping != nullptr && sentry_value != nullptr && env_key != nullptr ? PyObject_SetItem(env_mapping, env_key, sentry_value) : -1;
+        Py_XDECREF(env_mapping);
+        Py_XDECREF(sentry_value);
+        Py_XDECREF(env_key);
+        if (set_result != 0)
+        {
+            return nullptr;
+        }
+    }
+
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_tickle(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_tickle", &backend))
+    {
+        return nullptr;
+    }
+
+    PyObject* use_timer = PyObject_GetAttrString(backend, "_use_timer");
+    const int timer_enabled = use_timer != nullptr ? PyObject_IsTrue(use_timer) : -1;
+    Py_XDECREF(use_timer);
+    if (timer_enabled < 0)
+    {
+        return nullptr;
+    }
+    if (timer_enabled != 0)
+    {
+        PyObject* change_timer = PyObject_GetAttrString(backend, "_change_timer");
+        PyObject* start_result = change_timer != nullptr ? PyObject_CallMethod(change_timer, "start", nullptr) : nullptr;
+        Py_XDECREF(change_timer);
+        if (start_result == nullptr)
+        {
+            return nullptr;
+        }
+        Py_DECREF(start_result);
+    }
+
     Py_RETURN_NONE;
 }
 
@@ -13480,6 +14749,23 @@ PyMethodDef methods[] = {
     {"start_backend_process_sliced_layers_job", start_backend_process_sliced_layers_job, METH_VARARGS, "Start backend sliced-layer processing jobs in native code."},
     {"backend_on_active_view_changed", backend_on_active_view_changed, METH_VARARGS, "Handle backend active-view changes in native code."},
     {"backend_on_process_layers_finished", backend_on_process_layers_finished, METH_VARARGS, "Handle backend sliced-layer job completion in native code."},
+    {"backend_start_plugins", backend_start_plugins, METH_VARARGS, "Start backend plugins in native code."},
+    {"backend_stop_plugins", backend_stop_plugins, METH_VARARGS, "Stop backend plugins in native code."},
+    {"backend_terminate", backend_terminate, METH_VARARGS, "Terminate backend lifecycle state in native code."},
+    {"backend_on_tool_operation_started", backend_on_tool_operation_started, METH_VARARGS, "Handle backend tool-operation start in native code."},
+    {"backend_on_tool_operation_stopped", backend_on_tool_operation_stopped, METH_VARARGS, "Handle backend tool-operation stop in native code."},
+    {"backend_on_quit", backend_on_quit, METH_VARARGS, "Handle backend quit cleanup in native code."},
+    {"backend_on_global_stack_changed", backend_on_global_stack_changed, METH_VARARGS, "Handle backend global-stack rewiring in native code."},
+    {"backend_enable_timer", backend_enable_timer, METH_VARARGS, "Enable backend auto-slice timer in native code."},
+    {"backend_disable_timer", backend_disable_timer, METH_VARARGS, "Disable backend auto-slice timer in native code."},
+    {"backend_on_preferences_changed", backend_on_preferences_changed, METH_VARARGS, "Handle backend preference changes in native code."},
+    {"backend_tickle", backend_tickle, METH_VARARGS, "Tickle backend auto-slice timing in native code."},
+    {"layer_polygon_build_cache", layer_polygon_build_cache, METH_VARARGS, "Build LayerPolygon preview caches in native code."},
+    {"layer_polygon_line_lengths", layer_polygon_line_lengths, METH_VARARGS, "Compute LayerPolygon line lengths in native code."},
+    {"layer_polygon_get_normals", layer_polygon_get_normals, METH_VARARGS, "Compute LayerPolygon normals in native code."},
+    {"layer_line_mesh_vertex_count", layer_line_mesh_vertex_count, METH_VARARGS, "Count Layer line-mesh vertices in native code."},
+    {"layer_line_mesh_element_count", layer_line_mesh_element_count, METH_VARARGS, "Count Layer line-mesh elements in native code."},
+    {"build_preview_layer_mesh_or_jumps", build_preview_layer_mesh_or_jumps, METH_VARARGS, "Build Layer preview meshes and jumps in native code."},
     {"build_layer_data", build_layer_data, METH_VARARGS, "Build LayerData preview meshes and attributes in native code."},
     {"run_process_sliced_layers_job", run_process_sliced_layers_job, METH_VARARGS, "Run ProcessSlicedLayersJob layer decoding and preview build in native code."},
     {"process_sliced_layers_job_on_active_view_changed", process_sliced_layers_job_on_active_view_changed, METH_VARARGS, "Handle ProcessSlicedLayersJob active-view updates in native code."},

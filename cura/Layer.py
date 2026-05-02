@@ -6,6 +6,7 @@ import numpy
 
 from UM.Mesh.MeshBuilder import MeshBuilder
 from UM.Mesh.MeshData import MeshData
+from cura.Native import _cura_native_core
 from cura.LayerPolygon import LayerPolygon
 
 
@@ -40,18 +41,10 @@ class Layer:
         self._thickness = thickness
 
     def lineMeshVertexCount(self) -> int:
-        result = 0
-        for polygon in self._polygons:
-            result += polygon.lineMeshVertexCount()
-
-        return result
+        return _cura_native_core.layer_line_mesh_vertex_count(self)
 
     def lineMeshElementCount(self) -> int:
-        result = 0
-        for polygon in self._polygons:
-            result += polygon.lineMeshElementCount()
-
-        return result
+        return _cura_native_core.layer_line_mesh_element_count(self)
 
     def build(self, vertex_offset, index_offset, vertices, colors, line_dimensions, feedrates, extruders, line_types, indices):
         result_vertex_offset = vertex_offset
@@ -75,6 +68,9 @@ class Layer:
     __index_pattern = numpy.array([[0, 3, 2, 0, 1, 3]], dtype = numpy.int32 )
 
     def createMeshOrJumps(self, make_mesh: bool) -> MeshData:
+        return _cura_native_core.build_preview_layer_mesh_or_jumps(self, make_mesh)
+
+    def _createMeshOrJumpsPython(self, make_mesh: bool) -> MeshData:
         builder = MeshBuilder()
 
         line_count = 0

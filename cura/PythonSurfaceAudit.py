@@ -52,9 +52,9 @@ PRODUCTION_PYTHON_SURFACES: Dict[str, PythonSurface] = {
         path = "plugins/CuraEngineBackend/CuraEngineBackend.py",
         classification = "migration_candidate",
         owner = "slicing",
-        python_work = ("backend process lifecycle", "engine plugin start-stop shell", "backend connection shell"),
+        python_work = ("backend connection shell", "initialization signal wiring", "socket/protocol bootstrap"),
         native_task = "native.slice_backend_flow",
-        completion_gate = "C++ owns slice scheduling, slice-job completion handling, engine send pipeline, gcode/UUID bookkeeping, slicing-finished post-processing, process lifecycle, and backend plugin lifecycle end to end"
+        completion_gate = "C++ owns slice scheduling, slice-job completion handling, engine send pipeline, gcode/UUID bookkeeping, slicing-finished post-processing, process lifecycle, backend plugin lifecycle, timer control, and stack rewiring end to end"
     ),
     "process_sliced_layers_job": PythonSurface(
         path = "plugins/CuraEngineBackend/ProcessSlicedLayersJob.py",
@@ -74,19 +74,19 @@ PRODUCTION_PYTHON_SURFACES: Dict[str, PythonSurface] = {
     ),
     "preview_layer_mesh": PythonSurface(
         path = "cura/Layer.py",
-        classification = "migration_candidate",
+        classification = "native_facade",
         owner = "preview",
-        python_work = ("per-layer mesh assembly", "jump mesh assembly", "layer polygon aggregation"),
-        native_task = "native.preview_layer_mesh",
-        completion_gate = "C++ owns per-layer preview mesh and jump-mesh construction without Python Layer builders"
+        python_work = ("Layer data shell", "property storage"),
+        native_task = "",
+        completion_gate = "C++ owns per-layer preview mesh and jump-mesh construction plus runtime line-mesh counting without Python Layer builders"
     ),
     "preview_layer_polygon": PythonSurface(
         path = "cura/LayerPolygon.py",
-        classification = "migration_candidate",
+        classification = "native_facade",
         owner = "preview",
-        python_work = ("polygon line mesh expansion", "jump filtering", "line stats and normals"),
-        native_task = "native.preview_layer_polygon",
-        completion_gate = "C++ owns polygon line expansion, jump filtering, normals, and line statistics without Python LayerPolygon helpers"
+        python_work = ("polygon state shell", "theme color-map access"),
+        native_task = "",
+        completion_gate = "C++ owns polygon cache preparation, preview mesh expansion, jump filtering, normals, and line statistics without Python LayerPolygon helpers"
     ),
     "setting_visibility_model": PythonSurface(
         path = "cura/Machines/Models/SettingVisibilityPresetsModel.py",

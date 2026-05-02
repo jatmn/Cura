@@ -12,7 +12,9 @@ from cura.Native.NativeContracts import (
     SLICE_PAYLOAD_CORPUS,
 )
 from cura.Native import _convex_hull_core
+from cura import Layer as LayerModule
 from cura import LayerDataBuilder as LayerDataBuilderModule
+from cura import LayerPolygon as LayerPolygonModule
 from cura.Scene.ConvexHullDecorator import ConvexHullDecorator
 from plugins.CuraEngineBackend import CuraEngineBackend as CuraEngineBackendModule
 from plugins.CuraEngineBackend import ProcessSlicedLayersJob as ProcessSlicedLayersJobModule
@@ -344,6 +346,79 @@ def test_layer_data_builder_build_measured_is_a_native_handoff():
 
     assert result == {"layer_data": True}
     native_build.assert_called_once_with(builder, material_color_map, 0.5)
+
+
+def test_layer_preview_mesh_methods_are_native_handoffs():
+    layer = object.__new__(LayerModule.Layer)
+
+    with patch.object(LayerModule._cura_native_core, "layer_line_mesh_vertex_count", return_value = 11) as native_vertices, \
+            patch.object(LayerModule._cura_native_core, "layer_line_mesh_element_count", return_value = 13) as native_elements, \
+            patch.object(LayerModule._cura_native_core, "build_preview_layer_mesh_or_jumps", side_effect = [{"mesh": True}, {"jumps": True}, {"shell": True}]) as native_build:
+        assert LayerModule.Layer.lineMeshVertexCount(layer) == 11
+        assert LayerModule.Layer.lineMeshElementCount(layer) == 13
+        assert LayerModule.Layer.createMesh(layer) == {"mesh": True}
+        assert LayerModule.Layer.createJumps(layer) == {"jumps": True}
+        assert LayerModule.Layer.createMeshOrJumps(layer, True) == {"shell": True}
+
+    native_vertices.assert_called_once_with(layer)
+    native_elements.assert_called_once_with(layer)
+    assert native_build.call_args_list[0].args == (layer, True)
+    assert native_build.call_args_list[1].args == (layer, False)
+    assert native_build.call_args_list[2].args == (layer, True)
+
+
+def test_layer_polygon_preview_helpers_are_native_handoffs():
+    polygon = object.__new__(LayerPolygonModule.LayerPolygon)
+
+    with patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_build_cache") as native_cache, \
+            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_line_lengths", return_value = numpy.array([1.5], dtype = numpy.float32)) as native_lengths, \
+            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_get_normals", return_value = numpy.array([[0.0, 0.0, 1.0]], dtype = numpy.float32)) as native_normals:
+        LayerPolygonModule.LayerPolygon.buildCache(polygon)
+        assert numpy.array_equal(LayerPolygonModule.LayerPolygon.lineLengths.fget(polygon), numpy.array([1.5], dtype = numpy.float32))
+        assert numpy.array_equal(LayerPolygonModule.LayerPolygon.getNormals(polygon), numpy.array([[0.0, 0.0, 1.0]], dtype = numpy.float32))
+
+    native_cache.assert_called_once_with(polygon)
+    native_lengths.assert_called_once_with(polygon)
+    native_normals.assert_called_once_with(polygon)
+
+
+def test_cura_engine_backend_lifecycle_helpers_are_native_handoffs():
+    backend = type("BackendShell", (), {})()
+
+    with patch.object(CuraEngineBackendModule._cura_native_core, "backend_start_plugins") as native_start_plugins, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_stop_plugins") as native_stop_plugins, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_terminate") as native_terminate, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_tool_operation_started") as native_tool_start, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_tool_operation_stopped") as native_tool_stop, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_quit") as native_quit, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_global_stack_changed") as native_global_stack, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_enable_timer") as native_enable_timer, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_disable_timer") as native_disable_timer, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_preferences_changed") as native_preferences, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_tickle") as native_tickle:
+        CuraEngineBackendModule.CuraEngineBackend.startPlugins(backend)
+        CuraEngineBackendModule.CuraEngineBackend.stopPlugins(backend)
+        CuraEngineBackendModule.CuraEngineBackend._terminate(backend)
+        CuraEngineBackendModule.CuraEngineBackend._onToolOperationStarted(backend, object())
+        CuraEngineBackendModule.CuraEngineBackend._onToolOperationStopped(backend, object())
+        CuraEngineBackendModule.CuraEngineBackend._onBackendQuit(backend)
+        CuraEngineBackendModule.CuraEngineBackend._onGlobalStackChanged(backend)
+        CuraEngineBackendModule.CuraEngineBackend.enableTimer(backend)
+        CuraEngineBackendModule.CuraEngineBackend.disableTimer(backend)
+        CuraEngineBackendModule.CuraEngineBackend._onPreferencesChanged(backend, "general/auto_slice")
+        CuraEngineBackendModule.CuraEngineBackend.tickle(backend)
+
+    native_start_plugins.assert_called_once_with(backend)
+    native_stop_plugins.assert_called_once_with(backend)
+    native_terminate.assert_called_once_with(backend)
+    native_tool_start.assert_called_once_with(backend)
+    native_tool_stop.assert_called_once_with(backend)
+    native_quit.assert_called_once_with(backend)
+    native_global_stack.assert_called_once_with(backend)
+    native_enable_timer.assert_called_once_with(backend)
+    native_disable_timer.assert_called_once_with(backend)
+    native_preferences.assert_called_once_with(backend, "general/auto_slice")
+    native_tickle.assert_called_once_with(backend)
 
 
 def test_qt_thread_affinity_stays_out_of_native_helper_contract():

@@ -8,6 +8,7 @@ from typing import Optional, cast
 from UM.Qt.Bindings.Theme import Theme
 from UM.Qt.QtApplication import QtApplication
 from UM.Logger import Logger
+from cura.Native import _cura_native_core
 
 
 class LayerPolygon:
@@ -86,6 +87,9 @@ class LayerPolygon:
         self._build_cache_needed_points: Optional[numpy.ndarray] = None
 
     def buildCache(self) -> None:
+        _cura_native_core.layer_polygon_build_cache(self)
+
+    def _buildCachePython(self) -> None:
         # For the line mesh we do not draw Infill or Jumps. Therefore those lines are filtered out.
         self._build_cache_line_mesh_mask = numpy.ones(self._jump_mask.shape, dtype = bool)
         self._index_begin = 0
@@ -196,8 +200,7 @@ class LayerPolygon:
 
     @property
     def lineLengths(self):
-        data_array = numpy.array(self._data)
-        return numpy.linalg.norm(data_array[1:] - data_array[:-1], axis=1)
+        return _cura_native_core.layer_polygon_line_lengths(self)
 
     @property
     def data(self):
@@ -232,32 +235,7 @@ class LayerPolygon:
         return self._jump_count
 
     def getNormals(self) -> numpy.ndarray:
-        """Calculate normals for the entire polygon using numpy.
-
-        :return: normals for the entire polygon
-        """
-
-        normals = numpy.copy(self._data)
-        normals[:, 1] = 0.0  # We are only interested in 2D normals
-
-        # Calculate the edges between points.
-        # The call to numpy.roll shifts the entire array by one
-        # so that we end up subtracting each next point from the current, wrapping around.
-        # This gives us the edges from the next point to the current point.
-        normals = numpy.diff(normals, 1, 0)
-
-        # Calculate the length of each edge using standard Pythagoras
-        lengths = numpy.sqrt(normals[:, 0] ** 2 + normals[:, 2] ** 2)
-        # The normal of a 2D vector is equal to its x and y coordinates swapped
-        # and then x inverted. This code does that.
-        normals[:, [0, 2]] = normals[:, [2, 0]]
-        normals[:, 0] *= -1
-
-        # Normalize the normals.
-        normals[:, 0] /= lengths
-        normals[:, 2] /= lengths
-
-        return normals
+        return _cura_native_core.layer_polygon_get_normals(self)
 
     __color_map = None  # type: numpy.ndarray
 
