@@ -45,6 +45,20 @@ set_target_properties(_container_registry PROPERTIES
 Python3_add_library(_cura_native_core MODULE cura_native_core.cpp WITH_SOABI)
 target_compile_features(_cura_native_core PRIVATE cxx_std_17)
 target_include_directories(_cura_native_core PRIVATE "${NUMPY_INCLUDE_DIR}")
+target_sources(_cura_native_core PRIVATE
+    cura_native_core/cura_native_core_shared.inc
+    cura_native_core/cura_native_core_preview_buffers.inc
+    cura_native_core/cura_native_core_data_utils.inc
+    cura_native_core/cura_native_core_scene_settings.inc
+    cura_native_core/cura_native_core_backend_control.inc
+    cura_native_core/cura_native_core_preview_mesh.inc
+    cura_native_core/cura_native_core_backend_runtime.inc
+    cura_native_core/cura_native_core_slice_jobs.inc
+    cura_native_core/cura_native_core_objects_visibility.inc
+    cura_native_core/cura_native_core_network_devices.inc
+    cura_native_core/cura_native_core_geometry.inc
+    cura_native_core/cura_native_core_methods.inc
+)
 set_target_properties(_cura_native_core PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/../../cura/Native"
     LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_SOURCE_DIR}/../../cura/Native"
