@@ -3009,47 +3009,160 @@ def test_native_cloud_output_device_manager_helpers_manage_running_and_sync_stat
     class FakeSignal:
         def __init__(self):
             self.connect = MagicMock()
+            self.disconnect = MagicMock()
+
+    class FakeRegistry:
+        def __init__(self, machines):
+            self._machines = list(machines)
+
+        def findContainerStacks(self, *, type):
+            assert type == "machine"
+            return list(self._machines)
 
     account = MagicMock()
     account.isLoggedIn = True
     account.syncRequested = FakeSignal()
+    application = MagicMock()
+    application.getContainerRegistry.return_value = FakeRegistry([])
+    application.getDiscoveredCloudPrintersModel.return_value = MagicMock()
+    application.getOutputDeviceManager.return_value.getOutputDeviceIds.return_value = []
+    application.getMachineManager.return_value.activeMachine = None
+    application.getGlobalContainerStack.return_value = None
     manager = type("CloudManagerShell", (), {})()
     manager._running = False
     manager._syncing = False
     manager._account = account
     manager._api = MagicMock()
-    manager._connectToActiveMachine = MagicMock()
     manager._onGetRemoteClustersFinished = MagicMock()
     manager._onGetRemoteClusterFailed = MagicMock()
     manager._getRemoteClusters = MagicMock()
+    manager._remote_clusters = {}
+    manager._abstract_clusters = {}
+    manager._um_cloud_printers = {}
+    manager._removed_printers_message = None
+    manager.discoveredDevicesChanged = type("SignalShell", (), {"emit": MagicMock()})()
+    manager._onRemovedPrintersMessageActionTriggered = MagicMock()
     manager.SYNC_SERVICE_NAME = CloudOutputDeviceManagerModule.CloudOutputDeviceManager.SYNC_SERVICE_NAME
 
-    _cura_native_core.cloud_output_device_manager_start(manager)
-    _cura_native_core.cloud_output_device_manager_refresh_connections(manager)
-    _cura_native_core.cloud_output_device_manager_stop(manager)
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application):
+        _cura_native_core.cloud_output_device_manager_start(manager)
 
-    assert manager._running is False
-    manager._getRemoteClusters.assert_called_once_with()
+    assert manager._running is True
     account.syncRequested.connect.assert_called_once_with(manager._getRemoteClusters)
-    manager._connectToActiveMachine.assert_called_once_with()
-    manager._onGetRemoteClustersFinished.assert_called_once_with([])
-
-    manager.start = MagicMock()
-    manager.stop = MagicMock()
-    _cura_native_core.cloud_output_device_manager_on_login_state_changed(manager, True)
-    _cura_native_core.cloud_output_device_manager_on_login_state_changed(manager, False)
-    manager.start.assert_called_once_with()
-    manager.stop.assert_called_once_with()
-
-    manager._syncing = False
-    manager._api = MagicMock()
-    manager._onGetRemoteClustersFinished = MagicMock()
-    manager._onGetRemoteClusterFailed = MagicMock()
-    _cura_native_core.cloud_output_device_manager_get_remote_clusters(manager)
-
     assert manager._syncing is True
     account.setSyncState.assert_called_with(manager.SYNC_SERVICE_NAME, CloudOutputDeviceManagerModule.SyncState.SYNCING)
     manager._api.getClusters.assert_called_once_with(manager._onGetRemoteClustersFinished, manager._onGetRemoteClusterFailed)
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application):
+        _cura_native_core.cloud_output_device_manager_stop(manager)
+
+    assert manager._running is False
+
+    manager._api.reset_mock()
+    account.syncRequested.connect.reset_mock()
+    manager._syncing = False
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application):
+        _cura_native_core.cloud_output_device_manager_on_login_state_changed(manager, True)
+        _cura_native_core.cloud_output_device_manager_on_login_state_changed(manager, False)
+
+    assert manager._api.getClusters.call_count == 1
+
+
+def test_native_cloud_output_device_manager_connect_helpers_own_machine_activation():
+    class FakeCatalog:
+        def i18nc(self, _context, text):
+            return text
+
+    class FakeOutputDeviceManager:
+        def __init__(self):
+            self.ids = {"cluster-2", "ABSTRACT_ultimaker_s5"}
+            self.added = []
+            self.removed = []
+
+        def getOutputDeviceIds(self):
+            return list(self.ids)
+
+        def addOutputDevice(self, device):
+            self.ids.add(device.key)
+            self.added.append(device.key)
+
+        def removeOutputDevice(self, device_id):
+            self.ids.discard(device_id)
+            self.removed.append(device_id)
+
+    class FakeMachine:
+        def __init__(self):
+            self.name = "Active S5"
+            self._metadata = {
+                "um_cloud_cluster_id": "cluster-1",
+                "um_network_key": "",
+                "is_abstract_machine": False,
+            }
+            self.definition = type("Definition", (), {"getId": lambda self: "ultimaker_s5"})()
+            self.connection_types = []
+
+        def setName(self, value):
+            self.name = value
+
+        def getMetaDataEntry(self, key, default = None):
+            return self._metadata.get(key, default)
+
+        def setMetaDataEntry(self, key, value):
+            self._metadata[key] = value
+
+        def addConfiguredConnectionType(self, value):
+            self.connection_types.append(value)
+
+    class FakeDevice:
+        def __init__(self, key, printer_type = "ultimaker_s5"):
+            self.key = key
+            self.name = f"Cloud {key}"
+            self.printerType = printer_type
+            self.printerTypeName = printer_type
+            self.firmwareVersion = "7.0.0"
+            self.clusterSize = 1
+            self.clusterData = type("ClusterData", (), {"host_guid": f"host-{key}"})()
+            self.connectionType = type("ConnectionType", (), {"value": "cloud"})()
+            self.connected = False
+
+        def isConnected(self):
+            return self.connected
+
+        def connect(self):
+            self.connected = True
+
+        def matchesNetworkKey(self, network_key):
+            return network_key.startswith("manual:")
+
+    active_machine = FakeMachine()
+    matching_device = FakeDevice("cluster-1")
+    stale_device = FakeDevice("cluster-2")
+    abstract_device = FakeDevice("ABSTRACT_ultimaker_s5")
+    abstract_device.printerType = "ultimaker_s5"
+    output_device_manager = FakeOutputDeviceManager()
+    application = MagicMock()
+    application.getGlobalContainerStack.return_value = active_machine
+    application.getOutputDeviceManager.return_value = output_device_manager
+
+    manager = type("CloudManagerShell", (), {})()
+    manager._remote_clusters = {
+        "cluster-1": matching_device,
+        "cluster-2": stale_device,
+    }
+    manager._abstract_clusters = {
+        "ultimaker_s5": abstract_device,
+    }
+    manager.i18n_catalog = FakeCatalog()
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application):
+        _cura_native_core.cloud_output_device_manager_connect_to_active_machine(manager)
+
+    assert matching_device.connected is True
+    assert active_machine._metadata["um_cloud_cluster_id"] == "cluster-1"
+    assert active_machine._metadata["host_guid"] == "host-cluster-1"
+    assert output_device_manager.added == ["cluster-1"]
+    assert output_device_manager.removed == ["cluster-2", "ABSTRACT_ultimaker_s5"]
 
 
 def test_native_cloud_output_device_manager_finished_sync_reconciles_devices_and_account_state():
@@ -3059,17 +3172,31 @@ def test_native_cloud_output_device_manager_finished_sync_reconciles_devices_and
             self.disconnect = MagicMock()
             self.emit = MagicMock()
 
+    class FakeCatalog:
+        def i18nc(self, _context, text):
+            return text
+
     class FakeStack:
         def __init__(self, name, definition_name, metadata):
             self.name = name
-            self.definition = type("Definition", (), {"name": definition_name})()
+            self.definition = type("Definition", (), {
+                "name": definition_name,
+                "getId": lambda self: "ultimaker_s5",
+            })()
             self._metadata = dict(metadata)
+            self.connection_types = []
 
         def getMetaDataEntry(self, key, default = None):
             return self._metadata.get(key, default)
 
         def setMetaDataEntry(self, key, value):
             self._metadata[key] = value
+
+        def setName(self, value):
+            self.name = value
+
+        def addConfiguredConnectionType(self, value):
+            self.connection_types.append(value)
 
     class FakeRegistry:
         def __init__(self, machines):
@@ -3078,6 +3205,79 @@ def test_native_cloud_output_device_manager_finished_sync_reconciles_devices_and
         def findContainerStacks(self, *, type):
             assert type == "machine"
             return list(self._machines)
+
+    class FakeOutputDeviceManager:
+        def __init__(self):
+            self.ids = ["offline-device", "cluster-2"]
+            self.removed = []
+            self.added = []
+
+        def getOutputDeviceIds(self):
+            return list(self.ids)
+
+        def removeOutputDevice(self, device_id):
+            if device_id in self.ids:
+                self.ids.remove(device_id)
+            self.removed.append(device_id)
+
+        def addOutputDevice(self, device):
+            if device.key not in self.ids:
+                self.ids.append(device.key)
+            self.added.append(device.key)
+
+    class FakeMachineManager:
+        def __init__(self, active_machine):
+            self.activeMachine = active_machine
+
+        def getMachine(self, printer_type, metadata):
+            if printer_type != "ultimaker_s5":
+                return None
+            if metadata.get("um_cloud_cluster_id") == "cluster-1":
+                return cluster_stack
+            if metadata.get("host_guid") == "host-guid-1":
+                return cluster_stack
+            return None
+
+    class FakeCloudOutputDevice:
+        def __init__(self, _api, cluster):
+            self.key = cluster.cluster_id
+            self.name = cluster.friendly_name
+            self.printerType = cluster.printer_type
+            self.printerTypeName = cluster.printer_type
+            self.firmwareVersion = "7.0.0"
+            self.clusterSize = 1
+            self.clusterData = cluster
+            self.connectionType = type("ConnectionType", (), {"value": "cloud"})()
+            self.connected = False
+            self.closed = False
+
+        def getId(self):
+            return self.key
+
+        def isConnected(self):
+            return self.connected
+
+        def connect(self):
+            self.connected = True
+
+        def close(self):
+            self.closed = True
+
+        def matchesNetworkKey(self, network_key):
+            return network_key.startswith(self.clusterData.host_name)
+
+    class FakeAbstractCloudOutputDevice:
+        def __init__(self, _api, printer_type, _request_write, _refresh):
+            self.key = f"ABSTRACT_{printer_type}"
+            self.printerType = printer_type
+            self.connectionType = type("ConnectionType", (), {"value": "cloud"})()
+            self.connected = False
+
+        def isConnected(self):
+            return self.connected
+
+        def connect(self):
+            self.connected = True
 
     class FakeRemovedMessage:
         instances = []
@@ -3102,35 +3302,35 @@ def test_native_cloud_output_device_manager_finished_sync_reconciles_devices_and
         "actionTriggered": FakeSignal(),
         "hide": MagicMock(),
     })()
-    offline_device = type("OfflineDevice", (), {
-        "key": "offline-device",
-        "close": MagicMock(),
-    })()
-    removed_device = type("RemovedDevice", (), {
-        "key": "cluster-2",
-        "close": MagicMock(),
-    })()
-    output_device_manager = MagicMock()
-    output_device_manager.getOutputDeviceIds.return_value = ["offline-device", "cluster-2"]
+    offline_device = type("OfflineDevice", (), {"key": "offline-device", "close": MagicMock()})()
+    removed_device = type("RemovedDevice", (), {"key": "cluster-2", "close": MagicMock()})()
+    output_device_manager = FakeOutputDeviceManager()
+    machine_manager = FakeMachineManager(cluster_stack)
 
     application = MagicMock()
     application.getContainerRegistry.return_value = FakeRegistry([cluster_stack, removed_stack])
     application.getOutputDeviceManager.return_value = output_device_manager
+    application.getMachineManager.return_value = machine_manager
+    application.getGlobalContainerStack.return_value = cluster_stack
+    application.getDiscoveredCloudPrintersModel.return_value = MagicMock()
 
     manager = type("CloudManagerShell", (), {})()
     manager._remote_clusters = {
         "offline-device": offline_device,
         "cluster-2": removed_device,
     }
+    manager._abstract_clusters = {}
     manager._um_cloud_printers = {}
     manager._removed_printers_message = old_removed_message
     manager._account = MagicMock()
     manager._account.isLoggedIn = True
     manager._syncing = True
-    manager._createMachineStacksForDiscoveredClusters = MagicMock()
-    manager._connectToActiveMachine = MagicMock()
     manager._onRemovedPrintersMessageActionTriggered = MagicMock()
     manager.discoveredDevicesChanged = FakeSignal()
+    manager.i18n_catalog = FakeCatalog()
+    manager._api = MagicMock()
+    manager._requestWrite = MagicMock()
+    manager.refreshConnections = MagicMock()
     manager.SYNC_SERVICE_NAME = CloudOutputDeviceManagerModule.CloudOutputDeviceManager.SYNC_SERVICE_NAME
 
     cluster = CloudOutputDeviceManagerModule.CloudClusterResponse(
@@ -3148,28 +3348,27 @@ def test_native_cloud_output_device_manager_finished_sync_reconciles_devices_and
     with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application), \
             patch.object(CloudOutputDeviceManagerModule.CuraApplication, "getInstance", return_value = application), \
             patch("cura.Settings.CuraContainerRegistry.CuraContainerRegistry.getInstance", return_value = application.getContainerRegistry.return_value), \
+            patch.object(CloudOutputDeviceManagerModule, "CloudOutputDevice", FakeCloudOutputDevice), \
+            patch.object(CloudOutputDeviceManagerModule, "AbstractCloudOutputDevice", FakeAbstractCloudOutputDevice), \
             patch.object(CloudOutputDeviceManagerModule, "RemovedPrintersMessage", FakeRemovedMessage):
         _cura_native_core.cloud_output_device_manager_on_get_remote_clusters_finished(manager, [cluster])
 
     assert manager._syncing is False
     manager._account.setSyncState.assert_called_with(manager.SYNC_SERVICE_NAME, CloudOutputDeviceManagerModule.SyncState.SUCCESS)
-    manager._createMachineStacksForDiscoveredClusters.assert_called_once()
-    [new_cluster] = manager._createMachineStacksForDiscoveredClusters.call_args.args[0]
-    assert new_cluster.cluster_id == "cluster-1"
     assert cluster_stack.getMetaDataEntry("host_guid") == "host-guid-1"
     assert cluster_stack.getMetaDataEntry("um_linked_to_account") is True
     assert cluster_stack.getMetaDataEntry("capabilities") == "monitoring,queue"
     assert removed_stack.getMetaDataEntry("um_linked_to_account") is False
     offline_device.close.assert_called_once_with()
-    output_device_manager.removeOutputDevice.assert_any_call("offline-device")
-    output_device_manager.removeOutputDevice.assert_any_call("cluster-2")
+    assert output_device_manager.removed == ["offline-device", "cluster-2"]
+    assert output_device_manager.added == ["cluster-1"]
     manager.discoveredDevicesChanged.emit.assert_called_once_with()
-    manager._connectToActiveMachine.assert_called_once_with()
     old_removed_message.actionTriggered.disconnect.assert_called_once_with(manager._onRemovedPrintersMessageActionTriggered)
     old_removed_message.hide.assert_called_once_with()
     assert set(manager.reported_device_ids) == {"cluster-2"}
-    assert manager._remote_clusters == {}
+    assert set(manager._remote_clusters.keys()) == {"cluster-1"}
     assert set(manager._um_cloud_printers.keys()) == {"cluster-1", "cluster-2"}
+    assert set(manager._abstract_clusters.keys()) == {"ultimaker_s5"}
     assert len(FakeRemovedMessage.instances) == 1
     assert FakeRemovedMessage.instances[0].device_names == "<li>Removed S3 (Ultimaker S3)</li>"
     FakeRemovedMessage.instances[0].actionTriggered.connect.assert_called_once_with(manager._onRemovedPrintersMessageActionTriggered)

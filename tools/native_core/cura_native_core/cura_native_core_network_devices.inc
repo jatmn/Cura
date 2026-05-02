@@ -2615,6 +2615,1511 @@ int cloud_output_device_manager_devices_removed_from_account_impl(PyObject* mana
     return 0;
 }
 
+int cloud_output_device_manager_set_output_device_metadata_impl(PyObject* manager, PyObject* device, PyObject* machine)
+{
+    PyObject* device_name = PyObject_GetAttrString(device, "name");
+    PyObject* device_key = PyObject_GetAttrString(device, "key");
+    PyObject* cluster_data = PyObject_GetAttrString(device, "clusterData");
+    PyObject* host_guid = cluster_data != nullptr ? PyObject_GetAttrString(cluster_data, "host_guid") : nullptr;
+    PyObject* cluster_size = PyObject_GetAttrString(device, "clusterSize");
+    PyObject* connection_type = PyObject_GetAttrString(device, "connectionType");
+    PyObject* connection_type_value = connection_type != nullptr ? PyObject_GetAttrString(connection_type, "value") : nullptr;
+    PyObject* set_name_result = device_name != nullptr ? PyObject_CallMethod(machine, "setName", "O", device_name) : nullptr;
+    PyObject* set_cluster_result = (device_key != nullptr) ? PyObject_CallMethod(machine, "setMetaDataEntry", "sO", "um_cloud_cluster_id", device_key) : nullptr;
+    PyObject* set_host_guid_result = (host_guid != nullptr) ? PyObject_CallMethod(machine, "setMetaDataEntry", "sO", "host_guid", host_guid) : nullptr;
+    PyObject* set_group_name_result = (device_name != nullptr) ? PyObject_CallMethod(machine, "setMetaDataEntry", "sO", "group_name", device_name) : nullptr;
+    PyObject* set_group_size_result = (cluster_size != nullptr) ? PyObject_CallMethod(machine, "setMetaDataEntry", "sO", "group_size", cluster_size) : nullptr;
+    if (device_name == nullptr || device_key == nullptr || cluster_data == nullptr || host_guid == nullptr || cluster_size == nullptr ||
+        connection_type == nullptr || connection_type_value == nullptr || set_name_result == nullptr || set_cluster_result == nullptr ||
+        set_host_guid_result == nullptr || set_group_name_result == nullptr || set_group_size_result == nullptr)
+    {
+        Py_XDECREF(device_name);
+        Py_XDECREF(device_key);
+        Py_XDECREF(cluster_data);
+        Py_XDECREF(host_guid);
+        Py_XDECREF(cluster_size);
+        Py_XDECREF(connection_type);
+        Py_XDECREF(connection_type_value);
+        Py_XDECREF(set_name_result);
+        Py_XDECREF(set_cluster_result);
+        Py_XDECREF(set_host_guid_result);
+        Py_XDECREF(set_group_name_result);
+        Py_XDECREF(set_group_size_result);
+        return -1;
+    }
+    Py_DECREF(set_name_result);
+    Py_DECREF(set_cluster_result);
+    Py_DECREF(set_host_guid_result);
+    Py_DECREF(set_group_name_result);
+    Py_DECREF(set_group_size_result);
+
+    PyObject* catalog = PyObject_GetAttrString(manager, "i18n_catalog");
+    PyObject* digital_factory_text = catalog != nullptr ? PyObject_CallMethod(catalog, "i18nc", "ss", "info:name", "Ultimaker Digital Factory") : nullptr;
+    const std::string device_name_text = as_string(device_name);
+    const std::string digital_factory_link = "<a href='https://digitalfactory.ultimaker.com?utm_source=cura&utm_medium=software&"
+                                             "utm_campaign=change-account-remove-printer'>" +
+                                             as_string(digital_factory_text) + "</a>";
+    PyObject* removal_warning_part_1 = catalog != nullptr
+        ? PyObject_CallMethod(catalog, "i18nc", "ss",
+                              "@message {printer_name} is replaced with the name of the printer",
+                              "{printer_name} will be removed until the next account sync.")
+        : nullptr;
+    PyObject* removal_warning_part_2 = catalog != nullptr
+        ? PyObject_CallMethod(catalog, "i18nc", "ss",
+                              "@message {printer_name} is replaced with the name of the printer",
+                              "To remove {printer_name} permanently, visit {digital_factory_link}")
+        : nullptr;
+    PyObject* removal_warning_part_3 = catalog != nullptr
+        ? PyObject_CallMethod(catalog, "i18nc", "ss",
+                              "@message {printer_name} is replaced with the name of the printer",
+                              "Are you sure you want to remove {printer_name} temporarily?")
+        : nullptr;
+    if (catalog == nullptr || digital_factory_text == nullptr || removal_warning_part_1 == nullptr || removal_warning_part_2 == nullptr ||
+        removal_warning_part_3 == nullptr)
+    {
+        Py_XDECREF(device_name);
+        Py_XDECREF(device_key);
+        Py_XDECREF(cluster_data);
+        Py_XDECREF(host_guid);
+        Py_XDECREF(cluster_size);
+        Py_XDECREF(connection_type);
+        Py_XDECREF(connection_type_value);
+        Py_XDECREF(catalog);
+        Py_XDECREF(digital_factory_text);
+        Py_XDECREF(removal_warning_part_1);
+        Py_XDECREF(removal_warning_part_2);
+        Py_XDECREF(removal_warning_part_3);
+        return -1;
+    }
+    Py_DECREF(catalog);
+    Py_DECREF(digital_factory_text);
+    auto replace_token = [](std::string text, const std::string& token, const std::string& value) {
+        size_t pos = 0;
+        while ((pos = text.find(token, pos)) != std::string::npos)
+        {
+            text.replace(pos, token.size(), value);
+            pos += value.size();
+        }
+        return text;
+    };
+    std::string formatted_part_1_text = replace_token(as_string(removal_warning_part_1), "{printer_name}", device_name_text);
+    std::string formatted_part_2_text = replace_token(as_string(removal_warning_part_2), "{printer_name}", device_name_text);
+    formatted_part_2_text = replace_token(formatted_part_2_text, "{digital_factory_link}", digital_factory_link);
+    std::string formatted_part_3_text = replace_token(as_string(removal_warning_part_3), "{printer_name}", device_name_text);
+    Py_DECREF(removal_warning_part_1);
+    Py_DECREF(removal_warning_part_2);
+    Py_DECREF(removal_warning_part_3);
+    PyObject* removal_warning = PyUnicode_FromString(
+        (formatted_part_1_text + "<br>" + formatted_part_2_text + "<br><br>" + formatted_part_3_text).c_str());
+    if (removal_warning == nullptr)
+    {
+        Py_DECREF(device_name);
+        Py_DECREF(device_key);
+        Py_DECREF(cluster_data);
+        Py_DECREF(host_guid);
+        Py_DECREF(cluster_size);
+        Py_DECREF(connection_type);
+        Py_DECREF(connection_type_value);
+        return -1;
+    }
+
+    PyObject* set_warning_result = PyObject_CallMethod(machine, "setMetaDataEntry", "sO", "removal_warning", removal_warning);
+    Py_DECREF(removal_warning);
+    PyObject* add_connection_type_result = PyObject_CallMethod(machine, "addConfiguredConnectionType", "O", connection_type_value);
+    Py_DECREF(device_name);
+    Py_DECREF(device_key);
+    Py_DECREF(cluster_data);
+    Py_DECREF(host_guid);
+    Py_DECREF(cluster_size);
+    Py_DECREF(connection_type);
+    Py_DECREF(connection_type_value);
+    if (set_warning_result == nullptr || add_connection_type_result == nullptr)
+    {
+        Py_XDECREF(set_warning_result);
+        Py_XDECREF(add_connection_type_result);
+        return -1;
+    }
+    Py_DECREF(set_warning_result);
+    Py_DECREF(add_connection_type_result);
+    return 0;
+}
+
+int cloud_output_device_manager_connect_to_output_device_impl(PyObject* manager, PyObject* device, PyObject* machine)
+{
+    if (cloud_output_device_manager_set_output_device_metadata_impl(manager, device, machine) != 0)
+    {
+        return -1;
+    }
+
+    PyObject* is_connected_result = PyObject_CallMethod(device, "isConnected", nullptr);
+    const int is_connected = is_connected_result != nullptr ? PyObject_IsTrue(is_connected_result) : -1;
+    Py_XDECREF(is_connected_result);
+    if (is_connected < 0)
+    {
+        return -1;
+    }
+    if (is_connected == 0)
+    {
+        PyObject* connect_result = PyObject_CallMethod(device, "connect", nullptr);
+        if (connect_result == nullptr)
+        {
+            return -1;
+        }
+        Py_DECREF(connect_result);
+    }
+
+    PyObject* application = cloud_output_device_manager_get_application_instance();
+    PyObject* output_device_manager = application != nullptr ? PyObject_CallMethod(application, "getOutputDeviceManager", nullptr) : nullptr;
+    PyObject* output_device_ids = output_device_manager != nullptr ? PyObject_CallMethod(output_device_manager, "getOutputDeviceIds", nullptr) : nullptr;
+    PyObject* device_key = PyObject_GetAttrString(device, "key");
+    const int contains = (output_device_ids != nullptr && device_key != nullptr) ? PySequence_Contains(output_device_ids, device_key) : -1;
+    Py_XDECREF(application);
+    if (output_device_manager == nullptr || output_device_ids == nullptr || device_key == nullptr || contains < 0)
+    {
+        Py_XDECREF(output_device_manager);
+        Py_XDECREF(output_device_ids);
+        Py_XDECREF(device_key);
+        return -1;
+    }
+    if (contains == 0)
+    {
+        PyObject* add_result = PyObject_CallMethod(output_device_manager, "addOutputDevice", "O", device);
+        if (add_result == nullptr)
+        {
+            Py_DECREF(output_device_manager);
+            Py_DECREF(output_device_ids);
+            Py_DECREF(device_key);
+            return -1;
+        }
+        Py_DECREF(add_result);
+    }
+    Py_DECREF(output_device_manager);
+    Py_DECREF(output_device_ids);
+    Py_DECREF(device_key);
+    return 0;
+}
+
+int cloud_output_device_manager_connect_to_abstract_output_device_impl(PyObject* device, PyObject* machine)
+{
+    PyObject* machine_id = PyObject_GetAttrString(machine, "id");
+    const std::string machine_id_text = machine_id != nullptr ? as_string(machine_id) : "";
+    Py_XDECREF(machine_id);
+    std::string log_message = "Attempting to connect to abstract machine " + machine_id_text;
+    if (call_logger_log("d", log_message.c_str()) != 0)
+    {
+        return -1;
+    }
+
+    PyObject* is_connected_result = PyObject_CallMethod(device, "isConnected", nullptr);
+    const int is_connected = is_connected_result != nullptr ? PyObject_IsTrue(is_connected_result) : -1;
+    Py_XDECREF(is_connected_result);
+    if (is_connected < 0)
+    {
+        return -1;
+    }
+    if (is_connected == 0)
+    {
+        PyObject* connect_result = PyObject_CallMethod(device, "connect", nullptr);
+        if (connect_result == nullptr)
+        {
+            return -1;
+        }
+        Py_DECREF(connect_result);
+    }
+
+    PyObject* connection_type = PyObject_GetAttrString(device, "connectionType");
+    PyObject* connection_type_value = connection_type != nullptr ? PyObject_GetAttrString(connection_type, "value") : nullptr;
+    PyObject* add_connection_type_result = connection_type_value != nullptr ? PyObject_CallMethod(machine, "addConfiguredConnectionType", "O", connection_type_value) : nullptr;
+    Py_XDECREF(connection_type);
+    Py_XDECREF(connection_type_value);
+    if (add_connection_type_result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(add_connection_type_result);
+
+    PyObject* application = cloud_output_device_manager_get_application_instance();
+    PyObject* output_device_manager = application != nullptr ? PyObject_CallMethod(application, "getOutputDeviceManager", nullptr) : nullptr;
+    PyObject* output_device_ids = output_device_manager != nullptr ? PyObject_CallMethod(output_device_manager, "getOutputDeviceIds", nullptr) : nullptr;
+    PyObject* device_key = PyObject_GetAttrString(device, "key");
+    const int contains = (output_device_ids != nullptr && device_key != nullptr) ? PySequence_Contains(output_device_ids, device_key) : -1;
+    Py_XDECREF(application);
+    if (output_device_manager == nullptr || output_device_ids == nullptr || device_key == nullptr || contains < 0)
+    {
+        Py_XDECREF(output_device_manager);
+        Py_XDECREF(output_device_ids);
+        Py_XDECREF(device_key);
+        return -1;
+    }
+    if (contains == 0)
+    {
+        PyObject* add_result = PyObject_CallMethod(output_device_manager, "addOutputDevice", "O", device);
+        if (add_result == nullptr)
+        {
+            Py_DECREF(output_device_manager);
+            Py_DECREF(output_device_ids);
+            Py_DECREF(device_key);
+            return -1;
+        }
+        Py_DECREF(add_result);
+    }
+    Py_DECREF(output_device_manager);
+    Py_DECREF(output_device_ids);
+    Py_DECREF(device_key);
+    return 0;
+}
+
+int cloud_output_device_manager_update_outdated_machine_impl(PyObject* manager, PyObject* outdated_machine, PyObject* new_cloud_output_device)
+{
+    PyObject* old_cluster_id = PyObject_CallMethod(outdated_machine, "getMetaDataEntry", "s", "um_cloud_cluster_id");
+    PyObject* new_device_key = PyObject_GetAttrString(new_cloud_output_device, "key");
+    PyObject* set_cluster_result = new_device_key != nullptr ? PyObject_CallMethod(outdated_machine, "setMetaDataEntry", "sO", "um_cloud_cluster_id", new_device_key) : nullptr;
+    PyObject* set_linked_result = PyObject_CallMethod(outdated_machine, "setMetaDataEntry", "sO", "um_linked_to_account", Py_True);
+    PyObject* um_cloud_printers = PyObject_GetAttrString(manager, "_um_cloud_printers");
+    PyObject* migrated_machine = (um_cloud_printers != nullptr && old_cluster_id != nullptr) ? PyObject_CallMethod(um_cloud_printers, "pop", "O", old_cluster_id) : nullptr;
+    if (old_cluster_id == nullptr || new_device_key == nullptr || set_cluster_result == nullptr || set_linked_result == nullptr ||
+        um_cloud_printers == nullptr || migrated_machine == nullptr || PyObject_SetItem(um_cloud_printers, new_device_key, migrated_machine) != 0)
+    {
+        Py_XDECREF(old_cluster_id);
+        Py_XDECREF(new_device_key);
+        Py_XDECREF(set_cluster_result);
+        Py_XDECREF(set_linked_result);
+        Py_XDECREF(um_cloud_printers);
+        Py_XDECREF(migrated_machine);
+        return -1;
+    }
+    Py_DECREF(set_cluster_result);
+    Py_DECREF(set_linked_result);
+    Py_DECREF(migrated_machine);
+
+    PyObject* application = cloud_output_device_manager_get_application_instance();
+    PyObject* output_device_manager = application != nullptr ? PyObject_CallMethod(application, "getOutputDeviceManager", nullptr) : nullptr;
+    PyObject* output_device_ids = output_device_manager != nullptr ? PyObject_CallMethod(output_device_manager, "getOutputDeviceIds", nullptr) : nullptr;
+    const int has_old_output_device = (output_device_ids != nullptr && old_cluster_id != nullptr) ? PySequence_Contains(output_device_ids, old_cluster_id) : -1;
+    if (application == nullptr || output_device_manager == nullptr || output_device_ids == nullptr || has_old_output_device < 0)
+    {
+        Py_XDECREF(application);
+        Py_XDECREF(output_device_manager);
+        Py_XDECREF(output_device_ids);
+        Py_DECREF(old_cluster_id);
+        Py_DECREF(new_device_key);
+        Py_DECREF(um_cloud_printers);
+        return -1;
+    }
+    if (has_old_output_device != 0)
+    {
+        PyObject* remove_result = PyObject_CallMethod(output_device_manager, "removeOutputDevice", "O", old_cluster_id);
+        if (remove_result == nullptr)
+        {
+            Py_DECREF(application);
+            Py_DECREF(output_device_manager);
+            Py_DECREF(output_device_ids);
+            Py_DECREF(old_cluster_id);
+            Py_DECREF(new_device_key);
+            Py_DECREF(um_cloud_printers);
+            return -1;
+        }
+        Py_DECREF(remove_result);
+    }
+    Py_DECREF(application);
+    Py_DECREF(output_device_manager);
+    Py_DECREF(output_device_ids);
+
+    PyObject* remote_clusters = PyObject_GetAttrString(manager, "_remote_clusters");
+    const int has_old_remote_device = (remote_clusters != nullptr && old_cluster_id != nullptr) ? PyDict_Contains(remote_clusters, old_cluster_id) : -1;
+    if (remote_clusters == nullptr || has_old_remote_device < 0)
+    {
+        Py_XDECREF(remote_clusters);
+        Py_DECREF(old_cluster_id);
+        Py_DECREF(new_device_key);
+        Py_DECREF(um_cloud_printers);
+        return -1;
+    }
+    if (has_old_remote_device != 0)
+    {
+        PyObject* old_device = PyObject_GetItem(remote_clusters, old_cluster_id);
+        PyObject* close_result = old_device != nullptr ? PyObject_CallMethod(old_device, "close", nullptr) : nullptr;
+        if (old_device == nullptr || close_result == nullptr || PyDict_DelItem(remote_clusters, old_cluster_id) != 0 ||
+            PyDict_SetItem(remote_clusters, new_device_key, new_cloud_output_device) != 0)
+        {
+            Py_XDECREF(old_device);
+            Py_XDECREF(close_result);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(old_cluster_id);
+            Py_DECREF(new_device_key);
+            Py_DECREF(um_cloud_printers);
+            return -1;
+        }
+        Py_DECREF(old_device);
+        Py_DECREF(close_result);
+    }
+    Py_DECREF(remote_clusters);
+    Py_DECREF(old_cluster_id);
+    Py_DECREF(new_device_key);
+    Py_DECREF(um_cloud_printers);
+    return 0;
+}
+
+int cloud_output_device_manager_create_machine_from_discovered_device_impl(PyObject* manager, PyObject* key, bool activate, int* created)
+{
+    *created = 0;
+    PyObject* remote_clusters = PyObject_GetAttrString(manager, "_remote_clusters");
+    PyObject* device = remote_clusters != nullptr ? PyObject_CallMethod(remote_clusters, "get", "O", key) : nullptr;
+    Py_XDECREF(remote_clusters);
+    if (device == nullptr)
+    {
+        return -1;
+    }
+    if (device == Py_None)
+    {
+        Py_DECREF(device);
+        return 0;
+    }
+
+    PyObject* stack_builder = import_attr("cura.Settings.CuraStackBuilder", "CuraStackBuilder");
+    PyObject* device_name = PyObject_GetAttrString(device, "name");
+    PyObject* printer_type = PyObject_GetAttrString(device, "printerType");
+    PyObject* new_machine = (stack_builder != nullptr && device_name != nullptr && printer_type != nullptr)
+        ? PyObject_CallMethod(stack_builder, "createMachine", "OOOO", device_name, printer_type, Py_None, Py_False)
+        : nullptr;
+    Py_XDECREF(stack_builder);
+    if (device_name == nullptr || printer_type == nullptr || new_machine == nullptr)
+    {
+        Py_XDECREF(device_name);
+        Py_XDECREF(printer_type);
+        Py_XDECREF(new_machine);
+        Py_DECREF(device);
+        return -1;
+    }
+    if (new_machine == Py_None)
+    {
+        std::string message = "Failed creating a new machine for " + as_string(device_name);
+        Py_DECREF(device_name);
+        Py_DECREF(printer_type);
+        Py_DECREF(new_machine);
+        Py_DECREF(device);
+        if (call_logger_log("e", message.c_str()) != 0)
+        {
+            return -1;
+        }
+        return 0;
+    }
+    Py_DECREF(device_name);
+    Py_DECREF(printer_type);
+
+    if (cloud_output_device_manager_set_output_device_metadata_impl(manager, device, new_machine) != 0)
+    {
+        Py_DECREF(new_machine);
+        Py_DECREF(device);
+        return -1;
+    }
+
+    if (activate)
+    {
+        PyObject* application = cloud_output_device_manager_get_application_instance();
+        PyObject* machine_manager = application != nullptr ? PyObject_CallMethod(application, "getMachineManager", nullptr) : nullptr;
+        PyObject* machine_id = PyObject_CallMethod(new_machine, "getId", nullptr);
+        PyObject* activate_result = (machine_manager != nullptr && machine_id != nullptr)
+            ? PyObject_CallMethod(machine_manager, "setActiveMachine", "O", machine_id)
+            : nullptr;
+        Py_XDECREF(application);
+        Py_XDECREF(machine_manager);
+        Py_XDECREF(machine_id);
+        if (activate_result == nullptr)
+        {
+            Py_DECREF(new_machine);
+            Py_DECREF(device);
+            return -1;
+        }
+        Py_DECREF(activate_result);
+    }
+
+    Py_DECREF(new_machine);
+    Py_DECREF(device);
+    *created = 1;
+    return 0;
+}
+
+int cloud_output_device_manager_connect_to_active_machine_impl(PyObject* manager)
+{
+    PyObject* application = cloud_output_device_manager_get_application_instance();
+    PyObject* active_machine = application != nullptr ? PyObject_CallMethod(application, "getGlobalContainerStack", nullptr) : nullptr;
+    const int has_active_machine = active_machine != nullptr ? PyObject_IsTrue(active_machine) : -1;
+    if (application == nullptr || active_machine == nullptr || has_active_machine < 0)
+    {
+        Py_XDECREF(application);
+        Py_XDECREF(active_machine);
+        return -1;
+    }
+    if (has_active_machine == 0)
+    {
+        Py_DECREF(application);
+        Py_DECREF(active_machine);
+        return 0;
+    }
+
+    PyObject* output_device_manager = PyObject_CallMethod(application, "getOutputDeviceManager", nullptr);
+    PyObject* stored_cluster_id = PyObject_CallMethod(active_machine, "getMetaDataEntry", "s", "um_cloud_cluster_id");
+    PyObject* local_network_key = PyObject_CallMethod(active_machine, "getMetaDataEntry", "s", "um_network_key");
+    PyObject* remote_clusters = PyObject_GetAttrString(manager, "_remote_clusters");
+    PyObject* remote_values = remote_clusters != nullptr ? PyObject_CallMethod(remote_clusters, "values", nullptr) : nullptr;
+    PyObject* remote_sequence = remote_values != nullptr ? PySequence_Fast(remote_values, "remote clusters must be a sequence") : nullptr;
+    if (output_device_manager == nullptr || stored_cluster_id == nullptr || local_network_key == nullptr || remote_clusters == nullptr ||
+        remote_values == nullptr || remote_sequence == nullptr)
+    {
+        Py_XDECREF(output_device_manager);
+        Py_XDECREF(stored_cluster_id);
+        Py_XDECREF(local_network_key);
+        Py_XDECREF(remote_clusters);
+        Py_XDECREF(remote_values);
+        Py_XDECREF(remote_sequence);
+        Py_DECREF(application);
+        Py_DECREF(active_machine);
+        return -1;
+    }
+    Py_DECREF(remote_clusters);
+    Py_DECREF(remote_values);
+
+    const Py_ssize_t remote_count = PySequence_Fast_GET_SIZE(remote_sequence);
+    for (Py_ssize_t index = 0; index < remote_count; ++index)
+    {
+        PyObject* device = PySequence_Fast_GET_ITEM(remote_sequence, index);
+        PyObject* device_key = PyObject_GetAttrString(device, "key");
+        const int matches_cluster = device_key != nullptr ? PyObject_RichCompareBool(device_key, stored_cluster_id, Py_EQ) : -1;
+        if (device_key == nullptr || matches_cluster < 0)
+        {
+            Py_XDECREF(device_key);
+            Py_DECREF(remote_sequence);
+            Py_DECREF(output_device_manager);
+            Py_DECREF(stored_cluster_id);
+            Py_DECREF(local_network_key);
+            Py_DECREF(application);
+            Py_DECREF(active_machine);
+            return -1;
+        }
+
+        int should_connect = matches_cluster;
+        if (should_connect == 0)
+        {
+            const int has_network_key = PyObject_IsTrue(local_network_key);
+            if (has_network_key < 0)
+            {
+                Py_DECREF(device_key);
+                Py_DECREF(remote_sequence);
+                Py_DECREF(output_device_manager);
+                Py_DECREF(stored_cluster_id);
+                Py_DECREF(local_network_key);
+                Py_DECREF(application);
+                Py_DECREF(active_machine);
+                return -1;
+            }
+            if (has_network_key != 0)
+            {
+                PyObject* match_result = PyObject_CallMethod(device, "matchesNetworkKey", "O", local_network_key);
+                should_connect = match_result != nullptr ? PyObject_IsTrue(match_result) : -1;
+                Py_XDECREF(match_result);
+                if (should_connect < 0)
+                {
+                    Py_DECREF(device_key);
+                    Py_DECREF(remote_sequence);
+                    Py_DECREF(output_device_manager);
+                    Py_DECREF(stored_cluster_id);
+                    Py_DECREF(local_network_key);
+                    Py_DECREF(application);
+                    Py_DECREF(active_machine);
+                    return -1;
+                }
+            }
+        }
+
+        if (should_connect != 0)
+        {
+            if (cloud_output_device_manager_connect_to_output_device_impl(manager, device, active_machine) != 0)
+            {
+                Py_DECREF(device_key);
+                Py_DECREF(remote_sequence);
+                Py_DECREF(output_device_manager);
+                Py_DECREF(stored_cluster_id);
+                Py_DECREF(local_network_key);
+                Py_DECREF(application);
+                Py_DECREF(active_machine);
+                return -1;
+            }
+        }
+        else
+        {
+            PyObject* output_device_ids = PyObject_CallMethod(output_device_manager, "getOutputDeviceIds", nullptr);
+            const int contains = (output_device_ids != nullptr) ? PySequence_Contains(output_device_ids, device_key) : -1;
+            if (output_device_ids == nullptr || contains < 0)
+            {
+                Py_XDECREF(output_device_ids);
+                Py_DECREF(device_key);
+                Py_DECREF(remote_sequence);
+                Py_DECREF(output_device_manager);
+                Py_DECREF(stored_cluster_id);
+                Py_DECREF(local_network_key);
+                Py_DECREF(application);
+                Py_DECREF(active_machine);
+                return -1;
+            }
+            if (contains != 0)
+            {
+                PyObject* remove_result = PyObject_CallMethod(output_device_manager, "removeOutputDevice", "O", device_key);
+                if (remove_result == nullptr)
+                {
+                    Py_DECREF(output_device_ids);
+                    Py_DECREF(device_key);
+                    Py_DECREF(remote_sequence);
+                    Py_DECREF(output_device_manager);
+                    Py_DECREF(stored_cluster_id);
+                    Py_DECREF(local_network_key);
+                    Py_DECREF(application);
+                    Py_DECREF(active_machine);
+                    return -1;
+                }
+                Py_DECREF(remove_result);
+            }
+            Py_DECREF(output_device_ids);
+        }
+        Py_DECREF(device_key);
+    }
+    Py_DECREF(remote_sequence);
+
+    PyObject* definition = PyObject_GetAttrString(active_machine, "definition");
+    PyObject* definition_id = definition != nullptr ? PyObject_CallMethod(definition, "getId", nullptr) : nullptr;
+    PyObject* is_abstract = PyObject_CallMethod(active_machine, "getMetaDataEntry", "sO", "is_abstract_machine", Py_False);
+    const int is_abstract_machine = is_abstract != nullptr ? cloud_output_device_manager_parse_bool(is_abstract) : -1;
+    Py_XDECREF(is_abstract);
+    if (definition == nullptr || definition_id == nullptr || is_abstract_machine < 0)
+    {
+        Py_XDECREF(definition);
+        Py_XDECREF(definition_id);
+        Py_DECREF(output_device_manager);
+        Py_DECREF(stored_cluster_id);
+        Py_DECREF(local_network_key);
+        Py_DECREF(application);
+        Py_DECREF(active_machine);
+        return -1;
+    }
+
+    PyObject* abstract_clusters = PyObject_GetAttrString(manager, "_abstract_clusters");
+    PyObject* abstract_values = abstract_clusters != nullptr ? PyObject_CallMethod(abstract_clusters, "values", nullptr) : nullptr;
+    PyObject* abstract_sequence = abstract_values != nullptr ? PySequence_Fast(abstract_values, "abstract clusters must be a sequence") : nullptr;
+    Py_XDECREF(abstract_clusters);
+    Py_XDECREF(abstract_values);
+    if (abstract_sequence == nullptr)
+    {
+        Py_DECREF(definition);
+        Py_DECREF(definition_id);
+        Py_DECREF(output_device_manager);
+        Py_DECREF(stored_cluster_id);
+        Py_DECREF(local_network_key);
+        Py_DECREF(application);
+        Py_DECREF(active_machine);
+        return -1;
+    }
+
+    const Py_ssize_t abstract_count = PySequence_Fast_GET_SIZE(abstract_sequence);
+    for (Py_ssize_t index = 0; index < abstract_count; ++index)
+    {
+        PyObject* device = PySequence_Fast_GET_ITEM(abstract_sequence, index);
+        PyObject* printer_type = PyObject_GetAttrString(device, "printerType");
+        PyObject* device_key = PyObject_GetAttrString(device, "key");
+        const int matches_printer_type = printer_type != nullptr ? PyObject_RichCompareBool(printer_type, definition_id, Py_EQ) : -1;
+        if (printer_type == nullptr || device_key == nullptr || matches_printer_type < 0)
+        {
+            Py_XDECREF(printer_type);
+            Py_XDECREF(device_key);
+            Py_DECREF(abstract_sequence);
+            Py_DECREF(definition);
+            Py_DECREF(definition_id);
+            Py_DECREF(output_device_manager);
+            Py_DECREF(stored_cluster_id);
+            Py_DECREF(local_network_key);
+            Py_DECREF(application);
+            Py_DECREF(active_machine);
+            return -1;
+        }
+        if (matches_printer_type != 0 && is_abstract_machine != 0)
+        {
+            if (cloud_output_device_manager_connect_to_abstract_output_device_impl(device, active_machine) != 0)
+            {
+                Py_DECREF(printer_type);
+                Py_DECREF(device_key);
+                Py_DECREF(abstract_sequence);
+                Py_DECREF(definition);
+                Py_DECREF(definition_id);
+                Py_DECREF(output_device_manager);
+                Py_DECREF(stored_cluster_id);
+                Py_DECREF(local_network_key);
+                Py_DECREF(application);
+                Py_DECREF(active_machine);
+                return -1;
+            }
+        }
+        else
+        {
+            PyObject* output_device_ids = PyObject_CallMethod(output_device_manager, "getOutputDeviceIds", nullptr);
+            const int contains = (output_device_ids != nullptr) ? PySequence_Contains(output_device_ids, device_key) : -1;
+            if (output_device_ids == nullptr || contains < 0)
+            {
+                Py_XDECREF(output_device_ids);
+                Py_DECREF(printer_type);
+                Py_DECREF(device_key);
+                Py_DECREF(abstract_sequence);
+                Py_DECREF(definition);
+                Py_DECREF(definition_id);
+                Py_DECREF(output_device_manager);
+                Py_DECREF(stored_cluster_id);
+                Py_DECREF(local_network_key);
+                Py_DECREF(application);
+                Py_DECREF(active_machine);
+                return -1;
+            }
+            if (contains != 0)
+            {
+                PyObject* remove_result = PyObject_CallMethod(output_device_manager, "removeOutputDevice", "O", device_key);
+                if (remove_result == nullptr)
+                {
+                    Py_DECREF(output_device_ids);
+                    Py_DECREF(printer_type);
+                    Py_DECREF(device_key);
+                    Py_DECREF(abstract_sequence);
+                    Py_DECREF(definition);
+                    Py_DECREF(definition_id);
+                    Py_DECREF(output_device_manager);
+                    Py_DECREF(stored_cluster_id);
+                    Py_DECREF(local_network_key);
+                    Py_DECREF(application);
+                    Py_DECREF(active_machine);
+                    return -1;
+                }
+                Py_DECREF(remove_result);
+            }
+            Py_DECREF(output_device_ids);
+        }
+        Py_DECREF(printer_type);
+        Py_DECREF(device_key);
+    }
+
+    Py_DECREF(abstract_sequence);
+    Py_DECREF(definition);
+    Py_DECREF(definition_id);
+    Py_DECREF(output_device_manager);
+    Py_DECREF(stored_cluster_id);
+    Py_DECREF(local_network_key);
+    Py_DECREF(application);
+    Py_DECREF(active_machine);
+    return 0;
+}
+
+int cloud_output_device_manager_create_machine_stacks_impl(PyObject* manager, PyObject* discovered_clusters)
+{
+    PyObject* cluster_sequence = PySequence_Fast(discovered_clusters, "discovered clusters must be a sequence");
+    PyObject* remote_clusters = PyObject_GetAttrString(manager, "_remote_clusters");
+    PyObject* um_cloud_printers = PyObject_GetAttrString(manager, "_um_cloud_printers");
+    PyObject* abstract_clusters = PyObject_GetAttrString(manager, "_abstract_clusters");
+    PyObject* api_client = PyObject_GetAttrString(manager, "_api");
+    PyObject* application = cloud_output_device_manager_get_application_instance();
+    PyObject* machine_manager = application != nullptr ? PyObject_CallMethod(application, "getMachineManager", nullptr) : nullptr;
+    if (cluster_sequence == nullptr || remote_clusters == nullptr || um_cloud_printers == nullptr || abstract_clusters == nullptr ||
+        api_client == nullptr || application == nullptr || machine_manager == nullptr)
+    {
+        Py_XDECREF(cluster_sequence);
+        Py_XDECREF(remote_clusters);
+        Py_XDECREF(um_cloud_printers);
+        Py_XDECREF(abstract_clusters);
+        Py_XDECREF(api_client);
+        Py_XDECREF(application);
+        Py_XDECREF(machine_manager);
+        return -1;
+    }
+
+    std::map<std::string, std::string> host_guid_map;
+    PyObject* printer_items = PyMapping_Items(um_cloud_printers);
+    PyObject* printer_sequence = printer_items != nullptr ? PySequence_Fast(printer_items, "cloud printers must be a sequence") : nullptr;
+    Py_XDECREF(printer_items);
+    if (printer_sequence == nullptr)
+    {
+        Py_DECREF(cluster_sequence);
+        Py_DECREF(remote_clusters);
+        Py_DECREF(um_cloud_printers);
+        Py_DECREF(abstract_clusters);
+        Py_DECREF(api_client);
+        Py_DECREF(application);
+        Py_DECREF(machine_manager);
+        return -1;
+    }
+    const Py_ssize_t printer_count = PySequence_Fast_GET_SIZE(printer_sequence);
+    for (Py_ssize_t index = 0; index < printer_count; ++index)
+    {
+        PyObject* item = PySequence_Fast_GET_ITEM(printer_sequence, index);
+        PyObject* device_cluster_id = PySequence_GetItem(item, 0);
+        PyObject* machine = PySequence_GetItem(item, 1);
+        PyObject* host_guid = machine != nullptr ? PyObject_CallMethod(machine, "getMetaDataEntry", "s", "host_guid") : nullptr;
+        const int has_host_guid = host_guid != nullptr ? PyObject_IsTrue(host_guid) : -1;
+        if (device_cluster_id == nullptr || machine == nullptr || host_guid == nullptr || has_host_guid < 0)
+        {
+            Py_XDECREF(device_cluster_id);
+            Py_XDECREF(machine);
+            Py_XDECREF(host_guid);
+            Py_DECREF(printer_sequence);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(abstract_clusters);
+            Py_DECREF(api_client);
+            Py_DECREF(application);
+            Py_DECREF(machine_manager);
+            return -1;
+        }
+        if (has_host_guid != 0)
+        {
+            host_guid_map.emplace(as_string(host_guid), as_string(device_cluster_id));
+        }
+        Py_DECREF(device_cluster_id);
+        Py_DECREF(machine);
+        Py_DECREF(host_guid);
+    }
+    Py_DECREF(printer_sequence);
+
+    std::set<std::string> online_cluster_names;
+    std::vector<PyObject*> new_output_devices;
+    bool remote_clusters_added = false;
+    const Py_ssize_t cluster_count = PySequence_Fast_GET_SIZE(cluster_sequence);
+    for (Py_ssize_t index = 0; index < cluster_count; ++index)
+    {
+        PyObject* cluster_data = PySequence_Fast_GET_ITEM(cluster_sequence, index);
+        PyObject* cluster_class = import_attr("plugins.UM3NetworkPrinting.src.Cloud.CloudOutputDeviceManager", "CloudOutputDevice");
+        PyObject* output_device = cluster_class != nullptr ? PyObject_CallFunctionObjArgs(cluster_class, api_client, cluster_data, nullptr) : nullptr;
+        Py_XDECREF(cluster_class);
+        if (output_device == nullptr)
+        {
+            for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(abstract_clusters);
+            Py_DECREF(api_client);
+            Py_DECREF(application);
+            Py_DECREF(machine_manager);
+            return -1;
+        }
+
+        PyObject* cluster_online = PyObject_GetAttrString(cluster_data, "is_online");
+        PyObject* cluster_name = PyObject_GetAttrString(cluster_data, "friendly_name");
+        const int is_online = cluster_online != nullptr ? PyObject_IsTrue(cluster_online) : -1;
+        const int has_name = cluster_name != nullptr ? (cluster_name != Py_None && PyObject_IsTrue(cluster_name)) : -1;
+        if (cluster_online == nullptr || cluster_name == nullptr || is_online < 0 || has_name < 0)
+        {
+            Py_XDECREF(cluster_online);
+            Py_XDECREF(cluster_name);
+            Py_DECREF(output_device);
+            for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(abstract_clusters);
+            Py_DECREF(api_client);
+            Py_DECREF(application);
+            Py_DECREF(machine_manager);
+            return -1;
+        }
+        if (is_online != 0 && has_name != 0)
+        {
+            online_cluster_names.insert(lowercase_ascii(as_string(cluster_name)));
+        }
+        Py_DECREF(cluster_online);
+        Py_DECREF(cluster_name);
+
+        PyObject* printer_type = PyObject_GetAttrString(cluster_data, "printer_type");
+        const int has_abstract_cluster = (printer_type != nullptr) ? PyDict_Contains(abstract_clusters, printer_type) : -1;
+        if (printer_type == nullptr || has_abstract_cluster < 0)
+        {
+            Py_XDECREF(printer_type);
+            Py_DECREF(output_device);
+            for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(abstract_clusters);
+            Py_DECREF(api_client);
+            Py_DECREF(application);
+            Py_DECREF(machine_manager);
+            return -1;
+        }
+        if (has_abstract_cluster == 0)
+        {
+            PyObject* abstract_class = import_attr("plugins.UM3NetworkPrinting.src.Cloud.CloudOutputDeviceManager", "AbstractCloudOutputDevice");
+            PyObject* request_write = PyObject_GetAttrString(manager, "_requestWrite");
+            PyObject* refresh_connections = PyObject_GetAttrString(manager, "refreshConnections");
+            PyObject* abstract_device = (abstract_class != nullptr && request_write != nullptr && refresh_connections != nullptr)
+                ? PyObject_CallFunctionObjArgs(abstract_class, api_client, printer_type, request_write, refresh_connections, nullptr)
+                : nullptr;
+            PyObject* stack_builder = import_attr("cura.Settings.CuraStackBuilder", "CuraStackBuilder");
+            PyObject* abstract_machine = stack_builder != nullptr ? PyObject_CallMethod(stack_builder, "createAbstractMachine", "O", printer_type) : nullptr;
+            Py_XDECREF(abstract_class);
+            Py_XDECREF(request_write);
+            Py_XDECREF(refresh_connections);
+            Py_XDECREF(stack_builder);
+            Py_XDECREF(abstract_machine);
+            if (abstract_device == nullptr || PyObject_SetItem(abstract_clusters, printer_type, abstract_device) != 0)
+            {
+                Py_XDECREF(abstract_device);
+                Py_DECREF(printer_type);
+                Py_DECREF(output_device);
+                for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+                Py_DECREF(cluster_sequence);
+                Py_DECREF(remote_clusters);
+                Py_DECREF(um_cloud_printers);
+                Py_DECREF(abstract_clusters);
+                Py_DECREF(api_client);
+                Py_DECREF(application);
+                Py_DECREF(machine_manager);
+                return -1;
+            }
+            Py_DECREF(abstract_device);
+        }
+
+        PyObject* host_guid = PyObject_GetAttrString(cluster_data, "host_guid");
+        const std::string host_guid_text = host_guid != nullptr ? as_string(host_guid) : "";
+        const auto existing_host = host_guid_map.find(host_guid_text);
+        if (host_guid == nullptr)
+        {
+            Py_DECREF(printer_type);
+            Py_DECREF(output_device);
+            for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(abstract_clusters);
+            Py_DECREF(api_client);
+            Py_DECREF(application);
+            Py_DECREF(machine_manager);
+            return -1;
+        }
+        if (existing_host != host_guid_map.end())
+        {
+            PyObject* metadata = Py_BuildValue("{s:s}", "host_guid", existing_host->first.c_str());
+            PyObject* device_printer_type = PyObject_GetAttrString(output_device, "printerType");
+            PyObject* existing_machine = (device_printer_type != nullptr && metadata != nullptr)
+                ? PyObject_CallMethod(machine_manager, "getMachine", "OO", device_printer_type, metadata)
+                : nullptr;
+            PyObject* current_cluster_id = existing_machine != nullptr ? PyObject_CallMethod(existing_machine, "getMetaDataEntry", "s", "um_cloud_cluster_id") : nullptr;
+            PyObject* new_device_key = PyObject_GetAttrString(output_device, "key");
+            const int cluster_changed = (current_cluster_id != nullptr && new_device_key != nullptr)
+                ? PyObject_RichCompareBool(current_cluster_id, new_device_key, Py_NE)
+                : -1;
+            Py_XDECREF(metadata);
+            Py_XDECREF(device_printer_type);
+            Py_XDECREF(current_cluster_id);
+            if (existing_machine == nullptr || new_device_key == nullptr || cluster_changed < 0)
+            {
+                Py_XDECREF(existing_machine);
+                Py_XDECREF(new_device_key);
+                Py_DECREF(host_guid);
+                Py_DECREF(printer_type);
+                Py_DECREF(output_device);
+                for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+                Py_DECREF(cluster_sequence);
+                Py_DECREF(remote_clusters);
+                Py_DECREF(um_cloud_printers);
+                Py_DECREF(abstract_clusters);
+                Py_DECREF(api_client);
+                Py_DECREF(application);
+                Py_DECREF(machine_manager);
+                return -1;
+            }
+            if (existing_machine != Py_None && cluster_changed != 0 &&
+                cloud_output_device_manager_update_outdated_machine_impl(manager, existing_machine, output_device) != 0)
+            {
+                Py_DECREF(existing_machine);
+                Py_DECREF(new_device_key);
+                Py_DECREF(host_guid);
+                Py_DECREF(printer_type);
+                Py_DECREF(output_device);
+                for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+                Py_DECREF(cluster_sequence);
+                Py_DECREF(remote_clusters);
+                Py_DECREF(um_cloud_printers);
+                Py_DECREF(abstract_clusters);
+                Py_DECREF(api_client);
+                Py_DECREF(application);
+                Py_DECREF(machine_manager);
+                return -1;
+            }
+            Py_DECREF(existing_machine);
+            Py_DECREF(new_device_key);
+        }
+        Py_DECREF(host_guid);
+
+        PyObject* output_device_printer_type = PyObject_GetAttrString(output_device, "printerType");
+        PyObject* output_device_key = PyObject_GetAttrString(output_device, "key");
+        PyObject* cluster_host_name = PyObject_GetAttrString(cluster_data, "host_name");
+        PyObject* network_key = cluster_host_name != nullptr ? PyUnicode_FromFormat("%S*", cluster_host_name) : nullptr;
+        PyObject* metadata_cluster = output_device_key != nullptr ? Py_BuildValue("{s:O}", "um_cloud_cluster_id", output_device_key) : nullptr;
+        PyObject* metadata_network = network_key != nullptr ? Py_BuildValue("{s:O}", "um_network_key", network_key) : nullptr;
+        PyObject* existing_cloud_machine = (output_device_printer_type != nullptr && metadata_cluster != nullptr)
+            ? PyObject_CallMethod(machine_manager, "getMachine", "OO", output_device_printer_type, metadata_cluster)
+            : nullptr;
+        PyObject* existing_network_machine = (output_device_printer_type != nullptr && metadata_network != nullptr)
+            ? PyObject_CallMethod(machine_manager, "getMachine", "OO", output_device_printer_type, metadata_network)
+            : nullptr;
+        const int has_cloud_machine = existing_cloud_machine != nullptr ? (existing_cloud_machine != Py_None && PyObject_IsTrue(existing_cloud_machine)) : -1;
+        const int has_network_machine = existing_network_machine != nullptr ? (existing_network_machine != Py_None && PyObject_IsTrue(existing_network_machine)) : -1;
+        if (output_device_printer_type == nullptr || output_device_key == nullptr || cluster_host_name == nullptr || network_key == nullptr ||
+            metadata_cluster == nullptr || metadata_network == nullptr || existing_cloud_machine == nullptr || existing_network_machine == nullptr ||
+            has_cloud_machine < 0 || has_network_machine < 0)
+        {
+            Py_XDECREF(output_device_printer_type);
+            Py_XDECREF(output_device_key);
+            Py_XDECREF(cluster_host_name);
+            Py_XDECREF(network_key);
+            Py_XDECREF(metadata_cluster);
+            Py_XDECREF(metadata_network);
+            Py_XDECREF(existing_cloud_machine);
+            Py_XDECREF(existing_network_machine);
+            Py_DECREF(printer_type);
+            Py_DECREF(output_device);
+            for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(abstract_clusters);
+            Py_DECREF(api_client);
+            Py_DECREF(application);
+            Py_DECREF(machine_manager);
+            return -1;
+        }
+
+        if (has_cloud_machine == 0 && has_network_machine == 0)
+        {
+            new_output_devices.push_back(output_device);
+        }
+        else
+        {
+            PyObject* device_id = PyObject_CallMethod(output_device, "getId", nullptr);
+            const int known_remote = device_id != nullptr ? PyDict_Contains(remote_clusters, device_id) : -1;
+            if (device_id == nullptr || known_remote < 0)
+            {
+                Py_XDECREF(device_id);
+                Py_DECREF(output_device_printer_type);
+                Py_DECREF(output_device_key);
+                Py_DECREF(cluster_host_name);
+                Py_DECREF(network_key);
+                Py_DECREF(metadata_cluster);
+                Py_DECREF(metadata_network);
+                Py_DECREF(existing_cloud_machine);
+                Py_DECREF(existing_network_machine);
+                Py_DECREF(printer_type);
+                Py_DECREF(output_device);
+                for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+                Py_DECREF(cluster_sequence);
+                Py_DECREF(remote_clusters);
+                Py_DECREF(um_cloud_printers);
+                Py_DECREF(abstract_clusters);
+                Py_DECREF(api_client);
+                Py_DECREF(application);
+                Py_DECREF(machine_manager);
+                return -1;
+            }
+            if (known_remote == 0)
+            {
+                if (PyDict_SetItem(remote_clusters, device_id, output_device) != 0)
+                {
+                    Py_DECREF(device_id);
+                    Py_DECREF(output_device_printer_type);
+                    Py_DECREF(output_device_key);
+                    Py_DECREF(cluster_host_name);
+                    Py_DECREF(network_key);
+                    Py_DECREF(metadata_cluster);
+                    Py_DECREF(metadata_network);
+                    Py_DECREF(existing_cloud_machine);
+                    Py_DECREF(existing_network_machine);
+                    Py_DECREF(printer_type);
+                    Py_DECREF(output_device);
+                    for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+                    Py_DECREF(cluster_sequence);
+                    Py_DECREF(remote_clusters);
+                    Py_DECREF(um_cloud_printers);
+                    Py_DECREF(abstract_clusters);
+                    Py_DECREF(api_client);
+                    Py_DECREF(application);
+                    Py_DECREF(machine_manager);
+                    return -1;
+                }
+                remote_clusters_added = true;
+            }
+            else
+            {
+                PyObject* linked_machine = PyDict_GetItemWithError(um_cloud_printers, output_device_key);
+                if (linked_machine == nullptr && PyErr_Occurred())
+                {
+                    Py_DECREF(device_id);
+                    Py_DECREF(output_device_printer_type);
+                    Py_DECREF(output_device_key);
+                    Py_DECREF(cluster_host_name);
+                    Py_DECREF(network_key);
+                    Py_DECREF(metadata_cluster);
+                    Py_DECREF(metadata_network);
+                    Py_DECREF(existing_cloud_machine);
+                    Py_DECREF(existing_network_machine);
+                    Py_DECREF(printer_type);
+                    Py_DECREF(output_device);
+                    for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+                    Py_DECREF(cluster_sequence);
+                    Py_DECREF(remote_clusters);
+                    Py_DECREF(um_cloud_printers);
+                    Py_DECREF(abstract_clusters);
+                    Py_DECREF(api_client);
+                    Py_DECREF(application);
+                    Py_DECREF(machine_manager);
+                    return -1;
+                }
+                if (linked_machine != nullptr)
+                {
+                    PyObject* linked_value = PyObject_CallMethod(linked_machine, "getMetaDataEntry", "ss", "um_linked_to_account", "true");
+                    const int is_linked = linked_value != nullptr ? cloud_output_device_manager_parse_bool(linked_value) : -1;
+                    Py_XDECREF(linked_value);
+                    if (is_linked < 0)
+                    {
+                        Py_DECREF(device_id);
+                        Py_DECREF(output_device_printer_type);
+                        Py_DECREF(output_device_key);
+                        Py_DECREF(cluster_host_name);
+                        Py_DECREF(network_key);
+                        Py_DECREF(metadata_cluster);
+                        Py_DECREF(metadata_network);
+                        Py_DECREF(existing_cloud_machine);
+                        Py_DECREF(existing_network_machine);
+                        Py_DECREF(printer_type);
+                        Py_DECREF(output_device);
+                        for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+                        Py_DECREF(cluster_sequence);
+                        Py_DECREF(remote_clusters);
+                        Py_DECREF(um_cloud_printers);
+                        Py_DECREF(abstract_clusters);
+                        Py_DECREF(api_client);
+                        Py_DECREF(application);
+                        Py_DECREF(machine_manager);
+                        return -1;
+                    }
+                    if (is_linked == 0)
+                    {
+                        PyObject* relink_result = PyObject_CallMethod(linked_machine, "setMetaDataEntry", "sO", "um_linked_to_account", Py_True);
+                        if (relink_result == nullptr)
+                        {
+                            Py_DECREF(device_id);
+                            Py_DECREF(output_device_printer_type);
+                            Py_DECREF(output_device_key);
+                            Py_DECREF(cluster_host_name);
+                            Py_DECREF(network_key);
+                            Py_DECREF(metadata_cluster);
+                            Py_DECREF(metadata_network);
+                            Py_DECREF(existing_cloud_machine);
+                            Py_DECREF(existing_network_machine);
+                            Py_DECREF(printer_type);
+                            Py_DECREF(output_device);
+                            for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+                            Py_DECREF(cluster_sequence);
+                            Py_DECREF(remote_clusters);
+                            Py_DECREF(um_cloud_printers);
+                            Py_DECREF(abstract_clusters);
+                            Py_DECREF(api_client);
+                            Py_DECREF(application);
+                            Py_DECREF(machine_manager);
+                            return -1;
+                        }
+                        Py_DECREF(relink_result);
+                    }
+                }
+            }
+            Py_DECREF(device_id);
+            Py_DECREF(output_device);
+        }
+
+        Py_DECREF(output_device_printer_type);
+        Py_DECREF(output_device_key);
+        Py_DECREF(cluster_host_name);
+        Py_DECREF(network_key);
+        Py_DECREF(metadata_cluster);
+        Py_DECREF(metadata_network);
+        Py_DECREF(existing_cloud_machine);
+        Py_DECREF(existing_network_machine);
+        Py_DECREF(printer_type);
+
+        PyObject* process_events_result = PyObject_CallMethod(application, "processEvents", nullptr);
+        if (process_events_result == nullptr)
+        {
+            for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(abstract_clusters);
+            Py_DECREF(api_client);
+            Py_DECREF(application);
+            Py_DECREF(machine_manager);
+            return -1;
+        }
+        Py_DECREF(process_events_result);
+    }
+
+    PyObject* discovered_cloud_printers_model = PyObject_CallMethod(application, "getDiscoveredCloudPrintersModel", nullptr);
+    PyObject* new_devices_payload = PyList_New(0);
+    if (discovered_cloud_printers_model == nullptr || new_devices_payload == nullptr)
+    {
+        Py_XDECREF(discovered_cloud_printers_model);
+        Py_XDECREF(new_devices_payload);
+        for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+        Py_DECREF(cluster_sequence);
+        Py_DECREF(remote_clusters);
+        Py_DECREF(um_cloud_printers);
+        Py_DECREF(abstract_clusters);
+        Py_DECREF(api_client);
+        Py_DECREF(application);
+        Py_DECREF(machine_manager);
+        return -1;
+    }
+    for (PyObject* output_device : new_output_devices)
+    {
+        PyObject* payload = Py_BuildValue("{s:O,s:O,s:O,s:O}",
+                                          "key", PyObject_GetAttrString(output_device, "key"),
+                                          "name", PyObject_GetAttrString(output_device, "name"),
+                                          "machine_type", PyObject_GetAttrString(output_device, "printerTypeName"),
+                                          "firmware_version", PyObject_GetAttrString(output_device, "firmwareVersion"));
+        if (payload == nullptr || PyList_Append(new_devices_payload, payload) != 0)
+        {
+            Py_XDECREF(payload);
+            Py_DECREF(discovered_cloud_printers_model);
+            Py_DECREF(new_devices_payload);
+            for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(abstract_clusters);
+            Py_DECREF(api_client);
+            Py_DECREF(application);
+            Py_DECREF(machine_manager);
+            return -1;
+        }
+        Py_DECREF(payload);
+    }
+    PyObject* add_discovered_result = PyObject_CallMethod(discovered_cloud_printers_model, "addDiscoveredCloudPrinters", "O", new_devices_payload);
+    Py_DECREF(discovered_cloud_printers_model);
+    Py_DECREF(new_devices_payload);
+    if (add_discovered_result == nullptr)
+    {
+        for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+        Py_DECREF(cluster_sequence);
+        Py_DECREF(remote_clusters);
+        Py_DECREF(um_cloud_printers);
+        Py_DECREF(abstract_clusters);
+        Py_DECREF(api_client);
+        Py_DECREF(application);
+        Py_DECREF(machine_manager);
+        return -1;
+    }
+    Py_DECREF(add_discovered_result);
+
+    if (new_output_devices.empty())
+    {
+        if (remote_clusters_added && cloud_output_device_manager_connect_to_active_machine_impl(manager) != 0)
+        {
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(abstract_clusters);
+            Py_DECREF(api_client);
+            Py_DECREF(application);
+            Py_DECREF(machine_manager);
+            return -1;
+        }
+        Py_DECREF(cluster_sequence);
+        Py_DECREF(remote_clusters);
+        Py_DECREF(um_cloud_printers);
+        Py_DECREF(abstract_clusters);
+        Py_DECREF(api_client);
+        Py_DECREF(application);
+        Py_DECREF(machine_manager);
+        return 0;
+    }
+
+    std::sort(new_output_devices.begin(), new_output_devices.end(), [&](PyObject* left, PyObject* right) {
+        const std::string left_name = lowercase_ascii(as_string(PyObject_GetAttrString(left, "name")));
+        const std::string right_name = lowercase_ascii(as_string(PyObject_GetAttrString(right, "name")));
+        const bool left_online = online_cluster_names.count(left_name) != 0;
+        const bool right_online = online_cluster_names.count(right_name) != 0;
+        if (left_online != right_online)
+        {
+            return left_online;
+        }
+        return left_name < right_name;
+    });
+
+    PyObject* message_class = import_attr("plugins.UM3NetworkPrinting.src.Cloud.CloudOutputDeviceManager", "NewPrinterDetectedMessage");
+    PyObject* message = message_class != nullptr ? PyObject_CallFunction(message_class, "n", static_cast<Py_ssize_t>(new_output_devices.size())) : nullptr;
+    Py_XDECREF(message_class);
+    if (message == nullptr)
+    {
+        for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+        Py_DECREF(cluster_sequence);
+        Py_DECREF(remote_clusters);
+        Py_DECREF(um_cloud_printers);
+        Py_DECREF(abstract_clusters);
+        Py_DECREF(api_client);
+        Py_DECREF(application);
+        Py_DECREF(machine_manager);
+        return -1;
+    }
+    PyObject* show_result = PyObject_CallMethod(message, "show", nullptr);
+    if (show_result == nullptr)
+    {
+        Py_DECREF(message);
+        for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+        Py_DECREF(cluster_sequence);
+        Py_DECREF(remote_clusters);
+        Py_DECREF(um_cloud_printers);
+        Py_DECREF(abstract_clusters);
+        Py_DECREF(api_client);
+        Py_DECREF(application);
+        Py_DECREF(machine_manager);
+        return -1;
+    }
+    Py_DECREF(show_result);
+
+    PyObject* new_devices_added = PyList_New(0);
+    if (new_devices_added == nullptr)
+    {
+        Py_DECREF(message);
+        for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+        Py_DECREF(cluster_sequence);
+        Py_DECREF(remote_clusters);
+        Py_DECREF(um_cloud_printers);
+        Py_DECREF(abstract_clusters);
+        Py_DECREF(api_client);
+        Py_DECREF(application);
+        Py_DECREF(machine_manager);
+        return -1;
+    }
+
+    for (PyObject* output_device : new_output_devices)
+    {
+        PyObject* update_progress_result = PyObject_CallMethod(message, "updateProgressText", "O", output_device);
+        PyObject* device_id = PyObject_CallMethod(output_device, "getId", nullptr);
+        const int has_active_machine = PyObject_GetAttrString(machine_manager, "activeMachine") != nullptr
+            ? PyObject_IsTrue(PyObject_GetAttrString(machine_manager, "activeMachine"))
+            : -1;
+        if (update_progress_result == nullptr || device_id == nullptr || has_active_machine < 0 || PyDict_SetItem(remote_clusters, device_id, output_device) != 0)
+        {
+            Py_XDECREF(update_progress_result);
+            Py_XDECREF(device_id);
+            Py_DECREF(new_devices_added);
+            Py_DECREF(message);
+            for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(abstract_clusters);
+            Py_DECREF(api_client);
+            Py_DECREF(application);
+            Py_DECREF(machine_manager);
+            return -1;
+        }
+        Py_DECREF(update_progress_result);
+
+        int created = 0;
+        if (cloud_output_device_manager_create_machine_from_discovered_device_impl(manager, device_id, has_active_machine == 0, &created) != 0)
+        {
+            Py_DECREF(device_id);
+            Py_DECREF(new_devices_added);
+            Py_DECREF(message);
+            for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(abstract_clusters);
+            Py_DECREF(api_client);
+            Py_DECREF(application);
+            Py_DECREF(machine_manager);
+            return -1;
+        }
+        if (created != 0 && PyList_Append(new_devices_added, output_device) != 0)
+        {
+            Py_DECREF(device_id);
+            Py_DECREF(new_devices_added);
+            Py_DECREF(message);
+            for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+            Py_DECREF(cluster_sequence);
+            Py_DECREF(remote_clusters);
+            Py_DECREF(um_cloud_printers);
+            Py_DECREF(abstract_clusters);
+            Py_DECREF(api_client);
+            Py_DECREF(application);
+            Py_DECREF(machine_manager);
+            return -1;
+        }
+        Py_DECREF(device_id);
+    }
+
+    PyObject* all_new_devices = PyList_New(static_cast<Py_ssize_t>(new_output_devices.size()));
+    if (all_new_devices == nullptr)
+    {
+        Py_DECREF(new_devices_added);
+        Py_DECREF(message);
+        for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+        Py_DECREF(cluster_sequence);
+        Py_DECREF(remote_clusters);
+        Py_DECREF(um_cloud_printers);
+        Py_DECREF(abstract_clusters);
+        Py_DECREF(api_client);
+        Py_DECREF(application);
+        Py_DECREF(machine_manager);
+        return -1;
+    }
+    for (Py_ssize_t index = 0; index < static_cast<Py_ssize_t>(new_output_devices.size()); ++index)
+    {
+        PyObject* output_device = new_output_devices[static_cast<size_t>(index)];
+        Py_INCREF(output_device);
+        PyList_SET_ITEM(all_new_devices, index, output_device);
+    }
+    PyObject* finalize_result = PyObject_CallMethod(message, "finalize", "OO", new_devices_added, all_new_devices);
+    Py_DECREF(all_new_devices);
+    Py_DECREF(new_devices_added);
+    Py_DECREF(message);
+    for (PyObject* pending_device : new_output_devices) Py_DECREF(pending_device);
+    Py_DECREF(cluster_sequence);
+    Py_DECREF(remote_clusters);
+    Py_DECREF(um_cloud_printers);
+    Py_DECREF(abstract_clusters);
+    Py_DECREF(api_client);
+    Py_DECREF(application);
+    Py_DECREF(machine_manager);
+    if (finalize_result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(finalize_result);
+    return 0;
+}
+
+PyObject* cloud_output_device_manager_get_remote_clusters(PyObject*, PyObject* args);
+PyObject* cloud_output_device_manager_on_get_remote_clusters_finished(PyObject*, PyObject* args);
+
+PyObject* cloud_output_device_manager_create_machine_stacks(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    PyObject* discovered_clusters = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:cloud_output_device_manager_create_machine_stacks", &manager, &discovered_clusters))
+    {
+        return nullptr;
+    }
+    if (cloud_output_device_manager_create_machine_stacks_impl(manager, discovered_clusters) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* cloud_output_device_manager_update_outdated_machine(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    PyObject* outdated_machine = nullptr;
+    PyObject* new_cloud_output_device = nullptr;
+    if (!PyArg_ParseTuple(args, "OOO:cloud_output_device_manager_update_outdated_machine", &manager, &outdated_machine, &new_cloud_output_device))
+    {
+        return nullptr;
+    }
+    if (cloud_output_device_manager_update_outdated_machine_impl(manager, outdated_machine, new_cloud_output_device) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* cloud_output_device_manager_create_machine_from_discovered_device(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    PyObject* key = nullptr;
+    int activate = 1;
+    if (!PyArg_ParseTuple(args, "OOp:cloud_output_device_manager_create_machine_from_discovered_device", &manager, &key, &activate))
+    {
+        return nullptr;
+    }
+    int created = 0;
+    if (cloud_output_device_manager_create_machine_from_discovered_device_impl(manager, key, activate != 0, &created) != 0)
+    {
+        return nullptr;
+    }
+    if (created != 0)
+    {
+        Py_RETURN_TRUE;
+    }
+    Py_RETURN_FALSE;
+}
+
+PyObject* cloud_output_device_manager_connect_to_active_machine(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    if (!PyArg_ParseTuple(args, "O:cloud_output_device_manager_connect_to_active_machine", &manager))
+    {
+        return nullptr;
+    }
+    if (cloud_output_device_manager_connect_to_active_machine_impl(manager) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* cloud_output_device_manager_set_output_device_metadata(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    PyObject* device = nullptr;
+    PyObject* machine = nullptr;
+    if (!PyArg_ParseTuple(args, "OOO:cloud_output_device_manager_set_output_device_metadata", &manager, &device, &machine))
+    {
+        return nullptr;
+    }
+    if (cloud_output_device_manager_set_output_device_metadata_impl(manager, device, machine) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* cloud_output_device_manager_connect_to_abstract_output_device(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    PyObject* device = nullptr;
+    PyObject* machine = nullptr;
+    if (!PyArg_ParseTuple(args, "OOO:cloud_output_device_manager_connect_to_abstract_output_device", &manager, &device, &machine))
+    {
+        return nullptr;
+    }
+    (void) manager;
+    if (cloud_output_device_manager_connect_to_abstract_output_device_impl(device, machine) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* cloud_output_device_manager_connect_to_output_device(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    PyObject* device = nullptr;
+    PyObject* machine = nullptr;
+    if (!PyArg_ParseTuple(args, "OOO:cloud_output_device_manager_connect_to_output_device", &manager, &device, &machine))
+    {
+        return nullptr;
+    }
+    if (cloud_output_device_manager_connect_to_output_device_impl(manager, device, machine) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
 PyObject* cloud_output_device_manager_start(PyObject*, PyObject* args)
 {
     PyObject* manager = nullptr;
@@ -2656,7 +4161,9 @@ PyObject* cloud_output_device_manager_start(PyObject*, PyObject* args)
         return nullptr;
     }
 
-    PyObject* get_clusters_result = PyObject_CallMethod(manager, "_getRemoteClusters", nullptr);
+    PyObject* get_clusters_args = PyTuple_Pack(1, manager);
+    PyObject* get_clusters_result = get_clusters_args != nullptr ? cloud_output_device_manager_get_remote_clusters(nullptr, get_clusters_args) : nullptr;
+    Py_XDECREF(get_clusters_args);
     if (get_clusters_result == nullptr)
     {
         Py_DECREF(account);
@@ -2705,7 +4212,9 @@ PyObject* cloud_output_device_manager_stop(PyObject*, PyObject* args)
         return nullptr;
     }
     PyObject* empty_clusters = PyList_New(0);
-    PyObject* finish_result = empty_clusters != nullptr ? PyObject_CallMethod(manager, "_onGetRemoteClustersFinished", "O", empty_clusters) : nullptr;
+    PyObject* finish_args = empty_clusters != nullptr ? PyTuple_Pack(2, manager, empty_clusters) : nullptr;
+    PyObject* finish_result = finish_args != nullptr ? cloud_output_device_manager_on_get_remote_clusters_finished(nullptr, finish_args) : nullptr;
+    Py_XDECREF(finish_args);
     Py_XDECREF(empty_clusters);
     if (finish_result == nullptr)
     {
@@ -2723,12 +4232,10 @@ PyObject* cloud_output_device_manager_refresh_connections(PyObject*, PyObject* a
         return nullptr;
     }
 
-    PyObject* refresh_result = PyObject_CallMethod(manager, "_connectToActiveMachine", nullptr);
-    if (refresh_result == nullptr)
+    if (cloud_output_device_manager_connect_to_active_machine_impl(manager) != 0)
     {
         return nullptr;
     }
-    Py_DECREF(refresh_result);
     Py_RETURN_NONE;
 }
 
@@ -2747,7 +4254,12 @@ PyObject* cloud_output_device_manager_on_login_state_changed(PyObject*, PyObject
         return nullptr;
     }
 
-    PyObject* result = PyObject_CallMethod(manager, logged_in != 0 ? "start" : "stop", nullptr);
+    PyObject* helper_args = PyTuple_Pack(1, manager);
+    PyObject* result = helper_args != nullptr
+        ? (logged_in != 0 ? cloud_output_device_manager_start(nullptr, helper_args)
+                          : cloud_output_device_manager_stop(nullptr, helper_args))
+        : nullptr;
+    Py_XDECREF(helper_args);
     if (result == nullptr)
     {
         return nullptr;
@@ -3136,8 +4648,7 @@ PyObject* cloud_output_device_manager_on_get_remote_clusters_finished(PyObject*,
         Py_DECREF(host_guid);
     }
 
-    PyObject* create_result = PyObject_CallMethod(manager, "_createMachineStacksForDiscoveredClusters", "O", new_clusters);
-    if (create_result == nullptr)
+    if (cloud_output_device_manager_create_machine_stacks_impl(manager, new_clusters) != 0)
     {
         Py_DECREF(cluster_sequence);
         Py_DECREF(new_clusters);
@@ -3147,7 +4658,6 @@ PyObject* cloud_output_device_manager_on_get_remote_clusters_finished(PyObject*,
         Py_DECREF(um_cloud_printers);
         return nullptr;
     }
-    Py_DECREF(create_result);
 
     if (cloud_output_device_manager_update_online_printers_impl(all_clusters) != 0)
     {
@@ -3418,8 +4928,7 @@ PyObject* cloud_output_device_manager_on_get_remote_clusters_finished(PyObject*,
 
     if (has_offline_devices != 0)
     {
-        PyObject* reconnect_result = PyObject_CallMethod(manager, "_connectToActiveMachine", nullptr);
-        if (reconnect_result == nullptr)
+        if (cloud_output_device_manager_connect_to_active_machine_impl(manager) != 0)
         {
             Py_DECREF(offline_device_keys);
             Py_DECREF(removed_device_keys);
@@ -3431,7 +4940,6 @@ PyObject* cloud_output_device_manager_on_get_remote_clusters_finished(PyObject*,
             Py_DECREF(um_cloud_printers);
             return nullptr;
         }
-        Py_DECREF(reconnect_result);
     }
 
     Py_DECREF(offline_device_keys);

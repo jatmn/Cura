@@ -28,9 +28,9 @@ PRODUCTION_PYTHON_SURFACES: Dict[str, PythonSurface] = {
         path = "plugins/UM3NetworkPrinting/src/UM3OutputDevicePlugin.py",
         classification = "migration_candidate",
         owner = "output_device",
-        python_work = ("output-device adapter calls", "cloud machine-stack creation", "cloud output-device activation and removal UI"),
+        python_work = ("output-device adapter calls", "removed-printer confirmation UI"),
         native_task = "native.network_discovery",
-        completion_gate = "C++ owns deferred startup, restart/idempotence, ZeroConf browser lifecycle, manual/local discovery transport, public local/cloud manager lifecycle/orchestration, local discovered-device/manual-address bookkeeping, and cloud sync/account reconciliation; Python only adapts output-device plugin calls while cloud machine creation/activation and removed-printer UI move native"
+        completion_gate = "C++ owns deferred startup, restart/idempotence, ZeroConf browser lifecycle, manual/local discovery transport, public local/cloud manager lifecycle/orchestration, local discovered-device/manual-address bookkeeping, cloud sync/account reconciliation, cloud machine-stack creation/update, and cloud output-device activation; the remaining migration work is removing the bundled output-device plugin shell and removed-printer confirmation UI from Python"
     ),
     "convex_hull_scene_entry": PythonSurface(
         path = "cura/Scene/ConvexHullDecorator.py",

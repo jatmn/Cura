@@ -12,13 +12,10 @@ from UM.Logger import Logger  # To log errors talking to the API.
 from UM.Message import Message
 from UM.Settings.Interfaces import ContainerInterface
 from UM.Signal import Signal
-from UM.Util import parseBool
 from cura.API import Account
 from cura.API.Account import SyncState
 from cura.CuraApplication import CuraApplication
 from cura.Native import _cura_native_core
-from cura.Settings.CuraContainerRegistry import CuraContainerRegistry  # To update printer metadata with information received about cloud printers.
-from cura.Settings.CuraStackBuilder import CuraStackBuilder
 from cura.Settings.GlobalStack import GlobalStack
 from cura.UltimakerCloud.UltimakerCloudConstants import META_CAPABILITIES, META_UM_LINKED_TO_ACCOUNT
 from .AbstractCloudOutputDevice import AbstractCloudOutputDevice
@@ -110,91 +107,7 @@ class CloudOutputDeviceManager:
         message.show()
 
     def _createMachineStacksForDiscoveredClusters(self, discovered_clusters: List[CloudClusterResponse]) -> None:
-        """**Synchronously** create machines for discovered devices
-
-        Any new machines are made available to the user.
-        May take a long time to complete. This currently forcefully calls the "processEvents", which isn't
-        the nicest solution out there. We might need to consider moving this into a job later!
-        """
-        new_output_devices: List[CloudOutputDevice] = []
-        remote_clusters_added = False
-
-        # Create a map that maps the HOST_GUID to the DEVICE_CLUSTER_ID
-        host_guid_map: Dict[str, str] = {machine.getMetaDataEntry(self.META_HOST_GUID): device_cluster_id
-                                         for device_cluster_id, machine in self._um_cloud_printers.items()
-                                         if machine.getMetaDataEntry(self.META_HOST_GUID)}
-
-        machine_manager = CuraApplication.getInstance().getMachineManager()
-
-        for cluster_data in discovered_clusters:
-            output_device = CloudOutputDevice(self._api, cluster_data)
-
-            if cluster_data.printer_type not in self._abstract_clusters:
-                self._abstract_clusters[cluster_data.printer_type] = AbstractCloudOutputDevice(self._api, cluster_data.printer_type, self._requestWrite, self.refreshConnections)
-                # Ensure that the abstract machine is added (either because it was never added, or it somehow got
-                # removed)
-                _abstract_machine = CuraStackBuilder.createAbstractMachine(cluster_data.printer_type)
-
-            # If the machine already existed before, it will be present in the host_guid_map
-            if cluster_data.host_guid in host_guid_map:
-                machine = machine_manager.getMachine(output_device.printerType, {self.META_HOST_GUID: cluster_data.host_guid})
-                if machine and machine.getMetaDataEntry(self.META_CLUSTER_ID) != output_device.key:
-                    # If the retrieved device has a different cluster_id than the existing machine, bring the existing
-                    # machine up-to-date.
-                    self._updateOutdatedMachine(outdated_machine = machine, new_cloud_output_device = output_device)
-
-            # Create a machine if we don't already have it. Do not make it the active machine.
-            # We only need to add it if it wasn't already added by "local" network or by cloud.
-            if machine_manager.getMachine(output_device.printerType, {self.META_CLUSTER_ID: output_device.key}) is None \
-                    and machine_manager.getMachine(output_device.printerType, {self.META_NETWORK_KEY: cluster_data.host_name + "*"}) is None:  # The host name is part of the network key.
-                new_output_devices.append(output_device)
-            elif output_device.getId() not in self._remote_clusters:
-                self._remote_clusters[output_device.getId()] = output_device
-                remote_clusters_added = True
-            # If a printer that was removed from the account is re-added, change its metadata to mark it not removed
-            # from the account
-            elif not parseBool(self._um_cloud_printers[output_device.key].getMetaDataEntry(META_UM_LINKED_TO_ACCOUNT, "true")):
-                self._um_cloud_printers[output_device.key].setMetaDataEntry(META_UM_LINKED_TO_ACCOUNT, True)
-            # As adding a lot of machines might take some time, ensure that the GUI (and progress message) is updated
-            CuraApplication.getInstance().processEvents()
-
-        # Inform the Cloud printers model about new devices.
-        new_devices_list_of_dicts = [{
-                "key": d.getId(),
-                "name": d.name,
-                "machine_type": d.printerTypeName,
-                "firmware_version": d.firmwareVersion} for d in new_output_devices]
-        discovered_cloud_printers_model = CuraApplication.getInstance().getDiscoveredCloudPrintersModel()
-        discovered_cloud_printers_model.addDiscoveredCloudPrinters(new_devices_list_of_dicts)
-
-        if not new_output_devices:
-            if remote_clusters_added:
-                self._connectToActiveMachine()
-            return
-
-        # Sort new_devices on online status first, alphabetical second.
-        # Since the first device might be activated in case there is no active printer yet,
-        # it would be nice to prioritize online devices
-        online_cluster_names = {c.friendly_name.lower() for c in discovered_clusters if c.is_online and not c.friendly_name is None}
-        new_output_devices.sort(key = lambda x: ("a{}" if x.name.lower() in online_cluster_names else "b{}").format(x.name.lower()))
-
-        message = NewPrinterDetectedMessage(num_printers_found = len(new_output_devices))
-        message.show()
-
-        new_devices_added = []
-
-        for idx, output_device in enumerate(new_output_devices):
-            message.updateProgressText(output_device)
-
-            self._remote_clusters[output_device.getId()] = output_device
-
-            # If there is no active machine, activate the first available cloud printer
-            activate = not CuraApplication.getInstance().getMachineManager().activeMachine
-
-            if self._createMachineFromDiscoveredDevice(output_device.getId(), activate = activate):
-                new_devices_added.append(output_device)
-
-        message.finalize(new_devices_added, new_output_devices)
+        _cura_native_core.cloud_output_device_manager_create_machine_stacks(self, discovered_clusters)
 
     @staticmethod
     def _updateOnlinePrinters(printer_responses: Dict[str, CloudClusterResponse]) -> None:
@@ -205,29 +118,7 @@ class CloudOutputDeviceManager:
         _cura_native_core.cloud_output_device_manager_update_online_printers(printer_responses)
 
     def _updateOutdatedMachine(self, outdated_machine: GlobalStack, new_cloud_output_device: CloudOutputDevice) -> None:
-        """
-         Update the cloud metadata of a pre-existing machine that is rediscovered (e.g. if the printer was removed and
-         re-added to the account) and delete the old CloudOutputDevice related to this machine.
-
-        :param outdated_machine: The cloud machine that needs to be brought up-to-date with the new data received from
-                                 the account
-        :param new_cloud_output_device: The new CloudOutputDevice that should be linked to the pre-existing machine
-        :return: None
-        """
-        old_cluster_id = outdated_machine.getMetaDataEntry(self.META_CLUSTER_ID)
-        outdated_machine.setMetaDataEntry(self.META_CLUSTER_ID, new_cloud_output_device.key)
-        outdated_machine.setMetaDataEntry(META_UM_LINKED_TO_ACCOUNT, True)
-
-        # Cleanup the remains of the old CloudOutputDevice(old_cluster_id)
-        self._um_cloud_printers[new_cloud_output_device.key] = self._um_cloud_printers.pop(old_cluster_id)
-        output_device_manager = CuraApplication.getInstance().getOutputDeviceManager()
-        if old_cluster_id in output_device_manager.getOutputDeviceIds():
-            output_device_manager.removeOutputDevice(old_cluster_id)
-        if old_cluster_id in self._remote_clusters:
-            # We need to close the device so that it stops checking for its status
-            self._remote_clusters[old_cluster_id].close()
-            del self._remote_clusters[old_cluster_id]
-            self._remote_clusters[new_cloud_output_device.key] = new_cloud_output_device
+        _cura_native_core.cloud_output_device_manager_update_outdated_machine(self, outdated_machine, new_cloud_output_device)
 
     def _devicesRemovedFromAccount(self, removed_device_ids: Set[str]) -> None:
         """
@@ -246,93 +137,19 @@ class CloudOutputDeviceManager:
         _cura_native_core.cloud_output_device_manager_on_discovered_device_removed(self, device_id)
 
     def _createMachineFromDiscoveredDevice(self, key: str, activate: bool = True) -> bool:
-        device = self._remote_clusters.get(key)
-        if not device:
-            return False
-
-        # Create a new machine.
-        # We do not use MachineManager.addMachine here because we need to set the cluster ID before activating it.
-        new_machine = CuraStackBuilder.createMachine(device.name, device.printerType, show_warning_message=False)
-        if not new_machine:
-            Logger.error(f"Failed creating a new machine for {device.name}")
-            return False
-
-        self._setOutputDeviceMetadata(device, new_machine)
-
-        if activate:
-            CuraApplication.getInstance().getMachineManager().setActiveMachine(new_machine.getId())
-
-        return True
+        return _cura_native_core.cloud_output_device_manager_create_machine_from_discovered_device(self, key, activate)
 
     def _connectToActiveMachine(self) -> None:
-        """Callback for when the active machine was changed by the user"""
-        active_machine = CuraApplication.getInstance().getGlobalContainerStack()
-        if not active_machine:
-            return
-
-        # Check if we should directly connect with a "normal" CloudOutputDevice or that we should connect to an
-        # 'abstract' one
-        output_device_manager = CuraApplication.getInstance().getOutputDeviceManager()
-        stored_cluster_id = active_machine.getMetaDataEntry(self.META_CLUSTER_ID)
-        local_network_key = active_machine.getMetaDataEntry(self.META_NETWORK_KEY)
-
-        # Copy of the device list, to prevent modifying the list while iterating, if a device gets added asynchronously.
-        remote_cluster_copy: List[CloudOutputDevice] = list(self._remote_clusters.values())
-        for device in remote_cluster_copy:
-            if device.key == stored_cluster_id:
-                # Connect to it if the stored ID matches.
-                self._connectToOutputDevice(device, active_machine)
-            elif local_network_key and device.matchesNetworkKey(local_network_key):
-                # Connect to it if we can match the local network key that was already present.
-                self._connectToOutputDevice(device, active_machine)
-            elif device.key in output_device_manager.getOutputDeviceIds():
-                # Remove device if it is not meant for the active machine.
-                output_device_manager.removeOutputDevice(device.key)
-
-        # Update state of all abstract output devices
-        remote_abstract_cluster_copy: List[CloudOutputDevice] = list(self._abstract_clusters.values())
-        for device in remote_abstract_cluster_copy:
-            if device.printerType == active_machine.definition.getId() and parseBool(active_machine.getMetaDataEntry("is_abstract_machine", False)):
-                self._connectToAbstractOutputDevice(device, active_machine)
-            elif device.key in output_device_manager.getOutputDeviceIds():
-                output_device_manager.removeOutputDevice(device.key)
+        _cura_native_core.cloud_output_device_manager_connect_to_active_machine(self)
 
     def _setOutputDeviceMetadata(self, device: CloudOutputDevice, machine: GlobalStack):
-        machine.setName(device.name)
-        machine.setMetaDataEntry(self.META_CLUSTER_ID, device.key)
-        machine.setMetaDataEntry(self.META_HOST_GUID, device.clusterData.host_guid)
-        machine.setMetaDataEntry("group_name", device.name)
-        machine.setMetaDataEntry("group_size", device.clusterSize)
-        digital_factory_string = self.i18n_catalog.i18nc("info:name", "Ultimaker Digital Factory")
-        digital_factory_link = f"<a href='https://digitalfactory.ultimaker.com?utm_source=cura&utm_medium=software&" \
-                               f"utm_campaign=change-account-remove-printer'>{digital_factory_string}</a>"
-        removal_warning_string = self.i18n_catalog.i18nc("@message {printer_name} is replaced with the name of the printer", "{printer_name} will be removed until the next account sync.").format(printer_name = device.name) \
-            + "<br>" + self.i18n_catalog.i18nc("@message {printer_name} is replaced with the name of the printer", "To remove {printer_name} permanently, visit {digital_factory_link}").format(printer_name = device.name, digital_factory_link = digital_factory_link) \
-            + "<br><br>" + self.i18n_catalog.i18nc("@message {printer_name} is replaced with the name of the printer", "Are you sure you want to remove {printer_name} temporarily?").format(printer_name = device.name)
-        machine.setMetaDataEntry("removal_warning", removal_warning_string)
-        machine.addConfiguredConnectionType(device.connectionType.value)
+        _cura_native_core.cloud_output_device_manager_set_output_device_metadata(self, device, machine)
 
     def _connectToAbstractOutputDevice(self, device: AbstractCloudOutputDevice, machine: GlobalStack) -> None:
-        Logger.debug(f"Attempting to connect to abstract machine {machine.id}")
-        if not device.isConnected():
-            device.connect()
-        machine.addConfiguredConnectionType(device.connectionType.value)
-
-        output_device_manager = CuraApplication.getInstance().getOutputDeviceManager()
-        if device.key not in output_device_manager.getOutputDeviceIds():
-            output_device_manager.addOutputDevice(device)
+        _cura_native_core.cloud_output_device_manager_connect_to_abstract_output_device(self, device, machine)
 
     def _connectToOutputDevice(self, device: CloudOutputDevice, machine: GlobalStack) -> None:
-        """Connects to an output device and makes sure it is registered in the output device manager."""
-
-        self._setOutputDeviceMetadata(device, machine)
-
-        if not device.isConnected():
-            device.connect()
-
-        output_device_manager = CuraApplication.getInstance().getOutputDeviceManager()
-        if device.key not in output_device_manager.getOutputDeviceIds():
-            output_device_manager.addOutputDevice(device)
+        _cura_native_core.cloud_output_device_manager_connect_to_output_device(self, device, machine)
 
     def _printerRemoved(self, container: ContainerInterface) -> None:
         """
