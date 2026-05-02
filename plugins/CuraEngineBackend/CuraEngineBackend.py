@@ -20,7 +20,6 @@ from UM.Message import Message
 from UM.PluginRegistry import PluginRegistry
 from UM.Platform import Platform
 from UM.Qt.Duration import DurationFormat
-from UM.Scene.Iterator.DepthFirstIterator import DepthFirstIterator
 from UM.Settings.Interfaces import DefinitionContainerInterface
 from UM.Settings.SettingInstance import SettingInstance #For typing.
 from UM.Tool import Tool #For typing.
@@ -352,72 +351,7 @@ class CuraEngineBackend(QObject, Backend):
 
     def slice(self) -> None:
         """Perform a slice of the scene."""
-
-        if not self._init_done:
-            self._immediate_slice_after_init = True
-            return
-        self._immediate_slice_after_init = False
-
-        self._createSnapshot()
-
-        self.startPlugins()
-
-        Logger.log("i", "Starting to slice...")
-        self._time_start_process = time()
-        if not self._build_plates_to_be_sliced:
-            self.processingProgress.emit(1.0)
-            Logger.log("w", "Slice unnecessary, nothing has changed that needs reslicing.")
-            self.setState(BackendState.Done)
-            return
-
-        if self._process_layers_job:
-            Logger.log("d", "Process layers job still busy, trying later.")
-            return
-
-        if not hasattr(self._scene, "gcode_dict"):
-            self._scene.gcode_dict = {}  # type: ignore
-            # We need to ignore type because we are creating the missing attribute here.
-
-        # see if we really have to slice
-        application = CuraApplication.getInstance()
-        active_build_plate = application.getMultiBuildPlateModel().activeBuildPlate
-        build_plate_to_be_sliced = self._build_plates_to_be_sliced.pop(0)
-        Logger.log("d", "Going to slice build plate [%s]!" % build_plate_to_be_sliced)
-        num_objects = self._numObjectsPerBuildPlate()
-
-        self._stored_layer_data = []
-
-        if build_plate_to_be_sliced not in num_objects or num_objects[build_plate_to_be_sliced] == 0:
-            self._scene.gcode_dict[build_plate_to_be_sliced] = []   # type: ignore
-            # We need to ignore the type because we created this attribute above.
-            Logger.log("d", "Build plate %s has no objects to be sliced, skipping", build_plate_to_be_sliced)
-            if self._build_plates_to_be_sliced:
-                self.slice()
-            return
-        self._stored_optimized_layer_data[build_plate_to_be_sliced] = []
-        if application.getPrintInformation() and build_plate_to_be_sliced == active_build_plate:
-            application.getPrintInformation().setToZeroPrintInformation(build_plate_to_be_sliced)
-
-        if self._process is None:  # type: ignore
-            self._createSocket()
-        self.stopSlicing()
-        self._engine_is_fresh = False  # Yes we're going to use the engine
-
-        self.processingProgress.emit(0.0)
-        self.backendStateChange.emit(BackendState.NotStarted)
-
-        self._scene.gcode_dict[build_plate_to_be_sliced] = []  # type: ignore #[] indexed by build plate number
-        self._slicing = True
-        self.slicingStarted.emit()
-
-        self.determineAutoSlicing()  # Switch timer on or off if appropriate
-
-        slice_message = self._socket.createMessage("cura.proto.Slice")
-        self._start_slice_job = StartSliceJob(slice_message)
-        self._start_slice_job_build_plate = build_plate_to_be_sliced
-        self._start_slice_job.setBuildPlate(self._start_slice_job_build_plate)
-        self._start_slice_job.start()
-        self._start_slice_job.finished.connect(self._onStartSliceCompleted)
+        _cura_native_core.start_backend_slice(self)
 
     def _terminate(self) -> None:
         """Terminate the engine process.
@@ -470,42 +404,11 @@ class CuraEngineBackend(QObject, Backend):
             - preference auto slice is off
             - decorator isBlockSlicing is found (used in g-code reader)
         """
-        enable_timer = True
-        self._is_disabled = False
-
-        if not CuraApplication.getInstance().getPreferences().getValue("general/auto_slice"):
-            enable_timer = False
-        for node in DepthFirstIterator(self._scene.getRoot()):
-            if node.callDecoration("isBlockSlicing"):
-                enable_timer = False
-                self.setState(BackendState.Disabled)
-                self._is_disabled = True
-            gcode_list = node.callDecoration("getGCodeList")
-            if gcode_list is not None:
-                self._scene.gcode_dict[node.callDecoration("getBuildPlateNumber")] = gcode_list  # type: ignore
-                # We need to ignore type because we generate this attribute dynamically.
-
-        if self._use_timer == enable_timer:
-            return self._use_timer
-        if enable_timer:
-            self.setState(BackendState.NotStarted)
-            self.enableTimer()
-            return True
-        else:
-            self.disableTimer()
-            return False
+        return _cura_native_core.determine_backend_auto_slicing(self)
 
     def _numObjectsPerBuildPlate(self) -> Dict[int, int]:
         """Return a dict with number of objects per build plate"""
-
-        num_objects: Dict[int, int] = defaultdict(int)
-        for node in DepthFirstIterator(self._scene.getRoot()):
-            # Only count sliceable objects
-            if node.callDecoration("isSliceable"):
-                build_plate_number = node.callDecoration("getBuildPlateNumber")
-                if build_plate_number is not None:
-                    num_objects[build_plate_number] += 1
-        return num_objects
+        return _cura_native_core.count_backend_objects_per_build_plate(self)
 
     def _onSceneChanged(self, source: SceneNode) -> None:
         """Listener for when the scene has changed.
@@ -514,53 +417,7 @@ class CuraEngineBackend(QObject, Backend):
 
         :param source: The scene node that was changed.
         """
-
-        if not source.callDecoration("isSliceable") and source != self._scene.getRoot():
-            return
-
-        # This case checks if the source node is a node that contains GCode. In this case the
-        # current layer data is removed so the previous data is not rendered - CURA-4821
-        if source.callDecoration("isBlockSlicing") and source.callDecoration("getLayerData"):
-            self._stored_optimized_layer_data = {}
-
-        build_plate_changed = set()
-        source_build_plate_number = source.callDecoration("getBuildPlateNumber")
-        if source == self._scene.getRoot():
-            # we got the root node
-            num_objects = self._numObjectsPerBuildPlate()
-            for build_plate_number in list(self._last_num_objects.keys()) + list(num_objects.keys()):
-                if build_plate_number not in self._last_num_objects or num_objects[build_plate_number] != self._last_num_objects[build_plate_number]:
-                    self._last_num_objects[build_plate_number] = num_objects[build_plate_number]
-                    build_plate_changed.add(build_plate_number)
-        else:
-            # we got a single scenenode
-            if not source.callDecoration("isGroup"):
-                mesh_data = source.getMeshData()
-                if mesh_data is None or mesh_data.getVertices() is None:
-                    return
-
-            # There are some SceneNodes that do not have any build plate associated, then do not add to the list.
-            if source_build_plate_number is not None:
-                build_plate_changed.add(source_build_plate_number)
-
-        if not build_plate_changed:
-            return
-
-        if self._tool_active:
-            # do it later, each source only has to be done once
-            if source not in self._postponed_scene_change_sources:
-                self._postponed_scene_change_sources.append(source)
-            return
-
-        self.stopSlicing()
-        for build_plate_number in build_plate_changed:
-            if build_plate_number not in self._build_plates_to_be_sliced:
-                self._build_plates_to_be_sliced.append(build_plate_number)
-            self.printDurationMessage.emit(source_build_plate_number, {}, [])
-        self.processingProgress.emit(0.0)
-        self._clearLayerData(build_plate_changed)
-
-        self._invokeSlice()
+        _cura_native_core.backend_on_scene_changed(self, source)
 
     def _onSocketError(self, error: Arcus.Error) -> None:
         """Called when an error occurs in the socket connection towards the engine.
@@ -591,44 +448,18 @@ class CuraEngineBackend(QObject, Backend):
 
     # Check if there's any slicable object in the scene.
     def hasSlicableObject(self) -> bool:
-        has_slicable = False
-        for node in DepthFirstIterator(self._scene.getRoot()):
-            if node.callDecoration("isSliceable"):
-                has_slicable = True
-                break
-        return has_slicable
+        return _cura_native_core.backend_has_slicable_object(self)
 
     def _clearLayerData(self, build_plate_numbers: Set = None) -> None:
         """Remove old layer data (if any)"""
-
-        # Clear out any old gcode
-        self._scene.gcode_dict = {}  # type: ignore
-
-        for node in DepthFirstIterator(self._scene.getRoot()):
-            if node.callDecoration("getLayerData"):
-                if not build_plate_numbers or node.callDecoration("getBuildPlateNumber") in build_plate_numbers:
-                    # We can assume that all nodes have a parent as we're looping through the scene and filter out root
-                    cast(SceneNode, node.getParent()).removeChild(node)
+        _cura_native_core.backend_clear_layer_data(self, build_plate_numbers)
 
     def markSliceAll(self) -> None:
-        for build_plate_number in range(CuraApplication.getInstance().getMultiBuildPlateModel().maxBuildPlate + 1):
-            if build_plate_number not in self._build_plates_to_be_sliced:
-                self._build_plates_to_be_sliced.append(build_plate_number)
+        _cura_native_core.backend_mark_slice_all(self)
 
     def needsSlicing(self) -> None:
         """Convenient function: mark everything to slice, emit state and clear layer data"""
-
-        # CURA-6604: If there's no slicable object, do not (try to) trigger slice, which will clear all the current
-        # gcode. This can break Gcode file loading if it tries to remove it afterwards.
-        if not self.hasSlicableObject():
-            return
-        self.determineAutoSlicing()
-        self.stopSlicing()
-        self.markSliceAll()
-        self.processingProgress.emit(0.0)
-        if not self._use_timer:
-            # With manually having to slice, we want to clear the old invalid layer data.
-            self._clearLayerData()
+        _cura_native_core.backend_needs_slicing(self)
 
     def _onSettingChanged(self, instance: SettingInstance, property: str) -> None:
         """A setting has changed, so check if we must reslice.
@@ -645,13 +476,7 @@ class CuraEngineBackend(QObject, Backend):
                 self._change_timer.stop()
 
     def _onStackErrorCheckFinished(self) -> None:
-        self.determineAutoSlicing()
-        if self._is_disabled:
-            return
-
-        if not self._slicing and self._build_plates_to_be_sliced:
-            self.needsSlicing()
-            self._onChanged()
+        _cura_native_core.backend_on_stack_error_check_finished(self)
 
     def _onLayerMessage(self, message: Arcus.PythonMessage) -> None:
         """Called when a sliced layer data message is received from the engine.
@@ -682,17 +507,7 @@ class CuraEngineBackend(QObject, Backend):
         self.setState(BackendState.Processing)
 
     def _invokeSlice(self) -> None:
-        if self._use_timer:
-            # if the error check is scheduled, wait for the error check finish signal to trigger auto-slice,
-            # otherwise business as usual
-            if self._machine_error_checker is None:
-                self._change_timer.stop()
-                return
-
-            if self._machine_error_checker.needToWaitForResult:
-                self._change_timer.stop()
-            else:
-                self._change_timer.start()
+        _cura_native_core.backend_invoke_slice(self)
 
     def _onSlicingFinishedMessage(self, message: Arcus.PythonMessage) -> None:
         """Called when the engine sends a message that slicing is finished.
@@ -796,19 +611,7 @@ class CuraEngineBackend(QObject, Backend):
 
         This indicates that we should probably re-slice soon.
         """
-
-        self.needsSlicing()
-        if self._use_timer:
-            # if the error check is scheduled, wait for the error check finish signal to trigger auto-slice,
-            # otherwise business as usual
-            if self._machine_error_checker is None:
-                self._change_timer.stop()
-                return
-
-            if self._machine_error_checker.needToWaitForResult:
-                self._change_timer.stop()
-            else:
-                self._change_timer.start()
+        _cura_native_core.backend_on_changed(self)
 
     def _onPrintTimeMaterialEstimates(self, message: Arcus.PythonMessage) -> None:
         """Called when a print time message is received from the engine.
@@ -1036,10 +839,4 @@ class CuraEngineBackend(QObject, Backend):
             self._change_timer.start()
 
     def _extruderChanged(self) -> None:
-        if not self._multi_build_plate_model:
-            Logger.log("w", "CuraEngineBackend does not have multi_build_plate_model assigned!")
-            return
-        for build_plate_number in range(self._multi_build_plate_model.maxBuildPlate + 1):
-            if build_plate_number not in self._build_plates_to_be_sliced:
-                self._build_plates_to_be_sliced.append(build_plate_number)
-        self._invokeSlice()
+        _cura_native_core.backend_on_extruder_changed(self)

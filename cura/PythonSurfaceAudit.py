@@ -52,9 +52,9 @@ PRODUCTION_PYTHON_SURFACES: Dict[str, PythonSurface] = {
         path = "plugins/CuraEngineBackend/CuraEngineBackend.py",
         classification = "migration_candidate",
         owner = "slicing",
-        python_work = ("backend process lifecycle", "scene-driven slice scheduling", "gcode post-processing"),
+        python_work = ("backend process lifecycle", "gcode post-processing"),
         native_task = "native.slice_backend_flow",
-        completion_gate = "C++ owns slice-job completion handling, engine send pipeline, process lifecycle, and slice scheduling end to end"
+        completion_gate = "C++ owns slice scheduling, slice-job completion handling, engine send pipeline, process lifecycle, and gcode post-processing end to end"
     ),
     "setting_visibility_model": PythonSurface(
         path = "cura/Machines/Models/SettingVisibilityPresetsModel.py",

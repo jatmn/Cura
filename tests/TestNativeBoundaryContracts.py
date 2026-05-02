@@ -233,6 +233,35 @@ def test_cura_engine_backend_start_slice_completion_is_a_native_handoff():
     native_complete.assert_called_once_with(backend, job)
 
 
+def test_cura_engine_backend_slice_is_a_native_handoff():
+    backend = type("BackendShell", (), {})()
+
+    with patch.object(CuraEngineBackendModule._cura_native_core, "start_backend_slice") as native_slice:
+        CuraEngineBackendModule.CuraEngineBackend.slice(backend)
+
+    native_slice.assert_called_once_with(backend)
+
+
+def test_cura_engine_backend_auto_slice_state_is_a_native_handoff():
+    backend = type("BackendShell", (), {})()
+
+    with patch.object(CuraEngineBackendModule._cura_native_core, "determine_backend_auto_slicing", return_value = True) as native_auto:
+        result = CuraEngineBackendModule.CuraEngineBackend.determineAutoSlicing(backend)
+
+    native_auto.assert_called_once_with(backend)
+    assert result is True
+
+
+def test_cura_engine_backend_scene_change_is_a_native_handoff():
+    backend = type("BackendShell", (), {})()
+    source = object()
+
+    with patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_scene_changed") as native_scene_change:
+        CuraEngineBackendModule.CuraEngineBackend._onSceneChanged(backend, source)
+
+    native_scene_change.assert_called_once_with(backend, source)
+
+
 def test_qt_thread_affinity_stays_out_of_native_helper_contract():
     assert "Qt" in CONVEX_HULL_CONTRACT.thread_affinity
     assert "main thread" in CONVEX_HULL_CONTRACT.thread_affinity

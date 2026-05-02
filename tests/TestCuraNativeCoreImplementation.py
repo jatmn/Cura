@@ -1117,6 +1117,231 @@ def test_native_start_slice_completion_stops_non_ui_build_plate_error():
     backend.backendError.emit.assert_not_called()
 
 
+def test_native_start_backend_slice_bootstraps_start_slice_job_from_backend_shell():
+    class Iterator:
+        def __init__(self, root):
+            self._root = root
+
+        def __iter__(self):
+            return iter(self._root)
+
+    class SliceNode:
+        def callDecoration(self, name):
+            if name == "isSliceable":
+                return True
+            if name == "getBuildPlateNumber":
+                return 0
+            if name == "isBlockSlicing":
+                return False
+            if name == "getGCodeList":
+                return None
+            if name == "getLayerData":
+                return None
+            raise AssertionError(name)
+
+    class FakeScene:
+        def getRoot(self):
+            return [SliceNode()]
+
+    class FakeSignal:
+        def __init__(self):
+            self.emit = MagicMock()
+
+    class FakeSocket:
+        def __init__(self):
+            self.message = object()
+
+        def createMessage(self, message_type):
+            assert message_type == "cura.proto.Slice"
+            return self.message
+
+    class FakeStartSliceJobShell:
+        instances = []
+
+        def __init__(self, slice_message):
+            self.slice_message = slice_message
+            self.build_plate = None
+            self.started = False
+            self.finished = MagicMock()
+            FakeStartSliceJobShell.instances.append(self)
+
+        def setBuildPlate(self, build_plate):
+            self.build_plate = build_plate
+
+        def start(self):
+            self.started = True
+
+    backend = type("BackendShell", (), {})()
+    backend._init_done = True
+    backend._immediate_slice_after_init = False
+    backend._build_plates_to_be_sliced = [0]
+    backend._process_layers_job = None
+    backend._scene = FakeScene()
+    backend._stored_layer_data = ["stale"]
+    backend._stored_optimized_layer_data = {}
+    backend._process = object()
+    backend._socket = FakeSocket()
+    backend._engine_is_fresh = True
+    backend._slicing = False
+    backend._start_slice_job = None
+    backend._start_slice_job_build_plate = None
+    backend._time_start_process = None
+    backend._use_timer = True
+    backend._is_disabled = False
+    backend._change_timer = MagicMock()
+    backend._machine_error_checker = MagicMock()
+    backend._machine_error_checker.needToWaitForResult = False
+    backend.processingProgress = FakeSignal()
+    backend.backendStateChange = FakeSignal()
+    backend.slicingStarted = FakeSignal()
+    backend.startPlugins = MagicMock()
+    backend._createSnapshot = MagicMock()
+    backend.stopSlicing = MagicMock()
+    backend._onStartSliceCompleted = MagicMock()
+    backend.enableTimer = MagicMock()
+    backend.disableTimer = MagicMock()
+    backend.setState = MagicMock()
+
+    application = MagicMock()
+    application.getPreferences.return_value.getValue.return_value = True
+    application.getMultiBuildPlateModel.return_value.activeBuildPlate = 0
+    application.getPrintInformation.return_value = MagicMock()
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application), \
+            patch("UM.Scene.Iterator.DepthFirstIterator.DepthFirstIterator", Iterator), \
+            patch("plugins.CuraEngineBackend.StartSliceJob.StartSliceJob", FakeStartSliceJobShell):
+        _cura_native_core.start_backend_slice(backend)
+
+    assert backend._build_plates_to_be_sliced == []
+    assert backend._slicing is True
+    assert backend._start_slice_job is FakeStartSliceJobShell.instances[0]
+    assert backend._start_slice_job_build_plate == 0
+    assert backend._stored_optimized_layer_data[0] == []
+    assert backend._scene.gcode_dict[0] == []
+    assert FakeStartSliceJobShell.instances[0].slice_message is backend._socket.message
+    assert FakeStartSliceJobShell.instances[0].build_plate == 0
+    assert FakeStartSliceJobShell.instances[0].started is True
+    FakeStartSliceJobShell.instances[0].finished.connect.assert_called_once_with(backend._onStartSliceCompleted)
+    backend.startPlugins.assert_called_once_with()
+    backend._createSnapshot.assert_called_once_with()
+    backend.stopSlicing.assert_called_once_with()
+    backend.processingProgress.emit.assert_called_with(0.0)
+    backend.slicingStarted.emit.assert_called_once_with()
+
+
+def test_native_determine_backend_auto_slicing_disables_timer_and_tracks_gcode_lists():
+    class Iterator:
+        def __init__(self, root):
+            self._root = root
+
+        def __iter__(self):
+            return iter(self._root)
+
+    class GCodeNode:
+        def callDecoration(self, name):
+            if name == "isBlockSlicing":
+                return True
+            if name == "getGCodeList":
+                return ["G1 X1 Y1"]
+            if name == "getBuildPlateNumber":
+                return 1
+            raise AssertionError(name)
+
+    backend = type("BackendShell", (), {})()
+    backend._scene = type("Scene", (), {"getRoot": lambda self: [GCodeNode()]})()
+    backend._use_timer = True
+    backend._is_disabled = False
+    backend.enableTimer = MagicMock()
+    backend.disableTimer = MagicMock()
+    backend.setState = MagicMock()
+
+    application = MagicMock()
+    application.getPreferences.return_value.getValue.return_value = True
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application), \
+            patch("UM.Scene.Iterator.DepthFirstIterator.DepthFirstIterator", Iterator):
+        result = _cura_native_core.determine_backend_auto_slicing(backend)
+
+    assert result is False
+    assert backend._is_disabled is True
+    assert backend._scene.gcode_dict == {1: ["G1 X1 Y1"]}
+    backend.disableTimer.assert_called_once_with()
+
+
+def test_native_backend_on_scene_changed_queues_plate_clears_layers_and_starts_timer():
+    class Iterator:
+        def __init__(self, root):
+            self._root = root
+
+        def __iter__(self):
+            return iter(self._root)
+
+    class Parent:
+        def __init__(self):
+            self.removeChild = MagicMock()
+
+    class GroupNode:
+        def __init__(self, parent):
+            self._parent = parent
+
+        def callDecoration(self, name):
+            if name == "isSliceable":
+                return True
+            if name == "isBlockSlicing":
+                return False
+            if name == "getLayerData":
+                return object()
+            if name == "getBuildPlateNumber":
+                return 0
+            if name == "isGroup":
+                return True
+            raise AssertionError(name)
+
+        def getParent(self):
+            return self._parent
+
+    class FakeScene:
+        def __init__(self, node):
+            self._node = node
+            self.gcode_dict = {"old": ["data"]}
+
+        def getRoot(self):
+            return ["root"] if False else [self._node]
+
+    class FakeSignal:
+        def __init__(self):
+            self.emit = MagicMock()
+
+    parent = Parent()
+    source = GroupNode(parent)
+    scene = FakeScene(source)
+    backend = type("BackendShell", (), {})()
+    backend._scene = scene
+    backend._tool_active = False
+    backend._postponed_scene_change_sources = []
+    backend._build_plates_to_be_sliced = []
+    backend._last_num_objects = {}
+    backend._stored_optimized_layer_data = {"keep": True}
+    backend._use_timer = True
+    backend._machine_error_checker = MagicMock()
+    backend._machine_error_checker.needToWaitForResult = False
+    backend._change_timer = MagicMock()
+    backend.printDurationMessage = FakeSignal()
+    backend.processingProgress = FakeSignal()
+    backend.stopSlicing = MagicMock()
+
+    with patch("UM.Scene.Iterator.DepthFirstIterator.DepthFirstIterator", Iterator):
+        _cura_native_core.backend_on_scene_changed(backend, source)
+
+    assert backend._build_plates_to_be_sliced == [0]
+    assert scene.gcode_dict == {}
+    backend.stopSlicing.assert_called_once_with()
+    backend.printDurationMessage.emit.assert_called_once_with(0, {}, [])
+    backend.processingProgress.emit.assert_called_once_with(0.0)
+    parent.removeChild.assert_called_once_with(source)
+    backend._change_timer.start.assert_called_once_with()
+
+
 def test_native_replacement_token_builder_collects_stack_values_and_metadata():
     class Metadata:
         def __init__(self, values):
