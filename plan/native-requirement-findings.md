@@ -15,7 +15,7 @@ This audit records places where the previous plan or implementation did not meet
 - The Python native wrappers contained full fallback implementations for core operations, so Python silently became active when the native module was missing.
 - The native CuraEngine object vertex payload helper was initially treated as production-ready while emitting `float64` arrays, which did not match CuraEngine's three-float vertex byte contract.
 - Current native helpers still consume Python dict/list/object payloads through Python extension-module calls. This is not C++ ownership end to end.
-- `plugins/CuraEngineBackend/StartSliceJob.py` still owns validation, object grouping, settings expansion, Arcus message construction, backend plugin payload transfer, UV/texture transfer, and per-object settings in Python.
+- `plugins/CuraEngineBackend/CuraEngineBackend.py` still owns backend process lifecycle, slice scheduling, and broader shell behavior in Python after `_cura_native_core.run_start_slice_job` and `_cura_native_core.handle_start_slice_job_completion` took over the `StartSliceJob.py` preflight/payload path and completion/send routing.
 - `cura/Native/convex_hull.py` previously performed Python/numpy rounding and exposed a shipped Python oracle/debug path; that surface has been removed, and rounding/projection/deduplication now live in `_convex_hull_core`.
 - `cura/Machines/Models/SettingVisibilityPresetsModel.py` remains a Python `QObject` and uses Python as the production middleman for C++ sorting.
 

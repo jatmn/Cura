@@ -71,10 +71,11 @@ Current golden-scope evidence and gap:
 
 - `cura/Native/NativeContracts.py` defines `SLICE_PAYLOAD_CORPUS` for the `plugins.CuraEngineBackend.StartSliceJob` payload surface.
 - `tests/TestNativeBoundaryContracts.py` locks the required golden payload inputs: engine plugins, object ids, extruder settings, global settings, and per-object settings.
-- `tests/TestNativeBoundaryContracts.py::test_start_slice_job_backend_plugin_payload_matches_golden` runs `StartSliceJob._runMeasured()` against a fake Arcus message and verifies backend plugin id, address, port, name, version, and object id payload fields.
+- `tests/TestNativeBoundaryContracts.py::test_start_slice_job_backend_plugin_payload_matches_golden` runs `StartSliceJob._runMeasured()` through `_cura_native_core.run_start_slice_job()` against a fake Arcus message and verifies backend plugin id, address, port, name, version, and object id payload fields.
+- `tests/TestNativeBoundaryContracts.py::test_cura_engine_backend_start_slice_completion_is_a_native_handoff` verifies the backend completion hook delegates to `_cura_native_core.handle_start_slice_job_completion()`.
 - `_cura_native_core.build_slicing_vertices` is enabled in `plugins/CuraEngineBackend/StartSliceJob.py` and tested against the previous Python transform/flatten behavior. It emits `float32` arrays so Arcus serializes the same three-float vertex byte contract expected by CuraEngine.
 - `_cura_native_core.prepare_slice_message` now owns build-plate layer cleanup, object grouping/filtering, replacement-token cache generation, global/extruder/backend/object Arcus message construction, per-object settings transfer, and UV/texture payload assignment for the shipped slicing-prep path.
-- `StartSliceJob.py` still performs preflight validation, result routing, and crash/account metadata assignment in Python. This is not compliant.
+- `StartSliceJob.py` is now a thin `Job` shell and `CuraEngineBackend._onStartSliceCompleted()` is now a thin completion shell, delegating to `_cura_native_core.run_start_slice_job()` and `_cura_native_core.handle_start_slice_job_completion()`, but `CuraEngineBackend.py` still performs backend process lifecycle, slice scheduling, and broader shell work in Python. This is not compliant.
 - Phase 1 instrumentation remains active in `plugins/CuraEngineBackend/StartSliceJob.py` through the `slicing_prep.start_slice_job.run` metric, and Phase 2 reports include slicing-prep runs for the current corpus.
 
 ## Acceptance Criteria

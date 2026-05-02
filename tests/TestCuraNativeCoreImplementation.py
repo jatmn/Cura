@@ -1,10 +1,12 @@
 import numpy
 import pytest
+from unittest.mock import MagicMock, patch
 
 from UM.Job import Job
 
 from cura.Native import _cura_native_core
 from cura.Settings.SettingVisibilityPreset import SettingVisibilityPreset
+from plugins.CuraEngineBackend.StartSliceJob import StartJobResult, StartSliceJob
 
 
 def test_cura_native_core_module_is_built_and_loaded():
@@ -749,6 +751,9 @@ def test_native_prepare_slice_message_owns_slice_prep_orchestration(monkeypatch)
         def getName(self):
             return "part"
 
+        def getAllChildren(self):
+            return []
+
         def callDecoration(self, name):
             return {
                 "getLayerData": None,
@@ -799,6 +804,317 @@ def test_native_prepare_slice_message_owns_slice_prep_orchestration(monkeypatch)
     assert numpy.array_equal(obj.uv_coordinates, numpy.array([0.25, 0.75], dtype = numpy.float32))
     assert obj.texture == b"texture"
     assert yield_calls
+
+
+def test_native_run_start_slice_job_owns_preflight_and_metadata():
+    class Metadata:
+        def __init__(self, values):
+            self._values = values
+
+        def getMetaDataEntry(self, key, fallback = ""):
+            return self._values.get(key, fallback)
+
+    class GlobalStack:
+        extruderList = []
+        material = Metadata({"base_file": "mat.xml", "material": "PLA", "name": "Generic PLA", "brand": "Generic"})
+        quality = Metadata({"name": "Fast"})
+        qualityChanges = Metadata({})
+
+        def getAllKeys(self):
+            return [
+                "machine_start_gcode",
+                "material_bed_temperature",
+                "material_print_temperature",
+                "material_bed_temp_prepend",
+                "material_print_temp_prepend",
+                "speed_travel",
+            ]
+
+        def getProperty(self, key, property_name):
+            if property_name == "limit_to_extruder":
+                return -1
+            assert property_name == "value"
+            return {
+                "print_sequence": "all_at_once",
+                "machine_start_gcode": "G28",
+                "material_bed_temperature": 60,
+                "material_print_temperature": 205,
+                "material_bed_temp_prepend": True,
+                "material_print_temp_prepend": True,
+                "speed_travel": 150,
+            }[key]
+
+        def getMetaDataEntry(self, key, fallback = ""):
+            assert key == "nozzle_offsetting_for_disallowed_areas"
+            return False
+
+    class BackendPlugin:
+        def getId(self):
+            return "backend"
+
+        def usePlugin(self):
+            return True
+
+        def getSupportedSlots(self):
+            return ["postprocess"]
+
+        def getAddress(self):
+            return "127.0.0.1"
+
+        def getPort(self):
+            return 12345
+
+        def getPluginId(self):
+            return "NativeBackend"
+
+        def getVersion(self):
+            return "1.0.0"
+
+    class Mesh:
+        def getVertices(self):
+            return numpy.array([[1.0, 2.0, 3.0]], dtype = numpy.float32)
+
+        def getIndices(self):
+            return None
+
+        def getUVCoordinates(self):
+            return numpy.array([[0.25, 0.75]], dtype = numpy.float32)
+
+    class Transform:
+        def __init__(self, data):
+            self._data = data
+
+        def getTransposed(self):
+            return Transform(self._data.transpose())
+
+        def getData(self):
+            return self._data
+
+    class Parent:
+        def callDecoration(self, name):
+            if name == "isGroup":
+                return False
+            raise AssertionError(name)
+
+    class Node:
+        def __init__(self):
+            self._parent = Parent()
+
+        def getParent(self):
+            return self._parent
+
+        def getMeshData(self):
+            return Mesh()
+
+        def getWorldTransformation(self):
+            data = numpy.identity(4, dtype = numpy.float32)
+            data[:3, 3] = [10.0, 20.0, 30.0]
+            return Transform(data)
+
+        def getName(self):
+            return "part"
+
+        def callDecoration(self, name):
+            return {
+                "getLayerData": None,
+                "isSliceable": True,
+                "isNonPrintingMesh": False,
+                "getBuildPlateNumber": 0,
+                "getPaintedExtruders": None,
+                "getActiveExtruderPosition": 0,
+                "isAntiOverhangMesh": False,
+                "packTexture": b"texture",
+                "getStack": None,
+            }[name]
+
+    class Root:
+        def __init__(self, children):
+            self._children = children
+
+        def getAllChildren(self):
+            return list(self._children)
+
+        def callDecoration(self, name):
+            if name == "isSliceable":
+                return False
+            if name == "getLayerData":
+                return None
+            if name == "getBuildPlateNumber":
+                return 0
+            raise AssertionError(name)
+
+    scene = MagicMock()
+    scene.getRoot.return_value = Root([Node()])
+    controller = MagicMock()
+    controller.getScene.return_value = scene
+    application = MagicMock()
+    application.getController.return_value = controller
+    application.getGlobalContainerStack.return_value = GlobalStack()
+    application.getBuildVolume.return_value.hasErrors.return_value = False
+    application.getMachineErrorChecker.return_value.needToWaitForResult = False
+    application.getMachineErrorChecker.return_value.hasError = False
+    application.getMachineManager.return_value.variantBuildplateCompatible = True
+    application.getMachineManager.return_value.variantBuildplateUsable = True
+    application.getExtruderManager.return_value.getActiveExtruderStacks.return_value = []
+    application.getExtruderManager.return_value.getInitialExtruderNr.return_value = 0
+    application.getBackendPlugins.return_value = [BackendPlugin()]
+    application.getCuraAPI.return_value.account = None
+
+    message = NativeMessage()
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application):
+        job = StartSliceJob(message)
+        job.setBuildPlate(0)
+        _cura_native_core.run_start_slice_job(job)
+
+    assert job.getResult() == StartJobResult.Finished
+    assert isinstance(message.sentry_id, str)
+    assert message.cura_version
+    assert len(message.engine_plugins) == 1
+    assert message.object_lists[0].objects[0].name == "part"
+
+
+def test_native_start_slice_completion_handles_success_send_path():
+    class FakeSignal:
+        def __init__(self):
+            self.emit = MagicMock()
+
+    class FakeSocket:
+        def __init__(self):
+            self.sendMessage = MagicMock(return_value = True)
+
+    class FakeBackend:
+        def __init__(self, job):
+            self._error_message = None
+            self._start_slice_job = job
+            self._socket = FakeSocket()
+            self._last_socket_error = None
+            self._time_start_process = 10.0
+            self._time_send_message = None
+            self.backendError = FakeSignal()
+            self._invokeSlice = MagicMock()
+            self.state_changes = []
+
+        def setState(self, state):
+            self.state_changes.append(state)
+
+    class FakeJob:
+        def __init__(self):
+            self._slice_message = object()
+
+        def isCancelled(self):
+            return False
+
+        def getError(self):
+            return None
+
+        def getResult(self):
+            return StartJobResult.Finished
+
+        def getSliceMessage(self):
+            return self._slice_message
+
+    application = MagicMock()
+    application.platformActivity = False
+    application.getUseExternalBackend.return_value = False
+
+    job = FakeJob()
+    backend = FakeBackend(job)
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application):
+        _cura_native_core.handle_start_slice_job_completion(backend, job)
+
+    assert backend._start_slice_job is None
+    assert backend._socket.sendMessage.call_count == 1
+    assert backend.state_changes[-1] == 2
+    assert isinstance(backend._time_send_message, float)
+    backend.backendError.emit.assert_not_called()
+
+
+def test_native_start_slice_completion_reschedules_nothing_to_slice_without_ui():
+    class FakeSignal:
+        def __init__(self):
+            self.emit = MagicMock()
+
+    class FakeBackend:
+        def __init__(self, job):
+            self._error_message = None
+            self._start_slice_job = job
+            self._socket = MagicMock()
+            self._last_socket_error = None
+            self._time_start_process = None
+            self._time_send_message = None
+            self.backendError = FakeSignal()
+            self._invokeSlice = MagicMock()
+            self.state_changes = []
+
+        def setState(self, state):
+            self.state_changes.append(state)
+
+    class FakeJob:
+        def isCancelled(self):
+            return False
+
+        def getError(self):
+            return None
+
+        def getResult(self):
+            return StartJobResult.NothingToSlice
+
+    application = MagicMock()
+    application.platformActivity = False
+
+    job = FakeJob()
+    backend = FakeBackend(job)
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application):
+        _cura_native_core.handle_start_slice_job_completion(backend, job)
+
+    assert backend._start_slice_job is None
+    assert backend.state_changes[-1] == 1
+    backend._invokeSlice.assert_called_once_with()
+    backend.backendError.emit.assert_not_called()
+
+
+def test_native_start_slice_completion_stops_non_ui_build_plate_error():
+    class FakeSignal:
+        def __init__(self):
+            self.emit = MagicMock()
+
+    class FakeBackend:
+        def __init__(self, job):
+            self._error_message = None
+            self._start_slice_job = job
+            self._socket = MagicMock()
+            self._last_socket_error = None
+            self._time_start_process = None
+            self._time_send_message = None
+            self.backendError = FakeSignal()
+            self._invokeSlice = MagicMock()
+            self.state_changes = []
+
+        def setState(self, state):
+            self.state_changes.append(state)
+
+    class FakeJob:
+        def isCancelled(self):
+            return False
+
+        def getError(self):
+            return None
+
+        def getResult(self):
+            return StartJobResult.BuildPlateError
+
+    application = MagicMock()
+    application.platformActivity = False
+
+    job = FakeJob()
+    backend = FakeBackend(job)
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application):
+        _cura_native_core.handle_start_slice_job_completion(backend, job)
+
+    assert backend._start_slice_job is None
+    assert backend.state_changes[-1] == 1
+    backend._socket.sendMessage.assert_not_called()
+    backend.backendError.emit.assert_not_called()
 
 
 def test_native_replacement_token_builder_collects_stack_values_and_metadata():
@@ -1296,6 +1612,51 @@ def test_native_ui_visibility_preset_order_matches_qml_contract():
     sorted_items = _cura_native_core.sort_visibility_presets(items)
     assert [item.presetId for item in sorted_items] == ["a", "b", "heavy"]
     assert sorted_items == [light_a, light_b, heavy]
+
+
+def test_native_network_discovery_state_schedules_and_starts_once():
+    application = MagicMock()
+    deferred_callback = MagicMock()
+    local_start = MagicMock()
+    cloud_start = MagicMock()
+
+    state = _cura_native_core.create_network_discovery_state()
+
+    assert _cura_native_core.request_network_discovery_start(state, application, deferred_callback) is True
+    assert _cura_native_core.request_network_discovery_start(state, application, deferred_callback) is False
+    application.callLater.assert_called_once_with(deferred_callback)
+
+    assert _cura_native_core.run_network_discovery_deferred_start(state, local_start, cloud_start) is True
+    assert _cura_native_core.run_network_discovery_deferred_start(state, local_start, cloud_start) is False
+    local_start.assert_called_once_with()
+    cloud_start.assert_called_once_with()
+
+
+def test_native_network_discovery_state_restarts_and_resets():
+    application = MagicMock()
+    deferred_callback = MagicMock()
+    local_start_discovery = MagicMock()
+    local_start = MagicMock()
+    cloud_start = MagicMock()
+    local_stop = MagicMock()
+    cloud_stop = MagicMock()
+
+    state = _cura_native_core.create_network_discovery_state()
+
+    assert _cura_native_core.start_network_discovery_now(state, local_start_discovery, local_start, cloud_start) is True
+    local_start.assert_called_once_with()
+    cloud_start.assert_called_once_with()
+    local_start_discovery.assert_not_called()
+
+    assert _cura_native_core.start_network_discovery_now(state, local_start_discovery, local_start, cloud_start) is True
+    local_start_discovery.assert_called_once_with()
+
+    _cura_native_core.stop_network_discovery(state, local_stop, cloud_stop)
+    local_stop.assert_called_once_with()
+    cloud_stop.assert_called_once_with()
+
+    assert _cura_native_core.request_network_discovery_start(state, application, deferred_callback) is True
+    application.callLater.assert_called_once_with(deferred_callback)
 
 
 def test_native_plugin_api_event_bridge_and_wrapper_handles_are_real_surfaces():

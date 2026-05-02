@@ -1,26 +1,14 @@
-#  Copyright (c) 2024 UltiMaker
+#  Copyright (c) 2026 UltiMaker
 #  Cura is released under the terms of the LGPLv3 or higher.
-import uuid
-
 from enum import IntEnum
-import time
-from typing import List, Optional, Tuple
+from typing import List, Optional
 import pyArcus as Arcus  # For typing.
 
 from UM.Job import Job
-from UM.Logger import Logger
-from UM.Settings.SettingDefinition import SettingDefinition
-
-from UM.Scene.Iterator.DepthFirstIterator import DepthFirstIterator
 from UM.Scene.Scene import Scene #For typing.
-from UM.Settings.Validator import ValidatorState
-from UM.Settings.SettingRelation import RelationType
 
 from cura.CuraApplication import CuraApplication
 from cura.Native import _cura_native_core
-from cura.Scene.CuraSceneNode import CuraSceneNode
-from cura.OneAtATimeIterator import OneAtATimeIterator
-from cura.CuraVersion import CuraVersion
 from cura import PerformanceProfiler
 
 
@@ -66,98 +54,7 @@ class StartSliceJob(Job):
             self._runMeasured()
 
     def _runMeasured(self) -> None:
-        if self._build_plate_number is None:
-            self.setResult(StartJobResult.Error)
-            return
-
-        stack = CuraApplication.getInstance().getGlobalContainerStack()
-        if not stack:
-            self.setResult(StartJobResult.Error)
-            return
-
-        if CuraApplication.getInstance().getBuildVolume().hasErrors():
-            self.setResult(StartJobResult.BuildPlateError)
-            return
-
-        # Wait for error checker to be done.
-        while CuraApplication.getInstance().getMachineErrorChecker().needToWaitForResult:
-            time.sleep(0.1)
-
-        # Don't slice if there is a setting with an error value.
-        if CuraApplication.getInstance().getMachineErrorChecker().hasError:
-            self.setResult(StartJobResult.SettingError)
-            return
-
-        # Don't slice if the buildplate or the nozzle type is incompatible with the materials
-        if not CuraApplication.getInstance().getMachineManager().variantBuildplateCompatible and \
-                not CuraApplication.getInstance().getMachineManager().variantBuildplateUsable:
-            self.setResult(StartJobResult.MaterialIncompatible)
-            return
-
-        if not _cura_native_core.enabled_extruder_materials_compatible(stack):
-            self.setResult(StartJobResult.MaterialIncompatible)
-            return
-
-        # Don't slice if there is a per object setting with an error value.
-        object_setting_error = _cura_native_core.check_scene_nodes_for_setting_errors(
-            self._scene.getRoot(),
-            DepthFirstIterator,
-            CuraSceneNode,
-            (ValidatorState.Exception, ValidatorState.MaximumError, ValidatorState.MinimumError, ValidatorState.Invalid),
-            RelationType.RequiresTarget,
-            SettingDefinition.getValidatorForType,
-        )
-        if object_setting_error:
-            changed_setting_key, validation_state = object_setting_error
-            Logger.log("w", "Setting %s is not valid, but %s. Aborting slicing.", changed_setting_key, validation_state)
-            self.setResult(StartJobResult.ObjectSettingError)
-            return
-
-        current_stack = CuraApplication.getInstance().getGlobalContainerStack()
-        if not current_stack:
-            self.setResult(StartJobResult.Error)
-            return
-
-        extruder_manager = CuraApplication.getInstance().getExtruderManager()
-        one_at_a_time = current_stack.getProperty("print_sequence", "value") == "one_at_a_time"
-        prepare_result = _cura_native_core.prepare_slice_message(
-            self._slice_message,
-            self._scene.getRoot(),
-            self._build_plate_number,
-            one_at_a_time,
-            current_stack,
-            extruder_manager.getActiveExtruderStacks(),
-            extruder_manager.getInitialExtruderNr(),
-            CuraApplication.getInstance().getBackendPlugins(),
-            RelationType.RequiresTarget,
-            DepthFirstIterator,
-            OneAtATimeIterator,
-        )
-        if one_at_a_time and prepare_result["initial_group_count"] == 0:
-            Logger.log("w", "No objects suitable for one at a time found, or no correct order found")
-
-        associated_disabled_extruders = prepare_result["disabled_extruders"]
-        if associated_disabled_extruders:
-            self.setResult(StartJobResult.ObjectsWithDisabledExtruder)
-            self._associated_disabled_extruders = associated_disabled_extruders
-            return
-
-        if prepare_result["status"] == "nothing_to_slice":
-            self.setResult(StartJobResult.NothingToSlice)
-            return
-
-        user_id = uuid.getnode()  # On all of Cura's supported platforms, this returns the MAC address which is pseudonymical information (!= anonymous).
-        user_id %= 2 ** 16  # So to make it anonymous, apply a bitmask selecting only the last 16 bits. This prevents it from being traceable to a specific user but still gives somewhat of an idea of whether it's just the same user hitting the same crash over and over again, or if it's widespread.
-        self._slice_message.sentry_id = f"{user_id}"
-        self._slice_message.cura_version = CuraVersion
-
-        # Add the project name to the message if the user allows for non-anonymous crash data collection.
-        account = CuraApplication.getInstance().getCuraAPI().account
-        if account and account.isLoggedIn and not CuraApplication.getInstance().getPreferences().getValue("info/anonymous_engine_crash_report"):
-            self._slice_message.project_name = CuraApplication.getInstance().getPrintInformation().baseName
-            self._slice_message.user_name = account.userName
-
-        self.setResult(StartJobResult.Finished)
+        _cura_native_core.run_start_slice_job(self)
 
     def cancel(self) -> None:
         super().cancel()

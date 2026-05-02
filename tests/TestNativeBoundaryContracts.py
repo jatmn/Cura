@@ -13,6 +13,7 @@ from cura.Native.NativeContracts import (
 )
 from cura.Native import _convex_hull_core
 from cura.Scene.ConvexHullDecorator import ConvexHullDecorator
+from plugins.CuraEngineBackend import CuraEngineBackend as CuraEngineBackendModule
 from plugins.CuraEngineBackend.StartSliceJob import StartJobResult, StartSliceJob
 
 
@@ -204,6 +205,32 @@ def test_start_slice_job_backend_plugin_payload_matches_golden():
     assert object_message.vertices.flags.c_contiguous
     assert object_message.vertices.shape[1] == 3
     assert object_message.vertices.nbytes == object_message.vertices.shape[0] * 3 * 4
+
+
+def test_start_slice_job_run_measured_is_a_native_handoff():
+    application = MagicMock()
+    controller = MagicMock()
+    scene = MagicMock()
+    controller.getScene.return_value = scene
+    application.getController.return_value = controller
+
+    with patch("plugins.CuraEngineBackend.StartSliceJob.CuraApplication.getInstance", return_value = application), \
+            patch("plugins.CuraEngineBackend.StartSliceJob._cura_native_core.run_start_slice_job") as native_run:
+        job = StartSliceJob(_FakeArcusMessage())
+        job.setBuildPlate(0)
+        job._runMeasured()
+
+    native_run.assert_called_once_with(job)
+
+
+def test_cura_engine_backend_start_slice_completion_is_a_native_handoff():
+    backend = type("BackendShell", (), {})()
+    job = object()
+
+    with patch.object(CuraEngineBackendModule._cura_native_core, "handle_start_slice_job_completion") as native_complete:
+        CuraEngineBackendModule.CuraEngineBackend._onStartSliceCompleted(backend, job)
+
+    native_complete.assert_called_once_with(backend, job)
 
 
 def test_qt_thread_affinity_stays_out_of_native_helper_contract():

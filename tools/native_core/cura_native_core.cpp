@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <ctime>
 #include <cstdint>
@@ -21,6 +22,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <unordered_set>
 #include <vector>
 
@@ -76,6 +78,14 @@ struct ObjectNameInfo
     bool is_group = false;
 };
 
+struct NetworkDiscoveryState
+{
+    bool start_requested = false;
+    bool started = false;
+};
+
+constexpr const char* NETWORK_DISCOVERY_STATE_CAPSULE = "cura.native.NetworkDiscoveryState";
+
 PyObject* call_node_method(PyObject* node, const char* method);
 PyObject* call_node_decoration(PyObject* node, const char* decoration);
 PyObject* call_iterator_class(PyObject* iterator_class, PyObject* root);
@@ -98,6 +108,400 @@ int yield_python_thread()
     Py_DECREF(job_class);
     Py_DECREF(job_module);
     return 0;
+}
+
+void destroy_network_discovery_state(PyObject* capsule)
+{
+    void* pointer = PyCapsule_GetPointer(capsule, NETWORK_DISCOVERY_STATE_CAPSULE);
+    if (pointer == nullptr)
+    {
+        PyErr_Clear();
+        return;
+    }
+    delete static_cast<NetworkDiscoveryState*>(pointer);
+}
+
+NetworkDiscoveryState* get_network_discovery_state(PyObject* capsule)
+{
+    return static_cast<NetworkDiscoveryState*>(PyCapsule_GetPointer(capsule, NETWORK_DISCOVERY_STATE_CAPSULE));
+}
+
+int call_python_noargs(PyObject* callable)
+{
+    PyObject* result = PyObject_CallNoArgs(callable);
+    if (result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(result);
+    return 0;
+}
+
+int exit_measure_context(PyObject* context_manager, PyObject* type, PyObject* value, PyObject* traceback)
+{
+    if (context_manager == nullptr)
+    {
+        return 0;
+    }
+    PyObject* result = PyObject_CallMethod(context_manager, "__exit__", "OOO", type, value, traceback);
+    if (result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(result);
+    return 0;
+}
+
+int run_network_discovery_start(NetworkDiscoveryState* state, PyObject* local_start, PyObject* cloud_start)
+{
+    if (state->started || !state->start_requested)
+    {
+        return 0;
+    }
+
+    state->started = true;
+
+    PyObject* profiler_module = PyImport_ImportModule("cura.PerformanceProfiler");
+    if (profiler_module == nullptr)
+    {
+        return -1;
+    }
+    PyObject* measure = PyObject_GetAttrString(profiler_module, "measure");
+    Py_DECREF(profiler_module);
+    if (measure == nullptr)
+    {
+        return -1;
+    }
+
+    PyObject* context_manager = PyObject_CallFunction(measure, "s", "network_discovery.deferred_start");
+    Py_DECREF(measure);
+    if (context_manager == nullptr)
+    {
+        return -1;
+    }
+
+    PyObject* enter_result = PyObject_CallMethod(context_manager, "__enter__", nullptr);
+    if (enter_result == nullptr)
+    {
+        Py_DECREF(context_manager);
+        return -1;
+    }
+    Py_DECREF(enter_result);
+
+    if (call_python_noargs(local_start) != 0 || call_python_noargs(cloud_start) != 0)
+    {
+        PyObject* type = nullptr;
+        PyObject* value = nullptr;
+        PyObject* traceback = nullptr;
+        PyErr_Fetch(&type, &value, &traceback);
+        exit_measure_context(context_manager,
+                             type != nullptr ? type : Py_None,
+                             value != nullptr ? value : Py_None,
+                             traceback != nullptr ? traceback : Py_None);
+        Py_DECREF(context_manager);
+        PyErr_Restore(type, value, traceback);
+        return -1;
+    }
+
+    const int exit_result = exit_measure_context(context_manager, Py_None, Py_None, Py_None);
+    Py_DECREF(context_manager);
+    return exit_result;
+}
+
+PyObject* import_attr(const char* module_name, const char* attr_name)
+{
+    PyObject* module = PyImport_ImportModule(module_name);
+    if (module == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* attribute = PyObject_GetAttrString(module, attr_name);
+    Py_DECREF(module);
+    return attribute;
+}
+
+int call_logger_log(const char* level, const char* message)
+{
+    PyObject* logger = import_attr("UM.Logger", "Logger");
+    if (logger == nullptr)
+    {
+        return -1;
+    }
+    PyObject* result = PyObject_CallMethod(logger, "log", "ss", level, message);
+    Py_DECREF(logger);
+    if (result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(result);
+    return 0;
+}
+
+int call_logger_log(const char* level, const char* message, PyObject* arg0)
+{
+    PyObject* logger = import_attr("UM.Logger", "Logger");
+    if (logger == nullptr)
+    {
+        return -1;
+    }
+    PyObject* result = PyObject_CallMethod(logger, "log", "ssO", level, message, arg0);
+    Py_DECREF(logger);
+    if (result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(result);
+    return 0;
+}
+
+int call_logger_log(const char* level, const char* message, PyObject* arg0, PyObject* arg1)
+{
+    PyObject* logger = import_attr("UM.Logger", "Logger");
+    if (logger == nullptr)
+    {
+        return -1;
+    }
+    PyObject* result = PyObject_CallMethod(logger, "log", "ssOO", level, message, arg0, arg1);
+    Py_DECREF(logger);
+    if (result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(result);
+    return 0;
+}
+
+PyObject* get_start_job_result_value(const char* result_name)
+{
+    PyObject* result_type = import_attr("plugins.CuraEngineBackend.StartSliceJob", "StartJobResult");
+    if (result_type == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* result_value = PyObject_GetAttrString(result_type, result_name);
+    Py_DECREF(result_type);
+    return result_value;
+}
+
+int set_start_job_result(PyObject* job, const char* result_name)
+{
+    PyObject* result_value = get_start_job_result_value(result_name);
+    if (result_value == nullptr)
+    {
+        return -1;
+    }
+    PyObject* result = PyObject_CallMethod(job, "setResult", "O", result_value);
+    Py_DECREF(result_value);
+    if (result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(result);
+    return 0;
+}
+
+PyObject* get_backend_state_value(const char* state_name)
+{
+    PyObject* backend_state_type = import_attr("UM.Backend.Backend", "BackendState");
+    if (backend_state_type == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* state_value = PyObject_GetAttrString(backend_state_type, state_name);
+    Py_DECREF(backend_state_type);
+    return state_value;
+}
+
+int set_backend_state(PyObject* backend, const char* state_name)
+{
+    PyObject* state_value = get_backend_state_value(state_name);
+    if (state_value == nullptr)
+    {
+        return -1;
+    }
+    PyObject* result = PyObject_CallMethod(backend, "setState", "O", state_value);
+    Py_DECREF(state_value);
+    if (result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(result);
+    return 0;
+}
+
+int emit_signal_with_arg(PyObject* signal, PyObject* argument)
+{
+    PyObject* result = PyObject_CallMethod(signal, "emit", "O", argument);
+    if (result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(result);
+    return 0;
+}
+
+int emit_backend_error(PyObject* backend, PyObject* job)
+{
+    PyObject* signal = PyObject_GetAttrString(backend, "backendError");
+    if (signal == nullptr)
+    {
+        return -1;
+    }
+    const int result = emit_signal_with_arg(signal, job);
+    Py_DECREF(signal);
+    return result;
+}
+
+PyObject* create_catalog_text(const char* context, const char* text)
+{
+    PyObject* catalog = import_attr("plugins.CuraEngineBackend.CuraEngineBackend", "catalog");
+    if (catalog == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* result = PyObject_CallMethod(catalog, "i18nc", "ss", context, text);
+    Py_DECREF(catalog);
+    return result;
+}
+
+PyObject* format_text_positional(PyObject* template_text, const char* value)
+{
+    if (template_text == nullptr)
+    {
+        return nullptr;
+    }
+    return PyObject_CallMethod(template_text, "format", "s", value);
+}
+
+PyObject* format_text_named(PyObject* template_text, const char* key, const char* value)
+{
+    if (template_text == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* format_method = PyObject_GetAttrString(template_text, "format");
+    PyObject* args = format_method != nullptr ? PyTuple_New(0) : nullptr;
+    PyObject* kwargs = args != nullptr ? PyDict_New() : nullptr;
+    PyObject* text_value = kwargs != nullptr ? PyUnicode_FromString(value) : nullptr;
+    if (format_method == nullptr || args == nullptr || kwargs == nullptr || text_value == nullptr ||
+        PyDict_SetItemString(kwargs, key, text_value) < 0)
+    {
+        Py_XDECREF(format_method);
+        Py_XDECREF(args);
+        Py_XDECREF(kwargs);
+        Py_XDECREF(text_value);
+        return nullptr;
+    }
+    Py_DECREF(text_value);
+    PyObject* result = PyObject_Call(format_method, args, kwargs);
+    Py_DECREF(format_method);
+    Py_DECREF(args);
+    Py_DECREF(kwargs);
+    return result;
+}
+
+PyObject* create_warning_message(PyObject* text, PyObject* title)
+{
+    PyObject* message_type_container = import_attr("UM.Message", "Message");
+    if (message_type_container == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* message_type = PyObject_GetAttrString(message_type_container, "MessageType");
+    PyObject* warning_type = message_type != nullptr ? PyObject_GetAttrString(message_type, "WARNING") : nullptr;
+    if (warning_type == nullptr)
+    {
+        Py_XDECREF(message_type);
+        Py_DECREF(message_type_container);
+        return nullptr;
+    }
+    PyObject* args = PyTuple_New(0);
+    PyObject* kwargs = args != nullptr ? PyDict_New() : nullptr;
+    if (args == nullptr || kwargs == nullptr ||
+        PyDict_SetItemString(kwargs, "text", text) < 0 ||
+        PyDict_SetItemString(kwargs, "title", title) < 0 ||
+        PyDict_SetItemString(kwargs, "message_type", warning_type) < 0)
+    {
+        Py_XDECREF(args);
+        Py_XDECREF(kwargs);
+        Py_DECREF(warning_type);
+        Py_XDECREF(message_type);
+        Py_DECREF(message_type_container);
+        return nullptr;
+    }
+    PyObject* message = PyObject_Call(message_type_container, args, kwargs);
+    Py_DECREF(args);
+    Py_DECREF(kwargs);
+    Py_DECREF(warning_type);
+    Py_XDECREF(message_type);
+    Py_DECREF(message_type_container);
+    return message;
+}
+
+int show_backend_message(PyObject* backend, PyObject* message)
+{
+    if (PyObject_SetAttrString(backend, "_error_message", message) != 0)
+    {
+        return -1;
+    }
+    PyObject* result = PyObject_CallMethod(message, "show", nullptr);
+    if (result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(result);
+    return 0;
+}
+
+int add_message_action(PyObject* message, const char* action_id, PyObject* name, const char* icon, PyObject* description)
+{
+    PyObject* result = PyObject_CallMethod(message, "addAction", "sOsO", action_id, name, icon, description);
+    if (result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(result);
+    return 0;
+}
+
+int connect_message_action(PyObject* message, PyObject* callback)
+{
+    PyObject* action_triggered = PyObject_GetAttrString(message, "actionTriggered");
+    if (action_triggered == nullptr)
+    {
+        return -1;
+    }
+    PyObject* result = PyObject_CallMethod(action_triggered, "connect", "O", callback);
+    Py_DECREF(action_triggered);
+    if (result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(result);
+    return 0;
+}
+
+std::string join_labels(const std::set<std::string>& labels)
+{
+    std::ostringstream output;
+    bool first = true;
+    for (const auto& label : labels)
+    {
+        if (!first)
+        {
+            output << ", ";
+        }
+        output << label;
+        first = false;
+    }
+    return output.str();
+}
+
+void sleep_for_error_checker()
+{
+    Py_BEGIN_ALLOW_THREADS
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    Py_END_ALLOW_THREADS
 }
 
 PyObject* get_item(PyObject* object, const char* key)
@@ -4492,6 +4896,1572 @@ PyObject* enabled_extruder_materials_compatible(PyObject*, PyObject* args)
     Py_RETURN_TRUE;
 }
 
+PyObject* run_start_slice_job(PyObject*, PyObject* args)
+{
+    PyObject* job = nullptr;
+    if (!PyArg_ParseTuple(args, "O:run_start_slice_job", &job))
+    {
+        return nullptr;
+    }
+
+    PyObject* build_plate_number = PyObject_GetAttrString(job, "_build_plate_number");
+    if (build_plate_number == nullptr)
+    {
+        return nullptr;
+    }
+    if (build_plate_number == Py_None)
+    {
+        Py_DECREF(build_plate_number);
+        if (set_start_job_result(job, "Error") != 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+    const long build_plate = PyLong_AsLong(build_plate_number);
+    if (PyErr_Occurred())
+    {
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    PyObject* scene = PyObject_GetAttrString(job, "_scene");
+    PyObject* slice_message = PyObject_GetAttrString(job, "_slice_message");
+    if (scene == nullptr || slice_message == nullptr)
+    {
+        Py_XDECREF(scene);
+        Py_XDECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    PyObject* cura_application_class = import_attr("cura.CuraApplication", "CuraApplication");
+    if (cura_application_class == nullptr)
+    {
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    PyObject* application = PyObject_CallMethod(cura_application_class, "getInstance", nullptr);
+    Py_DECREF(cura_application_class);
+    if (application == nullptr)
+    {
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    PyObject* stack = PyObject_CallMethod(application, "getGlobalContainerStack", nullptr);
+    if (stack == nullptr)
+    {
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    if (stack == Py_None)
+    {
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        if (set_start_job_result(job, "Error") != 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+
+    PyObject* build_volume = PyObject_CallMethod(application, "getBuildVolume", nullptr);
+    PyObject* build_volume_errors = build_volume != nullptr ? PyObject_CallMethod(build_volume, "hasErrors", nullptr) : nullptr;
+    const int has_build_plate_errors = build_volume_errors != nullptr ? PyObject_IsTrue(build_volume_errors) : -1;
+    Py_XDECREF(build_volume_errors);
+    Py_XDECREF(build_volume);
+    if (has_build_plate_errors < 0)
+    {
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    if (has_build_plate_errors)
+    {
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        if (set_start_job_result(job, "BuildPlateError") != 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+
+    PyObject* machine_error_checker = PyObject_CallMethod(application, "getMachineErrorChecker", nullptr);
+    if (machine_error_checker == nullptr)
+    {
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    while (true)
+    {
+        PyObject* need_to_wait = PyObject_GetAttrString(machine_error_checker, "needToWaitForResult");
+        if (need_to_wait == nullptr)
+        {
+            Py_DECREF(machine_error_checker);
+            Py_DECREF(stack);
+            Py_DECREF(application);
+            Py_DECREF(scene);
+            Py_DECREF(slice_message);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+        const int should_wait = PyObject_IsTrue(need_to_wait);
+        Py_DECREF(need_to_wait);
+        if (should_wait < 0)
+        {
+            Py_DECREF(machine_error_checker);
+            Py_DECREF(stack);
+            Py_DECREF(application);
+            Py_DECREF(scene);
+            Py_DECREF(slice_message);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+        if (!should_wait)
+        {
+            break;
+        }
+        sleep_for_error_checker();
+    }
+
+    PyObject* has_error = PyObject_GetAttrString(machine_error_checker, "hasError");
+    const int machine_has_error = has_error != nullptr ? PyObject_IsTrue(has_error) : -1;
+    Py_XDECREF(has_error);
+    Py_DECREF(machine_error_checker);
+    if (machine_has_error < 0)
+    {
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    if (machine_has_error)
+    {
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        if (set_start_job_result(job, "SettingError") != 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+
+    PyObject* machine_manager = PyObject_CallMethod(application, "getMachineManager", nullptr);
+    if (machine_manager == nullptr)
+    {
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    PyObject* compatible = PyObject_GetAttrString(machine_manager, "variantBuildplateCompatible");
+    PyObject* usable = PyObject_GetAttrString(machine_manager, "variantBuildplateUsable");
+    const int variant_compatible = compatible != nullptr ? PyObject_IsTrue(compatible) : -1;
+    const int variant_usable = usable != nullptr ? PyObject_IsTrue(usable) : -1;
+    Py_XDECREF(compatible);
+    Py_XDECREF(usable);
+    if (variant_compatible < 0 || variant_usable < 0)
+    {
+        Py_DECREF(machine_manager);
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    if (!variant_compatible && !variant_usable)
+    {
+        Py_DECREF(machine_manager);
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        if (set_start_job_result(job, "MaterialIncompatible") != 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+    Py_DECREF(machine_manager);
+
+    PyObject* compatibility_args = PyTuple_Pack(1, stack);
+    PyObject* compatibility_result = compatibility_args != nullptr ? enabled_extruder_materials_compatible(nullptr, compatibility_args) : nullptr;
+    Py_XDECREF(compatibility_args);
+    const int materials_compatible = compatibility_result != nullptr ? PyObject_IsTrue(compatibility_result) : -1;
+    Py_XDECREF(compatibility_result);
+    if (materials_compatible < 0)
+    {
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    if (!materials_compatible)
+    {
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        if (set_start_job_result(job, "MaterialIncompatible") != 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+
+    PyObject* scene_root = PyObject_CallMethod(scene, "getRoot", nullptr);
+    if (scene_root == nullptr)
+    {
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    PyObject* depth_first_iterator_class = import_attr("UM.Scene.Iterator.DepthFirstIterator", "DepthFirstIterator");
+    PyObject* cura_scene_node_type = import_attr("cura.Scene.CuraSceneNode", "CuraSceneNode");
+    PyObject* validator_state_type = import_attr("UM.Settings.Validator", "ValidatorState");
+    PyObject* relation_type = import_attr("UM.Settings.SettingRelation", "RelationType");
+    PyObject* setting_definition = import_attr("UM.Settings.SettingDefinition", "SettingDefinition");
+    if (depth_first_iterator_class == nullptr || cura_scene_node_type == nullptr || validator_state_type == nullptr ||
+        relation_type == nullptr || setting_definition == nullptr)
+    {
+        Py_XDECREF(depth_first_iterator_class);
+        Py_XDECREF(cura_scene_node_type);
+        Py_XDECREF(validator_state_type);
+        Py_XDECREF(relation_type);
+        Py_XDECREF(setting_definition);
+        Py_DECREF(scene_root);
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    PyObject* validator_exception = PyObject_GetAttrString(validator_state_type, "Exception");
+    PyObject* validator_maximum_error = PyObject_GetAttrString(validator_state_type, "MaximumError");
+    PyObject* validator_minimum_error = PyObject_GetAttrString(validator_state_type, "MinimumError");
+    PyObject* validator_invalid = PyObject_GetAttrString(validator_state_type, "Invalid");
+    PyObject* invalid_states = (validator_exception != nullptr && validator_maximum_error != nullptr &&
+                                validator_minimum_error != nullptr && validator_invalid != nullptr)
+        ? PyTuple_Pack(4, validator_exception, validator_maximum_error, validator_minimum_error, validator_invalid)
+        : nullptr;
+    PyObject* requires_target = PyObject_GetAttrString(relation_type, "RequiresTarget");
+    PyObject* validator_getter = PyObject_GetAttrString(setting_definition, "getValidatorForType");
+    Py_XDECREF(validator_exception);
+    Py_XDECREF(validator_maximum_error);
+    Py_XDECREF(validator_minimum_error);
+    Py_XDECREF(validator_invalid);
+    Py_DECREF(validator_state_type);
+    Py_DECREF(relation_type);
+    Py_DECREF(setting_definition);
+    if (invalid_states == nullptr || requires_target == nullptr || validator_getter == nullptr)
+    {
+        Py_XDECREF(invalid_states);
+        Py_XDECREF(requires_target);
+        Py_XDECREF(validator_getter);
+        Py_DECREF(depth_first_iterator_class);
+        Py_DECREF(cura_scene_node_type);
+        Py_DECREF(scene_root);
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    PyObject* object_error_args = PyTuple_Pack(
+        6,
+        scene_root,
+        depth_first_iterator_class,
+        cura_scene_node_type,
+        invalid_states,
+        requires_target,
+        validator_getter);
+    PyObject* object_setting_error = object_error_args != nullptr ? check_scene_nodes_for_setting_errors(nullptr, object_error_args) : nullptr;
+    Py_XDECREF(object_error_args);
+    Py_DECREF(invalid_states);
+    Py_DECREF(validator_getter);
+    Py_DECREF(cura_scene_node_type);
+    if (object_setting_error == nullptr)
+    {
+        Py_DECREF(requires_target);
+        Py_DECREF(depth_first_iterator_class);
+        Py_DECREF(scene_root);
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    if (object_setting_error != Py_None)
+    {
+        PyObject* changed_setting_key = PyTuple_GetItem(object_setting_error, 0);
+        PyObject* validation_state = PyTuple_GetItem(object_setting_error, 1);
+        if (changed_setting_key == nullptr || validation_state == nullptr ||
+            call_logger_log("w", "Setting %s is not valid, but %s. Aborting slicing.", changed_setting_key, validation_state) != 0)
+        {
+            Py_DECREF(object_setting_error);
+            Py_DECREF(requires_target);
+            Py_DECREF(depth_first_iterator_class);
+            Py_DECREF(scene_root);
+            Py_DECREF(stack);
+            Py_DECREF(application);
+            Py_DECREF(scene);
+            Py_DECREF(slice_message);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+        Py_DECREF(object_setting_error);
+        Py_DECREF(requires_target);
+        Py_DECREF(depth_first_iterator_class);
+        Py_DECREF(scene_root);
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        if (set_start_job_result(job, "ObjectSettingError") != 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+    Py_DECREF(object_setting_error);
+
+    PyObject* current_stack = PyObject_CallMethod(application, "getGlobalContainerStack", nullptr);
+    if (current_stack == nullptr)
+    {
+        Py_DECREF(requires_target);
+        Py_DECREF(depth_first_iterator_class);
+        Py_DECREF(scene_root);
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    if (current_stack == Py_None)
+    {
+        Py_DECREF(current_stack);
+        Py_DECREF(requires_target);
+        Py_DECREF(depth_first_iterator_class);
+        Py_DECREF(scene_root);
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        if (set_start_job_result(job, "Error") != 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+
+    PyObject* print_sequence = PyObject_CallMethod(current_stack, "getProperty", "ss", "print_sequence", "value");
+    PyObject* one_at_a_time_value = PyUnicode_FromString("one_at_a_time");
+    if (print_sequence == nullptr || one_at_a_time_value == nullptr)
+    {
+        Py_XDECREF(print_sequence);
+        Py_XDECREF(one_at_a_time_value);
+        Py_DECREF(current_stack);
+        Py_DECREF(requires_target);
+        Py_DECREF(depth_first_iterator_class);
+        Py_DECREF(scene_root);
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    const int one_at_a_time = PyObject_RichCompareBool(print_sequence, one_at_a_time_value, Py_EQ);
+    Py_DECREF(print_sequence);
+    Py_DECREF(one_at_a_time_value);
+    if (one_at_a_time < 0)
+    {
+        Py_DECREF(current_stack);
+        Py_DECREF(requires_target);
+        Py_DECREF(depth_first_iterator_class);
+        Py_DECREF(scene_root);
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    PyObject* extruder_manager = PyObject_CallMethod(application, "getExtruderManager", nullptr);
+    PyObject* active_extruder_stacks = extruder_manager != nullptr ? PyObject_CallMethod(extruder_manager, "getActiveExtruderStacks", nullptr) : nullptr;
+    PyObject* initial_extruder_nr = extruder_manager != nullptr ? PyObject_CallMethod(extruder_manager, "getInitialExtruderNr", nullptr) : nullptr;
+    Py_XDECREF(extruder_manager);
+    PyObject* backend_plugins = PyObject_CallMethod(application, "getBackendPlugins", nullptr);
+    PyObject* one_at_a_time_iterator_class = import_attr("cura.OneAtATimeIterator", "OneAtATimeIterator");
+    if (active_extruder_stacks == nullptr || initial_extruder_nr == nullptr || backend_plugins == nullptr || one_at_a_time_iterator_class == nullptr)
+    {
+        Py_XDECREF(active_extruder_stacks);
+        Py_XDECREF(initial_extruder_nr);
+        Py_XDECREF(backend_plugins);
+        Py_XDECREF(one_at_a_time_iterator_class);
+        Py_DECREF(current_stack);
+        Py_DECREF(requires_target);
+        Py_DECREF(depth_first_iterator_class);
+        Py_DECREF(scene_root);
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    PyObject* prepare_args = PyTuple_Pack(
+        11,
+        slice_message,
+        scene_root,
+        build_plate_number,
+        one_at_a_time ? Py_True : Py_False,
+        current_stack,
+        active_extruder_stacks,
+        initial_extruder_nr,
+        backend_plugins,
+        requires_target,
+        depth_first_iterator_class,
+        one_at_a_time_iterator_class);
+    PyObject* prepare_result = prepare_args != nullptr ? prepare_slice_message(nullptr, prepare_args) : nullptr;
+    Py_XDECREF(prepare_args);
+    Py_DECREF(one_at_a_time_iterator_class);
+    Py_DECREF(backend_plugins);
+    Py_DECREF(initial_extruder_nr);
+    Py_DECREF(active_extruder_stacks);
+    Py_DECREF(current_stack);
+    Py_DECREF(requires_target);
+    Py_DECREF(depth_first_iterator_class);
+    Py_DECREF(scene_root);
+    Py_DECREF(stack);
+    if (prepare_result == nullptr)
+    {
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    if (one_at_a_time)
+    {
+        PyObject* initial_group_count = PyDict_GetItemString(prepare_result, "initial_group_count");
+        const long initial_group_value = initial_group_count != nullptr ? PyLong_AsLong(initial_group_count) : -1;
+        if (initial_group_count == nullptr || (initial_group_value < 0 && PyErr_Occurred()))
+        {
+            Py_DECREF(prepare_result);
+            Py_DECREF(application);
+            Py_DECREF(scene);
+            Py_DECREF(slice_message);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+        if (initial_group_value == 0 && call_logger_log("w", "No objects suitable for one at a time found, or no correct order found") != 0)
+        {
+            Py_DECREF(prepare_result);
+            Py_DECREF(application);
+            Py_DECREF(scene);
+            Py_DECREF(slice_message);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+    }
+
+    PyObject* disabled_extruders = PyDict_GetItemString(prepare_result, "disabled_extruders");
+    if (disabled_extruders == nullptr)
+    {
+        PyErr_SetString(PyExc_KeyError, "prepare slice message result is missing 'disabled_extruders'");
+        Py_DECREF(prepare_result);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    const Py_ssize_t disabled_count = PySequence_Size(disabled_extruders);
+    if (disabled_count < 0)
+    {
+        Py_DECREF(prepare_result);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    if (disabled_count > 0)
+    {
+        if (PyObject_SetAttrString(job, "_associated_disabled_extruders", disabled_extruders) != 0)
+        {
+            Py_DECREF(prepare_result);
+            Py_DECREF(application);
+            Py_DECREF(scene);
+            Py_DECREF(slice_message);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+        Py_DECREF(prepare_result);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        if (set_start_job_result(job, "ObjectsWithDisabledExtruder") != 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+
+    PyObject* status = PyDict_GetItemString(prepare_result, "status");
+    PyObject* nothing_to_slice = PyUnicode_FromString("nothing_to_slice");
+    if (status == nullptr || nothing_to_slice == nullptr)
+    {
+        Py_XDECREF(nothing_to_slice);
+        Py_DECREF(prepare_result);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    const int is_nothing_to_slice = PyObject_RichCompareBool(status, nothing_to_slice, Py_EQ);
+    Py_DECREF(nothing_to_slice);
+    if (is_nothing_to_slice < 0)
+    {
+        Py_DECREF(prepare_result);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    if (is_nothing_to_slice)
+    {
+        Py_DECREF(prepare_result);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        if (set_start_job_result(job, "NothingToSlice") != 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+    Py_DECREF(prepare_result);
+
+    PyObject* uuid_module = PyImport_ImportModule("uuid");
+    PyObject* getnode_result = uuid_module != nullptr ? PyObject_CallMethod(uuid_module, "getnode", nullptr) : nullptr;
+    Py_XDECREF(uuid_module);
+    if (getnode_result == nullptr)
+    {
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    unsigned long long user_id = PyLong_AsUnsignedLongLong(getnode_result);
+    Py_DECREF(getnode_result);
+    if (PyErr_Occurred())
+    {
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    user_id %= 1ULL << 16;
+    PyObject* sentry_id = PyUnicode_FromFormat("%llu", user_id);
+    PyObject* cura_version = import_attr("cura.CuraVersion", "CuraVersion");
+    if (sentry_id == nullptr || cura_version == nullptr ||
+        PyObject_SetAttrString(slice_message, "sentry_id", sentry_id) != 0 ||
+        PyObject_SetAttrString(slice_message, "cura_version", cura_version) != 0)
+    {
+        Py_XDECREF(sentry_id);
+        Py_XDECREF(cura_version);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    Py_DECREF(sentry_id);
+    Py_DECREF(cura_version);
+
+    PyObject* cura_api = PyObject_CallMethod(application, "getCuraAPI", nullptr);
+    PyObject* account = cura_api != nullptr ? PyObject_GetAttrString(cura_api, "account") : nullptr;
+    Py_XDECREF(cura_api);
+    if (account == nullptr)
+    {
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    const int has_account = PyObject_IsTrue(account);
+    if (has_account < 0)
+    {
+        Py_DECREF(account);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    if (has_account)
+    {
+        PyObject* is_logged_in = PyObject_GetAttrString(account, "isLoggedIn");
+        PyObject* preferences = PyObject_CallMethod(application, "getPreferences", nullptr);
+        PyObject* anonymous_pref = preferences != nullptr ? PyObject_CallMethod(preferences, "getValue", "s", "info/anonymous_engine_crash_report") : nullptr;
+        const int logged_in = is_logged_in != nullptr ? PyObject_IsTrue(is_logged_in) : -1;
+        const int anonymous_reports = anonymous_pref != nullptr ? PyObject_IsTrue(anonymous_pref) : -1;
+        Py_XDECREF(is_logged_in);
+        Py_XDECREF(anonymous_pref);
+        Py_XDECREF(preferences);
+        if (logged_in < 0 || anonymous_reports < 0)
+        {
+            Py_DECREF(account);
+            Py_DECREF(application);
+            Py_DECREF(scene);
+            Py_DECREF(slice_message);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+        if (logged_in && !anonymous_reports)
+        {
+            PyObject* print_information = PyObject_CallMethod(application, "getPrintInformation", nullptr);
+            PyObject* project_name = print_information != nullptr ? PyObject_GetAttrString(print_information, "baseName") : nullptr;
+            PyObject* user_name = PyObject_GetAttrString(account, "userName");
+            Py_XDECREF(print_information);
+            if (project_name == nullptr || user_name == nullptr ||
+                PyObject_SetAttrString(slice_message, "project_name", project_name) != 0 ||
+                PyObject_SetAttrString(slice_message, "user_name", user_name) != 0)
+            {
+                Py_XDECREF(project_name);
+                Py_XDECREF(user_name);
+                Py_DECREF(account);
+                Py_DECREF(application);
+                Py_DECREF(scene);
+                Py_DECREF(slice_message);
+                Py_DECREF(build_plate_number);
+                return nullptr;
+            }
+            Py_DECREF(project_name);
+            Py_DECREF(user_name);
+        }
+    }
+    Py_DECREF(account);
+    Py_DECREF(application);
+    Py_DECREF(scene);
+    Py_DECREF(slice_message);
+    Py_DECREF(build_plate_number);
+
+    if (set_start_job_result(job, "Finished") != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* handle_start_slice_job_completion(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    PyObject* job = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:handle_start_slice_job_completion", &backend, &job))
+    {
+        return nullptr;
+    }
+
+    PyObject* error_message = PyObject_GetAttrString(backend, "_error_message");
+    if (error_message == nullptr)
+    {
+        return nullptr;
+    }
+    const int has_error_message = PyObject_IsTrue(error_message);
+    if (has_error_message < 0)
+    {
+        Py_DECREF(error_message);
+        return nullptr;
+    }
+    if (has_error_message)
+    {
+        PyObject* hide_result = PyObject_CallMethod(error_message, "hide", nullptr);
+        if (hide_result == nullptr)
+        {
+            Py_DECREF(error_message);
+            return nullptr;
+        }
+        Py_DECREF(hide_result);
+    }
+    Py_DECREF(error_message);
+
+    PyObject* active_job = PyObject_GetAttrString(backend, "_start_slice_job");
+    if (active_job == nullptr)
+    {
+        return nullptr;
+    }
+    const int same_job = PyObject_RichCompareBool(active_job, job, Py_EQ);
+    Py_DECREF(active_job);
+    if (same_job < 0)
+    {
+        return nullptr;
+    }
+    if (same_job && PyObject_SetAttrString(backend, "_start_slice_job", Py_None) != 0)
+    {
+        return nullptr;
+    }
+
+    PyObject* cancelled = PyObject_CallMethod(job, "isCancelled", nullptr);
+    PyObject* job_error = PyObject_CallMethod(job, "getError", nullptr);
+    PyObject* job_result = PyObject_CallMethod(job, "getResult", nullptr);
+    PyObject* error_result = get_start_job_result_value("Error");
+    if (cancelled == nullptr || job_error == nullptr || job_result == nullptr || error_result == nullptr)
+    {
+        Py_XDECREF(cancelled);
+        Py_XDECREF(job_error);
+        Py_XDECREF(job_result);
+        Py_XDECREF(error_result);
+        return nullptr;
+    }
+    const int is_cancelled = PyObject_IsTrue(cancelled);
+    const int has_job_error = PyObject_IsTrue(job_error);
+    const int is_error_result = PyObject_RichCompareBool(job_result, error_result, Py_EQ);
+    Py_DECREF(cancelled);
+    Py_DECREF(job_error);
+    Py_DECREF(error_result);
+    if (is_cancelled < 0 || has_job_error < 0 || is_error_result < 0)
+    {
+        Py_DECREF(job_result);
+        return nullptr;
+    }
+    if (is_cancelled || has_job_error || is_error_result)
+    {
+        Py_DECREF(job_result);
+        if (set_backend_state(backend, "Error") != 0 || emit_backend_error(backend, job) != 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+
+    PyObject* cura_application_type = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* application = cura_application_type != nullptr ? PyObject_CallMethod(cura_application_type, "getInstance", nullptr) : nullptr;
+    Py_XDECREF(cura_application_type);
+    if (application == nullptr)
+    {
+        Py_DECREF(job_result);
+        return nullptr;
+    }
+    PyObject* platform_activity = PyObject_GetAttrString(application, "platformActivity");
+    if (platform_activity == nullptr)
+    {
+        Py_DECREF(application);
+        Py_DECREF(job_result);
+        return nullptr;
+    }
+    const int has_platform_activity = PyObject_IsTrue(platform_activity);
+    Py_DECREF(platform_activity);
+    if (has_platform_activity < 0)
+    {
+        Py_DECREF(application);
+        Py_DECREF(job_result);
+        return nullptr;
+    }
+
+    auto result_matches = [&](const char* name) -> int {
+        PyObject* expected = get_start_job_result_value(name);
+        if (expected == nullptr)
+        {
+            return -1;
+        }
+        const int match = PyObject_RichCompareBool(job_result, expected, Py_EQ);
+        Py_DECREF(expected);
+        return match;
+    };
+
+    int match = result_matches("MaterialIncompatible");
+    if (match < 0)
+    {
+        Py_DECREF(application);
+        Py_DECREF(job_result);
+        return nullptr;
+    }
+    if (match == 1)
+    {
+        Py_DECREF(job_result);
+        if (has_platform_activity)
+        {
+            PyObject* text = create_catalog_text("@info:status",
+                "Unable to slice with the current material as it is incompatible with the selected machine or configuration.");
+            PyObject* title = create_catalog_text("@info:title", "Unable to slice");
+            PyObject* message = (text != nullptr && title != nullptr) ? create_warning_message(text, title) : nullptr;
+            Py_XDECREF(text);
+            Py_XDECREF(title);
+            if (message == nullptr)
+            {
+                Py_DECREF(application);
+                return nullptr;
+            }
+            const int result = show_backend_message(backend, message);
+            Py_DECREF(message);
+            if (result != 0 || set_backend_state(backend, "Error") != 0 || emit_backend_error(backend, job) != 0)
+            {
+                Py_DECREF(application);
+                return nullptr;
+            }
+        }
+        else if (set_backend_state(backend, "NotStarted") != 0)
+        {
+            Py_DECREF(application);
+            return nullptr;
+        }
+        Py_DECREF(application);
+        Py_RETURN_NONE;
+    }
+
+    match = result_matches("SettingError");
+    if (match < 0)
+    {
+        Py_DECREF(application);
+        Py_DECREF(job_result);
+        return nullptr;
+    }
+    if (match == 1)
+    {
+        Py_DECREF(job_result);
+        if (has_platform_activity)
+        {
+            PyObject* global_stack = PyObject_GetAttrString(backend, "_global_container_stack");
+            if (global_stack == nullptr)
+            {
+                Py_DECREF(application);
+                return nullptr;
+            }
+            const int has_global_stack = PyObject_IsTrue(global_stack);
+            if (has_global_stack < 0)
+            {
+                Py_DECREF(global_stack);
+                Py_DECREF(application);
+                return nullptr;
+            }
+            if (!has_global_stack)
+            {
+                Py_DECREF(global_stack);
+                Py_DECREF(application);
+                if (call_logger_log("w", "Global container stack not assigned to CuraEngineBackend!") != 0)
+                {
+                    return nullptr;
+                }
+                Py_RETURN_NONE;
+            }
+
+            PyObject* extruder_manager_class = import_attr("cura.Settings.ExtruderManager", "ExtruderManager");
+            PyObject* extruder_manager = extruder_manager_class != nullptr ? PyObject_CallMethod(extruder_manager_class, "getInstance", nullptr) : nullptr;
+            Py_XDECREF(extruder_manager_class);
+            PyObject* extruders = extruder_manager != nullptr ? PyObject_CallMethod(extruder_manager, "getActiveExtruderStacks", nullptr) : nullptr;
+            Py_XDECREF(extruder_manager);
+            PyObject* extruder_sequence = extruders != nullptr ? PySequence_Fast(extruders, "active extruder stacks must be a sequence") : nullptr;
+            Py_XDECREF(extruders);
+            if (extruder_sequence == nullptr)
+            {
+                Py_DECREF(global_stack);
+                Py_DECREF(application);
+                return nullptr;
+            }
+
+            std::vector<std::string> error_keys;
+            const Py_ssize_t extruder_count = PySequence_Fast_GET_SIZE(extruder_sequence);
+            for (Py_ssize_t index = 0; index < extruder_count; ++index)
+            {
+                PyObject* extruder = PySequence_Fast_GET_ITEM(extruder_sequence, index);
+                PyObject* keys = PyObject_CallMethod(extruder, "getErrorKeys", nullptr);
+                PyObject* keys_sequence = keys != nullptr ? PySequence_Fast(keys, "error keys must be a sequence") : nullptr;
+                Py_XDECREF(keys);
+                if (keys_sequence == nullptr)
+                {
+                    Py_DECREF(extruder_sequence);
+                    Py_DECREF(global_stack);
+                    Py_DECREF(application);
+                    return nullptr;
+                }
+                const Py_ssize_t key_count = PySequence_Fast_GET_SIZE(keys_sequence);
+                for (Py_ssize_t key_index = 0; key_index < key_count; ++key_index)
+                {
+                    error_keys.push_back(as_string(PySequence_Fast_GET_ITEM(keys_sequence, key_index)));
+                }
+                Py_DECREF(keys_sequence);
+            }
+            if (extruder_count == 0)
+            {
+                PyObject* keys = PyObject_CallMethod(global_stack, "getErrorKeys", nullptr);
+                PyObject* keys_sequence = keys != nullptr ? PySequence_Fast(keys, "error keys must be a sequence") : nullptr;
+                Py_XDECREF(keys);
+                if (keys_sequence == nullptr)
+                {
+                    Py_DECREF(extruder_sequence);
+                    Py_DECREF(global_stack);
+                    Py_DECREF(application);
+                    return nullptr;
+                }
+                const Py_ssize_t key_count = PySequence_Fast_GET_SIZE(keys_sequence);
+                for (Py_ssize_t key_index = 0; key_index < key_count; ++key_index)
+                {
+                    error_keys.push_back(as_string(PySequence_Fast_GET_ITEM(keys_sequence, key_index)));
+                }
+                Py_DECREF(keys_sequence);
+            }
+
+            std::set<std::string> labels;
+            for (const std::string& key : error_keys)
+            {
+                PyObject* definitions = nullptr;
+                for (Py_ssize_t index = -1; index < extruder_count; ++index)
+                {
+                    PyObject* stack = index < 0 ? global_stack : PySequence_Fast_GET_ITEM(extruder_sequence, index);
+                    PyObject* bottom = PyObject_CallMethod(stack, "getBottom", nullptr);
+                    definitions = bottom != nullptr ? PyObject_CallMethod(bottom, "findDefinitions", "s", key.c_str()) : nullptr;
+                    Py_XDECREF(bottom);
+                    if (definitions == nullptr)
+                    {
+                        Py_DECREF(extruder_sequence);
+                        Py_DECREF(global_stack);
+                        Py_DECREF(application);
+                        return nullptr;
+                    }
+                    const int has_definitions = PyObject_IsTrue(definitions);
+                    if (has_definitions < 0)
+                    {
+                        Py_DECREF(definitions);
+                        Py_DECREF(extruder_sequence);
+                        Py_DECREF(global_stack);
+                        Py_DECREF(application);
+                        return nullptr;
+                    }
+                    if (has_definitions)
+                    {
+                        break;
+                    }
+                    Py_DECREF(definitions);
+                    definitions = nullptr;
+                }
+                if (definitions == nullptr)
+                {
+                    std::string log_text = "When checking settings for errors, unable to find definition for key: " + key;
+                    if (call_logger_log("w", log_text.c_str()) != 0)
+                    {
+                        Py_DECREF(extruder_sequence);
+                        Py_DECREF(global_stack);
+                        Py_DECREF(application);
+                        return nullptr;
+                    }
+                    continue;
+                }
+                PyObject* definition = PySequence_GetItem(definitions, 0);
+                PyObject* label = definition != nullptr ? PyObject_GetAttrString(definition, "label") : nullptr;
+                if (label == nullptr)
+                {
+                    Py_XDECREF(definition);
+                    Py_DECREF(definitions);
+                    Py_DECREF(extruder_sequence);
+                    Py_DECREF(global_stack);
+                    Py_DECREF(application);
+                    return nullptr;
+                }
+                labels.insert(as_string(label));
+                Py_DECREF(label);
+                Py_XDECREF(definition);
+                Py_DECREF(definitions);
+            }
+            Py_DECREF(extruder_sequence);
+            Py_DECREF(global_stack);
+
+            const std::string label_text = join_labels(labels);
+            PyObject* text_template = create_catalog_text("@info:status",
+                "Unable to slice with the current settings. The following settings have errors: {0}");
+            PyObject* text = text_template != nullptr ? format_text_positional(text_template, label_text.c_str()) : nullptr;
+            Py_XDECREF(text_template);
+            PyObject* title = create_catalog_text("@info:title", "Unable to slice");
+            PyObject* message = (text != nullptr && title != nullptr) ? create_warning_message(text, title) : nullptr;
+            Py_XDECREF(text);
+            Py_XDECREF(title);
+            if (message == nullptr)
+            {
+                Py_DECREF(application);
+                return nullptr;
+            }
+            const int result = show_backend_message(backend, message);
+            Py_DECREF(message);
+            if (result != 0 || call_logger_log("w", ("Unable to slice with the current settings. The following settings have errors: " + label_text).c_str()) != 0 ||
+                set_backend_state(backend, "Error") != 0 || emit_backend_error(backend, job) != 0)
+            {
+                Py_DECREF(application);
+                return nullptr;
+            }
+        }
+        else if (set_backend_state(backend, "NotStarted") != 0)
+        {
+            Py_DECREF(application);
+            return nullptr;
+        }
+        Py_DECREF(application);
+        Py_RETURN_NONE;
+    }
+
+    match = result_matches("ObjectSettingError");
+    if (match < 0)
+    {
+        Py_DECREF(application);
+        Py_DECREF(job_result);
+        return nullptr;
+    }
+    if (match == 1)
+    {
+        Py_DECREF(job_result);
+        std::set<std::string> labels;
+        PyObject* controller = PyObject_CallMethod(application, "getController", nullptr);
+        PyObject* scene = controller != nullptr ? PyObject_CallMethod(controller, "getScene", nullptr) : nullptr;
+        PyObject* root = scene != nullptr ? PyObject_CallMethod(scene, "getRoot", nullptr) : nullptr;
+        Py_XDECREF(scene);
+        Py_XDECREF(controller);
+        PyObject* iterator_class = import_attr("UM.Scene.Iterator.DepthFirstIterator", "DepthFirstIterator");
+        PyObject* iterator = (iterator_class != nullptr && root != nullptr) ? call_iterator_class(iterator_class, root) : nullptr;
+        Py_XDECREF(iterator_class);
+        Py_XDECREF(root);
+        if (iterator == nullptr)
+        {
+            Py_DECREF(application);
+            return nullptr;
+        }
+        PyObject* global_stack = PyObject_GetAttrString(backend, "_global_container_stack");
+        if (global_stack == nullptr)
+        {
+            Py_DECREF(iterator);
+            Py_DECREF(application);
+            return nullptr;
+        }
+        while (PyObject* node = PyIter_Next(iterator))
+        {
+            PyObject* stack = call_node_decoration(node, "getStack");
+            Py_DECREF(node);
+            if (stack == nullptr)
+            {
+                Py_DECREF(global_stack);
+                Py_DECREF(iterator);
+                Py_DECREF(application);
+                return nullptr;
+            }
+            const int has_stack = PyObject_IsTrue(stack);
+            if (has_stack < 0)
+            {
+                Py_DECREF(stack);
+                Py_DECREF(global_stack);
+                Py_DECREF(iterator);
+                Py_DECREF(application);
+                return nullptr;
+            }
+            if (!has_stack)
+            {
+                Py_DECREF(stack);
+                continue;
+            }
+            PyObject* keys = PyObject_CallMethod(stack, "getErrorKeys", nullptr);
+            PyObject* key_sequence = keys != nullptr ? PySequence_Fast(keys, "error keys must be a sequence") : nullptr;
+            Py_XDECREF(keys);
+            if (key_sequence == nullptr)
+            {
+                Py_DECREF(stack);
+                Py_DECREF(global_stack);
+                Py_DECREF(iterator);
+                Py_DECREF(application);
+                return nullptr;
+            }
+            const Py_ssize_t key_count = PySequence_Fast_GET_SIZE(key_sequence);
+            for (Py_ssize_t key_index = 0; key_index < key_count; ++key_index)
+            {
+                const std::string key = as_string(PySequence_Fast_GET_ITEM(key_sequence, key_index));
+                const int has_global_stack = PyObject_IsTrue(global_stack);
+                if (has_global_stack < 0)
+                {
+                    Py_DECREF(key_sequence);
+                    Py_DECREF(stack);
+                    Py_DECREF(global_stack);
+                    Py_DECREF(iterator);
+                    Py_DECREF(application);
+                    return nullptr;
+                }
+                if (!has_global_stack)
+                {
+                    Py_DECREF(key_sequence);
+                    Py_DECREF(stack);
+                    Py_DECREF(global_stack);
+                    Py_DECREF(iterator);
+                    Py_DECREF(application);
+                    if (call_logger_log("e", "CuraEngineBackend does not have global_container_stack assigned.") != 0)
+                    {
+                        return nullptr;
+                    }
+                    Py_RETURN_NONE;
+                }
+                PyObject* bottom = PyObject_CallMethod(global_stack, "getBottom", nullptr);
+                PyObject* definitions = bottom != nullptr ? PyObject_CallMethod(bottom, "findDefinitions", "s", key.c_str()) : nullptr;
+                Py_XDECREF(bottom);
+                if (definitions == nullptr)
+                {
+                    Py_DECREF(key_sequence);
+                    Py_DECREF(stack);
+                    Py_DECREF(global_stack);
+                    Py_DECREF(iterator);
+                    Py_DECREF(application);
+                    return nullptr;
+                }
+                const int has_definitions = PyObject_IsTrue(definitions);
+                if (has_definitions < 0)
+                {
+                    Py_DECREF(definitions);
+                    Py_DECREF(key_sequence);
+                    Py_DECREF(stack);
+                    Py_DECREF(global_stack);
+                    Py_DECREF(iterator);
+                    Py_DECREF(application);
+                    return nullptr;
+                }
+                if (!has_definitions)
+                {
+                    Py_DECREF(definitions);
+                    std::string log_text = "When checking settings for errors, unable to find definition for key " + key + " in per-object stack.";
+                    if (call_logger_log("e", log_text.c_str()) != 0)
+                    {
+                        Py_DECREF(key_sequence);
+                        Py_DECREF(stack);
+                        Py_DECREF(global_stack);
+                        Py_DECREF(iterator);
+                        Py_DECREF(application);
+                        return nullptr;
+                    }
+                    continue;
+                }
+                PyObject* definition = PySequence_GetItem(definitions, 0);
+                PyObject* label = definition != nullptr ? PyObject_GetAttrString(definition, "label") : nullptr;
+                if (label == nullptr)
+                {
+                    Py_XDECREF(definition);
+                    Py_DECREF(definitions);
+                    Py_DECREF(key_sequence);
+                    Py_DECREF(stack);
+                    Py_DECREF(global_stack);
+                    Py_DECREF(iterator);
+                    Py_DECREF(application);
+                    return nullptr;
+                }
+                labels.insert(as_string(label));
+                Py_DECREF(label);
+                Py_XDECREF(definition);
+                Py_DECREF(definitions);
+            }
+            Py_DECREF(key_sequence);
+            Py_DECREF(stack);
+        }
+        Py_DECREF(iterator);
+        Py_DECREF(global_stack);
+        if (PyErr_Occurred())
+        {
+            Py_DECREF(application);
+            return nullptr;
+        }
+
+        const std::string label_text = join_labels(labels);
+        PyObject* text_template = create_catalog_text("@info:status",
+            "Unable to slice due to some per-model settings. The following settings have errors on one or more models: {error_labels}");
+        PyObject* text = text_template != nullptr ? format_text_named(text_template, "error_labels", label_text.c_str()) : nullptr;
+        Py_XDECREF(text_template);
+        PyObject* title = create_catalog_text("@info:title", "Unable to slice");
+        PyObject* message = (text != nullptr && title != nullptr) ? create_warning_message(text, title) : nullptr;
+        Py_XDECREF(text);
+        Py_XDECREF(title);
+        if (message == nullptr)
+        {
+            Py_DECREF(application);
+            return nullptr;
+        }
+        const int result = show_backend_message(backend, message);
+        Py_DECREF(message);
+        if (result != 0 || call_logger_log("w", ("Unable to slice due to per-object settings. The following settings have errors on one or more models: " + label_text).c_str()) != 0 ||
+            set_backend_state(backend, "Error") != 0 || emit_backend_error(backend, job) != 0)
+        {
+            Py_DECREF(application);
+            return nullptr;
+        }
+        Py_DECREF(application);
+        Py_RETURN_NONE;
+    }
+
+    match = result_matches("BuildPlateError");
+    if (match < 0)
+    {
+        Py_DECREF(application);
+        Py_DECREF(job_result);
+        return nullptr;
+    }
+    if (match == 1)
+    {
+        Py_DECREF(job_result);
+        if (has_platform_activity)
+        {
+            PyObject* text = create_catalog_text("@info:status", "Unable to slice because the prime tower or prime position(s) are invalid.");
+            PyObject* title = create_catalog_text("@info:title", "Unable to slice");
+            PyObject* message = (text != nullptr && title != nullptr) ? create_warning_message(text, title) : nullptr;
+            Py_XDECREF(text);
+            Py_XDECREF(title);
+            if (message == nullptr)
+            {
+                Py_DECREF(application);
+                return nullptr;
+            }
+            const int result = show_backend_message(backend, message);
+            Py_DECREF(message);
+            if (result != 0 || set_backend_state(backend, "Error") != 0 || emit_backend_error(backend, job) != 0)
+            {
+                Py_DECREF(application);
+                return nullptr;
+            }
+            Py_DECREF(application);
+            Py_RETURN_NONE;
+        }
+        if (set_backend_state(backend, "NotStarted") != 0)
+        {
+            Py_DECREF(application);
+            return nullptr;
+        }
+        Py_DECREF(application);
+        Py_RETURN_NONE;
+    }
+
+    match = result_matches("ObjectsWithDisabledExtruder");
+    if (match < 0)
+    {
+        Py_DECREF(application);
+        Py_DECREF(job_result);
+        return nullptr;
+    }
+    if (match == 1)
+    {
+        Py_DECREF(job_result);
+        PyObject* required_extruders = PyObject_CallMethod(job, "getAssociatedDisabledExtruders", nullptr);
+        if (required_extruders == nullptr || PyObject_SetAttrString(backend, "_required_extruders", required_extruders) != 0)
+        {
+            Py_XDECREF(required_extruders);
+            Py_DECREF(application);
+            return nullptr;
+        }
+        PyObject* sequence = PySequence_Fast(required_extruders, "disabled extruders must be a sequence");
+        Py_DECREF(required_extruders);
+        PyObject* global_stack = PyObject_GetAttrString(backend, "_global_container_stack");
+        PyObject* extruder_list = global_stack != nullptr ? PyObject_GetAttrString(global_stack, "extruderList") : nullptr;
+        PyObject* extruder_sequence = extruder_list != nullptr ? PySequence_Fast(extruder_list, "extruderList must be a sequence") : nullptr;
+        Py_XDECREF(extruder_list);
+        Py_XDECREF(global_stack);
+        if (sequence == nullptr || extruder_sequence == nullptr)
+        {
+            Py_XDECREF(sequence);
+            Py_XDECREF(extruder_sequence);
+            Py_DECREF(application);
+            return nullptr;
+        }
+        std::ostringstream html_list;
+        const Py_ssize_t count = PySequence_Fast_GET_SIZE(sequence);
+        for (Py_ssize_t index = 0; index < count; ++index)
+        {
+            const long extruder_index = PyLong_AsLong(PySequence_Fast_GET_ITEM(sequence, index));
+            if (PyErr_Occurred() || extruder_index < 0 || extruder_index >= PySequence_Fast_GET_SIZE(extruder_sequence))
+            {
+                Py_DECREF(sequence);
+                Py_DECREF(extruder_sequence);
+                Py_DECREF(application);
+                return nullptr;
+            }
+            PyObject* extruder = PySequence_Fast_GET_ITEM(extruder_sequence, extruder_index);
+            PyObject* definition = PyObject_GetAttrString(extruder, "definition");
+            PyObject* name = definition != nullptr ? PyObject_CallMethod(definition, "getName", nullptr) : nullptr;
+            if (name == nullptr)
+            {
+                Py_XDECREF(definition);
+                Py_DECREF(sequence);
+                Py_DECREF(extruder_sequence);
+                Py_DECREF(application);
+                return nullptr;
+            }
+            html_list << "<li>" << as_string(name) << "</li>";
+            Py_DECREF(name);
+            Py_XDECREF(definition);
+        }
+        Py_DECREF(sequence);
+        Py_DECREF(extruder_sequence);
+
+        const std::string text_template = "<html>Unable to slice because there are objects associated with at least one disabled extruder:<ul><b>" + html_list.str() + "</b></ul></html>";
+        PyObject* text = create_catalog_text("@message", text_template.c_str());
+        PyObject* title = create_catalog_text("@info:title", "Unable to slice");
+        PyObject* message = (text != nullptr && title != nullptr) ? create_warning_message(text, title) : nullptr;
+        Py_XDECREF(text);
+        Py_XDECREF(title);
+        if (message == nullptr)
+        {
+            Py_DECREF(application);
+            return nullptr;
+        }
+        PyObject* action_name = create_catalog_text("@button", "Enable required extruder(s)");
+        PyObject* action_description = create_catalog_text("@label", "Automatically enable the required extruder(s)");
+        PyObject* action_callback = PyObject_GetAttrString(backend, "_onMessageActionTriggered");
+        if (action_name == nullptr || action_description == nullptr || action_callback == nullptr ||
+            add_message_action(message, "enable_extruders", action_name, "", action_description) != 0 ||
+            connect_message_action(message, action_callback) != 0)
+        {
+            Py_XDECREF(action_name);
+            Py_XDECREF(action_description);
+            Py_XDECREF(action_callback);
+            Py_DECREF(message);
+            Py_DECREF(application);
+            return nullptr;
+        }
+        Py_DECREF(action_name);
+        Py_DECREF(action_description);
+        Py_DECREF(action_callback);
+        const int result = show_backend_message(backend, message);
+        Py_DECREF(message);
+        if (result != 0 || set_backend_state(backend, "Error") != 0 || emit_backend_error(backend, job) != 0)
+        {
+            Py_DECREF(application);
+            return nullptr;
+        }
+        Py_DECREF(application);
+        Py_RETURN_NONE;
+    }
+
+    match = result_matches("NothingToSlice");
+    if (match < 0)
+    {
+        Py_DECREF(application);
+        Py_DECREF(job_result);
+        return nullptr;
+    }
+    if (match == 1)
+    {
+        Py_DECREF(job_result);
+        if (has_platform_activity)
+        {
+            PyObject* text = create_catalog_text("@info:status",
+                "Please review settings and check if your models:\n- Fit within the build volume\n- Are not all set as modifier meshes");
+            PyObject* title = create_catalog_text("@info:title", "Unable to slice");
+            PyObject* message = (text != nullptr && title != nullptr) ? create_warning_message(text, title) : nullptr;
+            Py_XDECREF(text);
+            Py_XDECREF(title);
+            if (message == nullptr)
+            {
+                Py_DECREF(application);
+                return nullptr;
+            }
+            const int result = show_backend_message(backend, message);
+            Py_DECREF(message);
+            if (result != 0 || set_backend_state(backend, "Error") != 0 || emit_backend_error(backend, job) != 0)
+            {
+                Py_DECREF(application);
+                return nullptr;
+            }
+        }
+        else if (set_backend_state(backend, "NotStarted") != 0)
+        {
+            Py_DECREF(application);
+            return nullptr;
+        }
+        PyObject* invoke_result = PyObject_CallMethod(backend, "_invokeSlice", nullptr);
+        if (invoke_result == nullptr)
+        {
+            Py_DECREF(application);
+            return nullptr;
+        }
+        Py_DECREF(invoke_result);
+        Py_DECREF(application);
+        Py_RETURN_NONE;
+    }
+
+    PyObject* socket = PyObject_GetAttrString(backend, "_socket");
+    PyObject* slice_message = PyObject_CallMethod(job, "getSliceMessage", nullptr);
+    PyObject* send_result = (socket != nullptr && slice_message != nullptr) ? PyObject_CallMethod(socket, "sendMessage", "O", slice_message) : nullptr;
+    Py_XDECREF(socket);
+    Py_XDECREF(slice_message);
+    if (send_result == nullptr)
+    {
+        Py_DECREF(application);
+        Py_DECREF(job_result);
+        return nullptr;
+    }
+    const int immediate_success = PyObject_IsTrue(send_result);
+    Py_DECREF(send_result);
+    if (immediate_success < 0)
+    {
+        Py_DECREF(application);
+        Py_DECREF(job_result);
+        return nullptr;
+    }
+
+    PyObject* use_external_backend = PyObject_CallMethod(application, "getUseExternalBackend", nullptr);
+    const int external_backend = use_external_backend != nullptr ? PyObject_IsTrue(use_external_backend) : -1;
+    Py_XDECREF(use_external_backend);
+    if (external_backend < 0)
+    {
+        Py_DECREF(application);
+        Py_DECREF(job_result);
+        return nullptr;
+    }
+    if (!external_backend && !immediate_success)
+    {
+        const char* error_text = "Unable to send the model data to the engine. Please try again, or contact support.";
+        PyObject* last_socket_error = PyObject_GetAttrString(backend, "_last_socket_error");
+        const int has_socket_error = last_socket_error != nullptr ? PyObject_IsTrue(last_socket_error) : 0;
+        if (last_socket_error != nullptr && has_socket_error > 0)
+        {
+            PyObject* error_code = PyObject_CallMethod(last_socket_error, "getErrorCode", nullptr);
+            PyObject* arcus_module = PyImport_ImportModule("pyArcus");
+            PyObject* error_code_type = arcus_module != nullptr ? PyObject_GetAttrString(arcus_module, "ErrorCode") : nullptr;
+            PyObject* message_too_big = error_code_type != nullptr ? PyObject_GetAttrString(error_code_type, "MessageTooBigError") : nullptr;
+            const int is_message_too_big = (error_code != nullptr && message_too_big != nullptr) ? PyObject_RichCompareBool(error_code, message_too_big, Py_EQ) : -1;
+            Py_XDECREF(error_code);
+            Py_XDECREF(message_too_big);
+            Py_XDECREF(error_code_type);
+            Py_XDECREF(arcus_module);
+            if (is_message_too_big < 0)
+            {
+                Py_XDECREF(last_socket_error);
+                Py_DECREF(application);
+                Py_DECREF(job_result);
+                return nullptr;
+            }
+            if (is_message_too_big)
+            {
+                error_text = "Unable to send the model data to the engine. Please try to use a less detailed model, or reduce the number of instances.";
+            }
+        }
+        Py_XDECREF(last_socket_error);
+
+        PyObject* text = create_catalog_text("@info:status", error_text);
+        PyObject* title = create_catalog_text("@info:title", "Unable to slice");
+        PyObject* message = (text != nullptr && title != nullptr) ? create_warning_message(text, title) : nullptr;
+        Py_XDECREF(text);
+        Py_XDECREF(title);
+        if (message == nullptr)
+        {
+            Py_DECREF(application);
+            Py_DECREF(job_result);
+            return nullptr;
+        }
+        const int result = show_backend_message(backend, message);
+        Py_DECREF(message);
+        if (result != 0 || set_backend_state(backend, "Error") != 0 || emit_backend_error(backend, job) != 0)
+        {
+            Py_DECREF(application);
+            Py_DECREF(job_result);
+            return nullptr;
+        }
+        Py_DECREF(application);
+        Py_DECREF(job_result);
+        Py_RETURN_NONE;
+    }
+
+    if (set_backend_state(backend, "Processing") != 0)
+    {
+        Py_DECREF(application);
+        Py_DECREF(job_result);
+        return nullptr;
+    }
+
+    const double current_time = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    PyObject* time_value = PyFloat_FromDouble(current_time);
+    if (time_value == nullptr || PyObject_SetAttrString(backend, "_time_send_message", time_value) != 0)
+    {
+        Py_XDECREF(time_value);
+        Py_DECREF(application);
+        Py_DECREF(job_result);
+        return nullptr;
+    }
+    Py_DECREF(time_value);
+
+    PyObject* time_start_process = PyObject_GetAttrString(backend, "_time_start_process");
+    const int has_time_start = time_start_process != nullptr ? PyObject_IsTrue(time_start_process) : -1;
+    const double start_time = (time_start_process != nullptr && has_time_start > 0) ? PyFloat_AsDouble(time_start_process) : 0.0;
+    if (has_time_start < 0 || (has_time_start > 0 && PyErr_Occurred()))
+    {
+        Py_XDECREF(time_start_process);
+        Py_DECREF(application);
+        Py_DECREF(job_result);
+        return nullptr;
+    }
+    Py_XDECREF(time_start_process);
+    if (has_time_start > 0)
+    {
+        PyObject* duration = PyFloat_FromDouble(current_time - start_time);
+        if (duration == nullptr || call_logger_log("d", "Sending slice message took %s seconds", duration) != 0)
+        {
+            Py_XDECREF(duration);
+            Py_DECREF(application);
+            Py_DECREF(job_result);
+            return nullptr;
+        }
+        Py_DECREF(duration);
+    }
+
+    Py_DECREF(application);
+    Py_DECREF(job_result);
+    Py_RETURN_NONE;
+}
+
 int dict_truth_value(PyObject* dict, const char* key)
 {
     PyObject* value = PyDict_GetItemString(dict, key);
@@ -5832,6 +7802,154 @@ PyObject* visibility_preset_settings_string(PyObject*, PyObject* args)
     return joined;
 }
 
+PyObject* create_network_discovery_state(PyObject*, PyObject*)
+{
+    auto* state = new NetworkDiscoveryState();
+    return PyCapsule_New(state, NETWORK_DISCOVERY_STATE_CAPSULE, destroy_network_discovery_state);
+}
+
+PyObject* request_network_discovery_start(PyObject*, PyObject* args)
+{
+    PyObject* capsule = nullptr;
+    PyObject* application = nullptr;
+    PyObject* callback = nullptr;
+    if (!PyArg_ParseTuple(args, "OOO:request_network_discovery_start", &capsule, &application, &callback))
+    {
+        return nullptr;
+    }
+    if (!PyCallable_Check(callback))
+    {
+        PyErr_SetString(PyExc_TypeError, "network discovery callback must be callable");
+        return nullptr;
+    }
+
+    NetworkDiscoveryState* state = get_network_discovery_state(capsule);
+    if (state == nullptr)
+    {
+        return nullptr;
+    }
+
+    if (!state->start_requested)
+    {
+        state->start_requested = true;
+        PyObject* result = PyObject_CallMethod(application, "callLater", "O", callback);
+        if (result == nullptr)
+        {
+            state->start_requested = false;
+            return nullptr;
+        }
+        Py_DECREF(result);
+        Py_RETURN_TRUE;
+    }
+
+    Py_RETURN_FALSE;
+}
+
+PyObject* run_network_discovery_deferred_start(PyObject*, PyObject* args)
+{
+    PyObject* capsule = nullptr;
+    PyObject* local_start = nullptr;
+    PyObject* cloud_start = nullptr;
+    if (!PyArg_ParseTuple(args, "OOO:run_network_discovery_deferred_start", &capsule, &local_start, &cloud_start))
+    {
+        return nullptr;
+    }
+    if (!PyCallable_Check(local_start) || !PyCallable_Check(cloud_start))
+    {
+        PyErr_SetString(PyExc_TypeError, "network discovery start callables must be callable");
+        return nullptr;
+    }
+
+    NetworkDiscoveryState* state = get_network_discovery_state(capsule);
+    if (state == nullptr)
+    {
+        return nullptr;
+    }
+
+    const bool should_start = !state->started && state->start_requested;
+    if (run_network_discovery_start(state, local_start, cloud_start) != 0)
+    {
+        return nullptr;
+    }
+
+    if (should_start)
+    {
+        Py_RETURN_TRUE;
+    }
+    Py_RETURN_FALSE;
+}
+
+PyObject* stop_network_discovery(PyObject*, PyObject* args)
+{
+    PyObject* capsule = nullptr;
+    PyObject* local_stop = nullptr;
+    PyObject* cloud_stop = nullptr;
+    if (!PyArg_ParseTuple(args, "OOO:stop_network_discovery", &capsule, &local_stop, &cloud_stop))
+    {
+        return nullptr;
+    }
+    if (!PyCallable_Check(local_stop) || !PyCallable_Check(cloud_stop))
+    {
+        PyErr_SetString(PyExc_TypeError, "network discovery stop callables must be callable");
+        return nullptr;
+    }
+
+    NetworkDiscoveryState* state = get_network_discovery_state(capsule);
+    if (state == nullptr)
+    {
+        return nullptr;
+    }
+
+    state->start_requested = false;
+    state->started = false;
+
+    if (call_python_noargs(local_stop) != 0 || call_python_noargs(cloud_stop) != 0)
+    {
+        return nullptr;
+    }
+
+    Py_RETURN_NONE;
+}
+
+PyObject* start_network_discovery_now(PyObject*, PyObject* args)
+{
+    PyObject* capsule = nullptr;
+    PyObject* local_start_discovery = nullptr;
+    PyObject* local_start = nullptr;
+    PyObject* cloud_start = nullptr;
+    if (!PyArg_ParseTuple(args, "OOOO:start_network_discovery_now", &capsule, &local_start_discovery, &local_start, &cloud_start))
+    {
+        return nullptr;
+    }
+    if (!PyCallable_Check(local_start_discovery) || !PyCallable_Check(local_start) || !PyCallable_Check(cloud_start))
+    {
+        PyErr_SetString(PyExc_TypeError, "network discovery callables must be callable");
+        return nullptr;
+    }
+
+    NetworkDiscoveryState* state = get_network_discovery_state(capsule);
+    if (state == nullptr)
+    {
+        return nullptr;
+    }
+
+    if (state->started)
+    {
+        if (call_python_noargs(local_start_discovery) != 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_TRUE;
+    }
+
+    state->start_requested = true;
+    if (run_network_discovery_start(state, local_start, cloud_start) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_TRUE;
+}
+
 PyObject* plugin_api_descriptor(PyObject*, PyObject*)
 {
     return Py_BuildValue("{s:s,s:O,s:O,s:s}",
@@ -7095,6 +9213,8 @@ PyMethodDef methods[] = {
     {"build_replacement_tokens", build_replacement_tokens, METH_VARARGS, "Build CuraEngine replacement token settings."},
     {"build_extruder_settings_cache", build_extruder_settings_cache, METH_VARARGS, "Build CuraEngine global and extruder replacement-token cache."},
     {"enabled_extruder_materials_compatible", enabled_extruder_materials_compatible, METH_VARARGS, "Check enabled extruder material compatibility."},
+    {"run_start_slice_job", run_start_slice_job, METH_VARARGS, "Run the native CuraEngine start-slice preflight and payload path for a StartSliceJob shell."},
+    {"handle_start_slice_job_completion", handle_start_slice_job_completion, METH_VARARGS, "Handle native CuraEngine start-slice completion, backend send, and warning-state routing for the backend shell."},
     {"update_global_settings_for_start_gcode", update_global_settings_for_start_gcode, METH_VARARGS, "Update global CuraEngine settings from start g-code."},
     {"build_objects_model_entries_from_nodes", build_objects_model_entries_from_nodes, METH_VARARGS, "Build ObjectsModel entries from scene nodes with native filtering and summarizing."},
     {"parsed_cache_key", parsed_cache_key, METH_VARARGS, "Build the native parsed-data cache key."},
@@ -7108,6 +9228,11 @@ PyMethodDef methods[] = {
     {"find_visibility_preset_by_id", find_visibility_preset_by_id, METH_VARARGS, "Return the visibility preset with the requested id."},
     {"find_visibility_preset_matching_settings", find_visibility_preset_matching_settings, METH_VARARGS, "Return the visibility preset matching a settings string."},
     {"visibility_preset_settings_string", visibility_preset_settings_string, METH_VARARGS, "Return a preset settings list as Cura's semicolon-delimited preference string."},
+    {"create_network_discovery_state", create_network_discovery_state, METH_NOARGS, "Create native UM3 network discovery startup state."},
+    {"request_network_discovery_start", request_network_discovery_start, METH_VARARGS, "Request deferred UM3 network discovery startup through the application event loop."},
+    {"run_network_discovery_deferred_start", run_network_discovery_deferred_start, METH_VARARGS, "Run deferred UM3 network discovery startup once with native state tracking."},
+    {"stop_network_discovery", stop_network_discovery, METH_VARARGS, "Stop UM3 network discovery and clear native startup state."},
+    {"start_network_discovery_now", start_network_discovery_now, METH_VARARGS, "Start or restart UM3 network discovery immediately using native startup state."},
     {"plugin_api_descriptor", plugin_api_descriptor, METH_NOARGS, "Return the native plugin API descriptor."},
     {"bridge_event", bridge_event, METH_VARARGS, "Bridge a native event to the Python/Qt thread boundary."},
     {"wrap_native_handle", wrap_native_handle, METH_VARARGS, "Return a native-backed compatibility wrapper handle."},

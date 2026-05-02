@@ -4,7 +4,7 @@ from typing import Optional, Callable, Dict
 
 from UM.Signal import Signal
 from cura.CuraApplication import CuraApplication
-from cura import PerformanceProfiler
+from cura.Native import _cura_native_core
 
 from UM.OutputDevice.OutputDeviceManager import ManualDeviceAdditionAttempt
 from UM.OutputDevice.OutputDevicePlugin import OutputDevicePlugin
@@ -29,8 +29,7 @@ class UM3OutputDevicePlugin(OutputDevicePlugin):
 
         # Create a cloud output device manager that abstracts all cloud connection logic away.
         self._cloud_output_device_manager = CloudOutputDeviceManager()
-        self._start_requested = False
-        self._started = False
+        self._native_discovery_state = _cura_native_core.create_network_discovery_state()
 
         # Refresh network connections when another machine was selected in Cura.
         # This ensures no output devices are still connected that do not belong to the new active machine.
@@ -39,31 +38,36 @@ class UM3OutputDevicePlugin(OutputDevicePlugin):
     def start(self):
         """Start looking for devices in the network and cloud."""
 
-        self._start_requested = True
-        CuraApplication.getInstance().callLater(self._startDiscoveryAfterStartup)
+        _cura_native_core.request_network_discovery_start(
+            self._native_discovery_state,
+            CuraApplication.getInstance(),
+            self._startDiscoveryAfterStartup
+        )
 
     def _startDiscoveryAfterStartup(self) -> None:
-        if self._started or not self._start_requested:
-            return
-        self._started = True
-        with PerformanceProfiler.measure("network_discovery.deferred_start"):
-            self._network_output_device_manager.start()
-            self._cloud_output_device_manager.start()
+        _cura_native_core.run_network_discovery_deferred_start(
+            self._native_discovery_state,
+            self._network_output_device_manager.start,
+            self._cloud_output_device_manager.start
+        )
 
     # Stop network and cloud discovery.
     def stop(self) -> None:
-        self._start_requested = False
-        self._started = False
-        self._network_output_device_manager.stop()
-        self._cloud_output_device_manager.stop()
+        _cura_native_core.stop_network_discovery(
+            self._native_discovery_state,
+            self._network_output_device_manager.stop,
+            self._cloud_output_device_manager.stop
+        )
 
     def startDiscovery(self) -> None:
         """Restart network discovery."""
 
-        if self._started:
-            self._network_output_device_manager.startDiscovery()
-        else:
-            self._startDiscoveryAfterStartup()
+        _cura_native_core.start_network_discovery_now(
+            self._native_discovery_state,
+            self._network_output_device_manager.startDiscovery,
+            self._network_output_device_manager.start,
+            self._cloud_output_device_manager.start
+        )
 
     def refreshConnections(self) -> None:
         """Force refreshing the network connections."""

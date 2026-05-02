@@ -28,9 +28,9 @@ PRODUCTION_PYTHON_SURFACES: Dict[str, PythonSurface] = {
         path = "plugins/UM3NetworkPrinting/src/UM3OutputDevicePlugin.py",
         classification = "migration_candidate",
         owner = "output_device",
-        python_work = ("network discovery scheduling", "cloud sync startup", "event-loop deferral"),
+        python_work = ("output-device adapter calls", "local discovery startup", "cloud sync startup"),
         native_task = "native.network_discovery",
-        completion_gate = "C++ owns discovery startup and scheduling; Python only adapts third-party output-device plugin calls"
+        completion_gate = "C++ owns discovery startup and scheduling; Python only adapts output-device plugin calls while discovery managers move native"
     ),
     "convex_hull_scene_entry": PythonSurface(
         path = "cura/Scene/ConvexHullDecorator.py",
@@ -42,11 +42,19 @@ PRODUCTION_PYTHON_SURFACES: Dict[str, PythonSurface] = {
     ),
     "start_slice_job": PythonSurface(
         path = "plugins/CuraEngineBackend/StartSliceJob.py",
+        classification = "native_facade",
+        owner = "slicing",
+        python_work = ("Job shell", "performance timing"),
+        native_task = "",
+        completion_gate = "C++ owns CuraEngine job preflight, payload construction, and crash/account metadata assignment"
+    ),
+    "curaengine_backend": PythonSurface(
+        path = "plugins/CuraEngineBackend/CuraEngineBackend.py",
         classification = "migration_candidate",
         owner = "slicing",
-        python_work = ("preflight validation", "job result routing", "engine crash metadata assignment", "account/project metadata assignment"),
-        native_task = "native.slice_payload_builder",
-        completion_gate = "C++ owns CuraEngine job preflight and payload construction end to end"
+        python_work = ("backend process lifecycle", "scene-driven slice scheduling", "gcode post-processing"),
+        native_task = "native.slice_backend_flow",
+        completion_gate = "C++ owns slice-job completion handling, engine send pipeline, process lifecycle, and slice scheduling end to end"
     ),
     "setting_visibility_model": PythonSurface(
         path = "cura/Machines/Models/SettingVisibilityPresetsModel.py",
