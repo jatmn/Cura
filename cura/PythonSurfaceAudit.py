@@ -52,9 +52,25 @@ PRODUCTION_PYTHON_SURFACES: Dict[str, PythonSurface] = {
         path = "plugins/CuraEngineBackend/CuraEngineBackend.py",
         classification = "migration_candidate",
         owner = "slicing",
-        python_work = ("backend process lifecycle", "layer-view sliced-layer processing", "print-material warning UI"),
+        python_work = ("backend process lifecycle", "engine plugin start-stop shell", "backend connection shell"),
         native_task = "native.slice_backend_flow",
-        completion_gate = "C++ owns slice scheduling, slice-job completion handling, engine send pipeline, gcode/UUID bookkeeping, slicing-finished post-processing, process lifecycle, layer-view sliced-layer processing, and print-material warning handling end to end"
+        completion_gate = "C++ owns slice scheduling, slice-job completion handling, engine send pipeline, gcode/UUID bookkeeping, slicing-finished post-processing, process lifecycle, and backend plugin lifecycle end to end"
+    ),
+    "process_sliced_layers_job": PythonSurface(
+        path = "plugins/CuraEngineBackend/ProcessSlicedLayersJob.py",
+        classification = "native_facade",
+        owner = "preview",
+        python_work = ("Job shell", "progress message shell"),
+        native_task = "",
+        completion_gate = "C++ owns optimized-layer decoding, preview job execution, and SimulationView progress/update handling for the ProcessSlicedLayersJob entry point"
+    ),
+    "preview_layer_data_builder": PythonSurface(
+        path = "cura/LayerDataBuilder.py",
+        classification = "migration_candidate",
+        owner = "preview",
+        python_work = ("preview mesh building", "layer data aggregation", "layer render data construction"),
+        native_task = "native.preview_layer_data",
+        completion_gate = "C++ owns preview layer mesh construction, layer-data aggregation, and render-data output without Python builder classes"
     ),
     "setting_visibility_model": PythonSurface(
         path = "cura/Machines/Models/SettingVisibilityPresetsModel.py",

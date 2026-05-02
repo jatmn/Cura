@@ -481,6 +481,271 @@ int connect_message_action(PyObject* message, PyObject* callback)
     return 0;
 }
 
+int start_process_sliced_layers_job_internal(PyObject* backend, PyObject* build_plate_number)
+{
+    PyObject* stored_optimized_layer_data = PyObject_GetAttrString(backend, "_stored_optimized_layer_data");
+    PyObject* layers = stored_optimized_layer_data != nullptr ? PyObject_GetItem(stored_optimized_layer_data, build_plate_number) : nullptr;
+    Py_XDECREF(stored_optimized_layer_data);
+    if (layers == nullptr)
+    {
+        return -1;
+    }
+
+    PyObject* process_layers_job_type = import_attr("plugins.CuraEngineBackend.CuraEngineBackend", "ProcessSlicedLayersJob");
+    PyObject* process_layers_job = process_layers_job_type != nullptr ? PyObject_CallFunctionObjArgs(process_layers_job_type, layers, nullptr) : nullptr;
+    Py_DECREF(layers);
+    Py_XDECREF(process_layers_job_type);
+    if (process_layers_job == nullptr)
+    {
+        return -1;
+    }
+
+    if (PyObject_SetAttrString(backend, "_process_layers_job", process_layers_job) != 0)
+    {
+        Py_DECREF(process_layers_job);
+        return -1;
+    }
+
+    PyObject* set_build_plate_result = PyObject_CallMethod(process_layers_job, "setBuildPlate", "O", build_plate_number);
+    PyObject* finished_signal = PyObject_GetAttrString(process_layers_job, "finished");
+    PyObject* callback = PyObject_GetAttrString(backend, "_onProcessLayersFinished");
+    PyObject* connect_result = (finished_signal != nullptr && callback != nullptr) ? PyObject_CallMethod(finished_signal, "connect", "O", callback) : nullptr;
+    PyObject* start_result = connect_result != nullptr ? PyObject_CallMethod(process_layers_job, "start", nullptr) : nullptr;
+    Py_XDECREF(set_build_plate_result);
+    Py_XDECREF(finished_signal);
+    Py_XDECREF(callback);
+    Py_XDECREF(connect_result);
+    Py_DECREF(process_layers_job);
+    if (set_build_plate_result == nullptr || connect_result == nullptr || start_result == nullptr)
+    {
+        Py_XDECREF(start_result);
+        PyObject_SetAttrString(backend, "_process_layers_job", Py_None);
+        return -1;
+    }
+    Py_DECREF(start_result);
+    return 0;
+}
+
+int hide_process_layers_progress_message(PyObject* job)
+{
+    PyObject* progress_message = PyObject_GetAttrString(job, "_progress_message");
+    if (progress_message == nullptr || progress_message == Py_None)
+    {
+        Py_XDECREF(progress_message);
+        return 0;
+    }
+    PyObject* hide_result = PyObject_CallMethod(progress_message, "hide", nullptr);
+    Py_DECREF(progress_message);
+    if (hide_result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(hide_result);
+    return 0;
+}
+
+int show_process_layers_progress_message(PyObject* job)
+{
+    PyObject* progress_message = PyObject_GetAttrString(job, "_progress_message");
+    if (progress_message == nullptr || progress_message == Py_None)
+    {
+        Py_XDECREF(progress_message);
+        return 0;
+    }
+    PyObject* show_result = PyObject_CallMethod(progress_message, "show", nullptr);
+    Py_DECREF(progress_message);
+    if (show_result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(show_result);
+    return 0;
+}
+
+int set_process_layers_progress(PyObject* job, double progress)
+{
+    PyObject* progress_message = PyObject_GetAttrString(job, "_progress_message");
+    if (progress_message == nullptr || progress_message == Py_None)
+    {
+        Py_XDECREF(progress_message);
+        return 0;
+    }
+    PyObject* result = PyObject_CallMethod(progress_message, "setProgress", "d", progress);
+    Py_DECREF(progress_message);
+    if (result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(result);
+    return 0;
+}
+
+int process_layers_abort_requested(PyObject* job, bool* abort_requested)
+{
+    PyObject* abort_object = PyObject_GetAttrString(job, "_abort_requested");
+    const int is_abort_requested = abort_object != nullptr ? PyObject_IsTrue(abort_object) : -1;
+    Py_XDECREF(abort_object);
+    if (is_abort_requested < 0)
+    {
+        return -1;
+    }
+    *abort_requested = is_abort_requested != 0;
+    return 0;
+}
+
+PyObject* create_float32_array_from_buffer(PyObject* buffer_source, npy_intp row_count, npy_intp column_count)
+{
+    Py_buffer view;
+    if (PyObject_GetBuffer(buffer_source, &view, PyBUF_CONTIG_RO) != 0)
+    {
+        return nullptr;
+    }
+    const Py_ssize_t expected_size = static_cast<Py_ssize_t>(row_count * column_count * static_cast<npy_intp>(sizeof(float)));
+    if (view.len != expected_size)
+    {
+        PyErr_SetString(PyExc_ValueError, "buffer size does not match expected float32 array shape");
+        PyBuffer_Release(&view);
+        return nullptr;
+    }
+    npy_intp dims[2] = { row_count, column_count };
+    PyObject* array = PyArray_SimpleNew(2, dims, NPY_FLOAT32);
+    if (array == nullptr)
+    {
+        PyBuffer_Release(&view);
+        return nullptr;
+    }
+    std::memcpy(PyArray_DATA(reinterpret_cast<PyArrayObject*>(array)), view.buf, static_cast<size_t>(view.len));
+    PyBuffer_Release(&view);
+    return array;
+}
+
+PyObject* create_uint8_array_from_buffer(PyObject* buffer_source, npy_intp row_count)
+{
+    Py_buffer view;
+    if (PyObject_GetBuffer(buffer_source, &view, PyBUF_CONTIG_RO) != 0)
+    {
+        return nullptr;
+    }
+    if (view.len != row_count)
+    {
+        PyErr_SetString(PyExc_ValueError, "buffer size does not match expected uint8 array shape");
+        PyBuffer_Release(&view);
+        return nullptr;
+    }
+    npy_intp dims[2] = { row_count, 1 };
+    PyObject* array = PyArray_SimpleNew(2, dims, NPY_UINT8);
+    if (array == nullptr)
+    {
+        PyBuffer_Release(&view);
+        return nullptr;
+    }
+    std::memcpy(PyArray_DATA(reinterpret_cast<PyArrayObject*>(array)), view.buf, static_cast<size_t>(view.len));
+    PyBuffer_Release(&view);
+    return array;
+}
+
+PyObject* create_points_array_from_buffer(PyObject* buffer_source, long point_type, double layer_height)
+{
+    Py_buffer view;
+    if (PyObject_GetBuffer(buffer_source, &view, PyBUF_CONTIG_RO) != 0)
+    {
+        return nullptr;
+    }
+    if ((view.len % static_cast<Py_ssize_t>(sizeof(float))) != 0)
+    {
+        PyErr_SetString(PyExc_ValueError, "points buffer is not a multiple of float32");
+        PyBuffer_Release(&view);
+        return nullptr;
+    }
+
+    const Py_ssize_t float_count = view.len / static_cast<Py_ssize_t>(sizeof(float));
+    const Py_ssize_t stride = point_type == 0 ? 2 : 3;
+    if (stride <= 0 || (float_count % stride) != 0)
+    {
+        PyErr_SetString(PyExc_ValueError, "points buffer size does not match the polygon point type");
+        PyBuffer_Release(&view);
+        return nullptr;
+    }
+
+    const npy_intp point_count = static_cast<npy_intp>(float_count / stride);
+    npy_intp dims[2] = { point_count, 3 };
+    PyObject* array = PyArray_SimpleNew(2, dims, NPY_FLOAT32);
+    if (array == nullptr)
+    {
+        PyBuffer_Release(&view);
+        return nullptr;
+    }
+
+    auto* output = reinterpret_cast<float*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(array)));
+    const auto* input = reinterpret_cast<const float*>(view.buf);
+    for (npy_intp point_index = 0; point_index < point_count; ++point_index)
+    {
+        if (point_type == 0)
+        {
+            output[point_index * 3] = input[point_index * 2];
+            output[point_index * 3 + 1] = static_cast<float>(layer_height / 1000.0);
+            output[point_index * 3 + 2] = -input[point_index * 2 + 1];
+        }
+        else
+        {
+            output[point_index * 3] = input[point_index * 3];
+            output[point_index * 3 + 1] = input[point_index * 3 + 2];
+            output[point_index * 3 + 2] = -input[point_index * 3 + 1];
+        }
+    }
+    PyBuffer_Release(&view);
+    return array;
+}
+
+int append_polygon_to_layer(PyObject* layer_object, PyObject* polygon_object)
+{
+    PyObject* polygons = PyObject_GetAttrString(layer_object, "polygons");
+    PyObject* append_result = polygons != nullptr ? PyObject_CallMethod(polygons, "append", "O", polygon_object) : nullptr;
+    Py_XDECREF(polygons);
+    if (append_result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(append_result);
+    return 0;
+}
+
+bool parse_html_color_component(const std::string& color_code, size_t offset, float* value)
+{
+    if (offset + 2 > color_code.size())
+    {
+        return false;
+    }
+    const int high = std::isdigit(static_cast<unsigned char>(color_code[offset]))
+        ? color_code[offset] - '0'
+        : std::tolower(static_cast<unsigned char>(color_code[offset])) - 'a' + 10;
+    const int low = std::isdigit(static_cast<unsigned char>(color_code[offset + 1]))
+        ? color_code[offset + 1] - '0'
+        : std::tolower(static_cast<unsigned char>(color_code[offset + 1])) - 'a' + 10;
+    if (high < 0 || high > 15 || low < 0 || low > 15)
+    {
+        return false;
+    }
+    *value = static_cast<float>((high * 16 + low) / 255.0);
+    return true;
+}
+
+std::array<float, 4> color_code_to_rgba(const std::string& color_code)
+{
+    if (color_code.size() != 7 || color_code[0] != '#')
+    {
+        return {0.0f, 0.0f, 0.0f, 1.0f};
+    }
+    std::array<float, 4> rgba = {0.0f, 0.0f, 0.0f, 1.0f};
+    if (!parse_html_color_component(color_code, 1, &rgba[0]) ||
+        !parse_html_color_component(color_code, 3, &rgba[1]) ||
+        !parse_html_color_component(color_code, 5, &rgba[2]))
+    {
+        return {0.0f, 0.0f, 0.0f, 1.0f};
+    }
+    return rgba;
+}
+
 std::string join_labels(const std::set<std::string>& labels)
 {
     std::ostringstream output;
@@ -6548,6 +6813,1342 @@ PyObject* start_backend_slice(PyObject*, PyObject* args)
     Py_RETURN_NONE;
 }
 
+PyObject* handle_backend_print_time_material_estimates(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    PyObject* message = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:handle_backend_print_time_material_estimates", &backend, &message))
+    {
+        return nullptr;
+    }
+
+    PyObject* material_amounts = PyList_New(0);
+    PyObject* unused_extruders = PyList_New(0);
+    PyObject* global_stack = PyObject_GetAttrString(backend, "_global_container_stack");
+    PyObject* extruder_list = global_stack != nullptr ? PyObject_GetAttrString(global_stack, "extruderList") : nullptr;
+    PyObject* extruder_sequence = extruder_list != nullptr ? PySequence_Fast(extruder_list, "extruderList must be a sequence") : nullptr;
+    Py_XDECREF(extruder_list);
+    if (material_amounts == nullptr || unused_extruders == nullptr || global_stack == nullptr || extruder_sequence == nullptr)
+    {
+        Py_XDECREF(material_amounts);
+        Py_XDECREF(unused_extruders);
+        Py_XDECREF(global_stack);
+        Py_XDECREF(extruder_sequence);
+        return nullptr;
+    }
+
+    PyObject* repeated_count = PyObject_CallMethod(message, "repeatedMessageCount", "s", "materialEstimates");
+    const Py_ssize_t count = repeated_count != nullptr ? PyLong_AsSsize_t(repeated_count) : -1;
+    Py_XDECREF(repeated_count);
+    if (count < 0)
+    {
+        Py_DECREF(material_amounts);
+        Py_DECREF(unused_extruders);
+        Py_DECREF(global_stack);
+        Py_DECREF(extruder_sequence);
+        return nullptr;
+    }
+
+    for (Py_ssize_t index = 0; index < count; ++index)
+    {
+        PyObject* estimate = PyObject_CallMethod(message, "getRepeatedMessage", "sn", "materialEstimates", index);
+        PyObject* material_amount = estimate != nullptr ? PyObject_GetAttrString(estimate, "material_amount") : nullptr;
+        const double material_use = material_amount != nullptr ? PyFloat_AsDouble(material_amount) : 0.0;
+        const bool missing_material = material_amount != nullptr && std::isnan(material_use);
+        Py_XDECREF(material_amount);
+        Py_XDECREF(estimate);
+        if (estimate == nullptr || PyErr_Occurred())
+        {
+            Py_DECREF(material_amounts);
+            Py_DECREF(unused_extruders);
+            Py_DECREF(global_stack);
+            Py_DECREF(extruder_sequence);
+            return nullptr;
+        }
+
+        PyObject* amount_value = PyFloat_FromDouble(missing_material ? 0.0 : material_use);
+        if (amount_value == nullptr || PyList_Append(material_amounts, amount_value) != 0)
+        {
+            Py_XDECREF(amount_value);
+            Py_DECREF(material_amounts);
+            Py_DECREF(unused_extruders);
+            Py_DECREF(global_stack);
+            Py_DECREF(extruder_sequence);
+            return nullptr;
+        }
+        Py_DECREF(amount_value);
+
+        if (missing_material)
+        {
+            if (index < 0 || index >= PySequence_Fast_GET_SIZE(extruder_sequence))
+            {
+                Py_DECREF(material_amounts);
+                Py_DECREF(unused_extruders);
+                Py_DECREF(global_stack);
+                Py_DECREF(extruder_sequence);
+                return nullptr;
+            }
+            PyObject* extruder = PySequence_Fast_GET_ITEM(extruder_sequence, index);
+            PyObject* is_enabled = PyObject_GetAttrString(extruder, "isEnabled");
+            const int enabled = is_enabled != nullptr ? PyObject_IsTrue(is_enabled) : -1;
+            Py_XDECREF(is_enabled);
+            if (enabled < 0)
+            {
+                Py_DECREF(material_amounts);
+                Py_DECREF(unused_extruders);
+                Py_DECREF(global_stack);
+                Py_DECREF(extruder_sequence);
+                return nullptr;
+            }
+            if (enabled)
+            {
+                PyObject* index_value = PyLong_FromSsize_t(index);
+                if (index_value == nullptr || PyList_Append(unused_extruders, index_value) != 0)
+                {
+                    Py_XDECREF(index_value);
+                    Py_DECREF(material_amounts);
+                    Py_DECREF(unused_extruders);
+                    Py_DECREF(global_stack);
+                    Py_DECREF(extruder_sequence);
+                    return nullptr;
+                }
+                Py_DECREF(index_value);
+            }
+        }
+    }
+
+    if (PyObject_SetAttrString(backend, "_unused_extruders", unused_extruders) != 0)
+    {
+        Py_DECREF(material_amounts);
+        Py_DECREF(unused_extruders);
+        Py_DECREF(global_stack);
+        Py_DECREF(extruder_sequence);
+        return nullptr;
+    }
+
+    const int has_unused_extruders = PyObject_IsTrue(unused_extruders);
+    if (has_unused_extruders < 0)
+    {
+        Py_DECREF(material_amounts);
+        Py_DECREF(unused_extruders);
+        Py_DECREF(global_stack);
+        Py_DECREF(extruder_sequence);
+        return nullptr;
+    }
+    if (has_unused_extruders)
+    {
+        std::ostringstream html_list;
+        const Py_ssize_t unused_count = PySequence_Fast_GET_SIZE(unused_extruders);
+        for (Py_ssize_t index = 0; index < unused_count; ++index)
+        {
+            const long extruder_index = PyLong_AsLong(PyList_GET_ITEM(unused_extruders, index));
+            if (PyErr_Occurred() || extruder_index < 0 || extruder_index >= PySequence_Fast_GET_SIZE(extruder_sequence))
+            {
+                Py_DECREF(material_amounts);
+                Py_DECREF(unused_extruders);
+                Py_DECREF(global_stack);
+                Py_DECREF(extruder_sequence);
+                return nullptr;
+            }
+            PyObject* extruder = PySequence_Fast_GET_ITEM(extruder_sequence, extruder_index);
+            PyObject* definition = PyObject_GetAttrString(extruder, "definition");
+            PyObject* name = definition != nullptr ? PyObject_CallMethod(definition, "getName", nullptr) : nullptr;
+            Py_XDECREF(definition);
+            if (name == nullptr)
+            {
+                Py_DECREF(material_amounts);
+                Py_DECREF(unused_extruders);
+                Py_DECREF(global_stack);
+                Py_DECREF(extruder_sequence);
+                return nullptr;
+            }
+            html_list << "<li>" << as_string(name) << "</li>";
+            Py_DECREF(name);
+        }
+
+        const std::string template_text =
+            "<html>At least one extruder remains unused in this print:<ul><b>" + html_list.str() +
+            "</b></ul><br/>This can sometimes become a problem, for example when the bed temperature is adjusted for the material present in the unused extruder. "
+            "It might be desirable to disable these unused extruders.</html>";
+        PyObject* text = create_catalog_text("@message", template_text.c_str());
+        PyObject* title = create_catalog_text("@message:title", "Unused Extruder(s)");
+        PyObject* warning_message = (text != nullptr && title != nullptr) ? create_warning_message(text, title) : nullptr;
+        Py_XDECREF(text);
+        Py_XDECREF(title);
+        if (warning_message == nullptr)
+        {
+            Py_DECREF(material_amounts);
+            Py_DECREF(unused_extruders);
+            Py_DECREF(global_stack);
+            Py_DECREF(extruder_sequence);
+            return nullptr;
+        }
+        PyObject* action_name = create_catalog_text("@button", "Disable unused extruder(s)");
+        PyObject* action_description = create_catalog_text("@label", "Automatically disable the unused extruder(s)");
+        PyObject* action_callback = PyObject_GetAttrString(backend, "_onMessageActionTriggered");
+        PyObject* show_result =
+            (action_name != nullptr && action_description != nullptr && action_callback != nullptr &&
+             add_message_action(warning_message, "disable_extruders", action_name, "", action_description) == 0 &&
+             connect_message_action(warning_message, action_callback) == 0)
+                ? PyObject_CallMethod(warning_message, "show", nullptr)
+                : nullptr;
+        Py_XDECREF(action_name);
+        Py_XDECREF(action_description);
+        Py_XDECREF(action_callback);
+        Py_DECREF(warning_message);
+        if (show_result == nullptr)
+        {
+            Py_DECREF(material_amounts);
+            Py_DECREF(unused_extruders);
+            Py_DECREF(global_stack);
+            Py_DECREF(extruder_sequence);
+            return nullptr;
+        }
+        Py_DECREF(show_result);
+    }
+
+    PyObject* times = PyDict_New();
+    const std::pair<const char*, const char*> time_fields[] = {
+        {"inset_0", "time_inset_0"},
+        {"inset_x", "time_inset_x"},
+        {"skin", "time_skin"},
+        {"infill", "time_infill"},
+        {"support_infill", "time_support_infill"},
+        {"support_interface", "time_support_interface"},
+        {"support", "time_support"},
+        {"skirt", "time_skirt"},
+        {"prime_tower", "time_prime_tower"},
+        {"travel", "time_travel"},
+        {"retract", "time_retract"},
+        {"none", "time_none"},
+    };
+    if (times == nullptr)
+    {
+        Py_DECREF(material_amounts);
+        Py_DECREF(unused_extruders);
+        Py_DECREF(global_stack);
+        Py_DECREF(extruder_sequence);
+        return nullptr;
+    }
+    for (const auto& field : time_fields)
+    {
+        PyObject* value = PyObject_GetAttrString(message, field.second);
+        if (value == nullptr || PyDict_SetItemString(times, field.first, value) != 0)
+        {
+            Py_XDECREF(value);
+            Py_DECREF(times);
+            Py_DECREF(material_amounts);
+            Py_DECREF(unused_extruders);
+            Py_DECREF(global_stack);
+            Py_DECREF(extruder_sequence);
+            return nullptr;
+        }
+        Py_DECREF(value);
+    }
+
+    PyObject* print_duration_message = PyObject_GetAttrString(backend, "printDurationMessage");
+    PyObject* start_slice_job_build_plate = PyObject_GetAttrString(backend, "_start_slice_job_build_plate");
+    PyObject* emit_result =
+        (print_duration_message != nullptr && start_slice_job_build_plate != nullptr)
+            ? PyObject_CallMethod(print_duration_message, "emit", "OOO", start_slice_job_build_plate, times, material_amounts)
+            : nullptr;
+    Py_XDECREF(print_duration_message);
+    Py_XDECREF(start_slice_job_build_plate);
+    Py_DECREF(times);
+    Py_DECREF(material_amounts);
+    Py_DECREF(unused_extruders);
+    Py_DECREF(global_stack);
+    Py_DECREF(extruder_sequence);
+    if (emit_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(emit_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* start_backend_process_sliced_layers_job(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    PyObject* build_plate_number = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:start_backend_process_sliced_layers_job", &backend, &build_plate_number))
+    {
+        return nullptr;
+    }
+    if (start_process_sliced_layers_job_internal(backend, build_plate_number) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_on_active_view_changed(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_on_active_view_changed", &backend))
+    {
+        return nullptr;
+    }
+
+    PyObject* application_type = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* application = application_type != nullptr ? PyObject_CallMethod(application_type, "getInstance", nullptr) : nullptr;
+    Py_XDECREF(application_type);
+    if (application == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* controller = PyObject_CallMethod(application, "getController", nullptr);
+    PyObject* view = controller != nullptr ? PyObject_CallMethod(controller, "getActiveView", nullptr) : nullptr;
+    Py_XDECREF(controller);
+    if (view == nullptr)
+    {
+        Py_DECREF(application);
+        return nullptr;
+    }
+    const int has_view = PyObject_IsTrue(view);
+    if (has_view < 0)
+    {
+        Py_DECREF(view);
+        Py_DECREF(application);
+        return nullptr;
+    }
+    if (!has_view)
+    {
+        Py_DECREF(view);
+        Py_DECREF(application);
+        Py_RETURN_NONE;
+    }
+
+    PyObject* plugin_id = PyObject_CallMethod(view, "getPluginId", nullptr);
+    PyObject* simulation_view = PyUnicode_FromString("SimulationView");
+    const int is_simulation_view = (plugin_id != nullptr && simulation_view != nullptr) ? PyObject_RichCompareBool(plugin_id, simulation_view, Py_EQ) : -1;
+    Py_XDECREF(plugin_id);
+    Py_XDECREF(simulation_view);
+    if (is_simulation_view < 0)
+    {
+        Py_DECREF(view);
+        Py_DECREF(application);
+        return nullptr;
+    }
+    if (is_simulation_view)
+    {
+        if (PyObject_SetAttrString(backend, "_layer_view_active", Py_True) != 0)
+        {
+            Py_DECREF(view);
+            Py_DECREF(application);
+            return nullptr;
+        }
+
+        PyObject* multi_build_plate_model = PyObject_CallMethod(application, "getMultiBuildPlateModel", nullptr);
+        PyObject* active_build_plate = multi_build_plate_model != nullptr ? PyObject_GetAttrString(multi_build_plate_model, "activeBuildPlate") : nullptr;
+        Py_XDECREF(multi_build_plate_model);
+        PyObject* stored_optimized_layer_data = PyObject_GetAttrString(backend, "_stored_optimized_layer_data");
+        PyObject* slicing = PyObject_GetAttrString(backend, "_slicing");
+        PyObject* process_layers_job = PyObject_GetAttrString(backend, "_process_layers_job");
+        PyObject* queue = PyObject_GetAttrString(backend, "_build_plates_to_be_sliced");
+        const int has_active_build_plate_data =
+            (stored_optimized_layer_data != nullptr && active_build_plate != nullptr) ? PyMapping_HasKey(stored_optimized_layer_data, active_build_plate) : -1;
+        const int is_slicing = slicing != nullptr ? PyObject_IsTrue(slicing) : -1;
+        const bool has_process_layers_job = process_layers_job != nullptr && process_layers_job != Py_None;
+        const int queued = (queue != nullptr && active_build_plate != nullptr) ? PySequence_Contains(queue, active_build_plate) : -1;
+        Py_XDECREF(stored_optimized_layer_data);
+        Py_XDECREF(slicing);
+        Py_XDECREF(process_layers_job);
+        Py_XDECREF(queue);
+        if (has_active_build_plate_data < 0 || is_slicing < 0 || queued < 0)
+        {
+            Py_XDECREF(active_build_plate);
+            Py_DECREF(view);
+            Py_DECREF(application);
+            return nullptr;
+        }
+        if (has_active_build_plate_data && !is_slicing && !has_process_layers_job && !queued)
+        {
+            if (start_process_sliced_layers_job_internal(backend, active_build_plate) != 0)
+            {
+                Py_DECREF(active_build_plate);
+                Py_DECREF(view);
+                Py_DECREF(application);
+                return nullptr;
+            }
+        }
+        Py_XDECREF(active_build_plate);
+    }
+    else if (PyObject_SetAttrString(backend, "_layer_view_active", Py_False) != 0)
+    {
+        Py_DECREF(view);
+        Py_DECREF(application);
+        return nullptr;
+    }
+
+    Py_DECREF(view);
+    Py_DECREF(application);
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_on_process_layers_finished(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    PyObject* job = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:backend_on_process_layers_finished", &backend, &job))
+    {
+        return nullptr;
+    }
+
+    PyObject* build_plate = PyObject_CallMethod(job, "getBuildPlate", nullptr);
+    PyObject* stored_optimized_layer_data = PyObject_GetAttrString(backend, "_stored_optimized_layer_data");
+    if (build_plate == nullptr || stored_optimized_layer_data == nullptr)
+    {
+        Py_XDECREF(build_plate);
+        Py_XDECREF(stored_optimized_layer_data);
+        return nullptr;
+    }
+
+    const int contains = PyMapping_HasKey(stored_optimized_layer_data, build_plate);
+    if (contains < 0)
+    {
+        Py_DECREF(build_plate);
+        Py_DECREF(stored_optimized_layer_data);
+        return nullptr;
+    }
+    if (contains)
+    {
+        if (PyObject_DelItem(stored_optimized_layer_data, build_plate) != 0)
+        {
+            Py_DECREF(build_plate);
+            Py_DECREF(stored_optimized_layer_data);
+            return nullptr;
+        }
+    }
+    else if (call_logger_log("w", "The optimized layer data was already deleted for buildplate %s", build_plate) != 0)
+    {
+        Py_DECREF(build_plate);
+        Py_DECREF(stored_optimized_layer_data);
+        return nullptr;
+    }
+    Py_DECREF(build_plate);
+    Py_DECREF(stored_optimized_layer_data);
+
+    if (PyObject_SetAttrString(backend, "_process_layers_job", Py_None) != 0 ||
+        call_logger_log("d", "See if there is more to slice(2)...") != 0)
+    {
+        return nullptr;
+    }
+    PyObject* invoke_result = PyObject_CallMethod(backend, "_invokeSlice", nullptr);
+    if (invoke_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(invoke_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* run_process_sliced_layers_job(PyObject*, PyObject* args)
+{
+    PyObject* job = nullptr;
+    if (!PyArg_ParseTuple(args, "O:run_process_sliced_layers_job", &job))
+    {
+        return nullptr;
+    }
+
+    const auto start_time = std::chrono::steady_clock::now();
+    PyObject* build_plate_number = PyObject_GetAttrString(job, "_build_plate_number");
+    if (build_plate_number == nullptr || call_logger_log("d", "Processing new layer for build plate %s...", build_plate_number) != 0)
+    {
+        Py_XDECREF(build_plate_number);
+        return nullptr;
+    }
+
+    PyObject* application_type = import_attr("UM.Application", "Application");
+    PyObject* application = application_type != nullptr ? PyObject_CallMethod(application_type, "getInstance", nullptr) : nullptr;
+    Py_XDECREF(application_type);
+    PyObject* controller = application != nullptr ? PyObject_CallMethod(application, "getController", nullptr) : nullptr;
+    PyObject* view = controller != nullptr ? PyObject_CallMethod(controller, "getActiveView", nullptr) : nullptr;
+    if (application == nullptr || controller == nullptr || view == nullptr)
+    {
+        Py_XDECREF(view);
+        Py_XDECREF(controller);
+        Py_XDECREF(application);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    PyObject* plugin_id = PyObject_CallMethod(view, "getPluginId", nullptr);
+    PyObject* simulation_view = PyUnicode_FromString("SimulationView");
+    const int is_simulation_view = (plugin_id != nullptr && simulation_view != nullptr) ? PyObject_RichCompareBool(plugin_id, simulation_view, Py_EQ) : -1;
+    Py_XDECREF(plugin_id);
+    Py_XDECREF(simulation_view);
+    if (is_simulation_view < 0)
+    {
+        Py_DECREF(view);
+        Py_DECREF(controller);
+        Py_DECREF(application);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    if (is_simulation_view)
+    {
+        PyObject* reset_result = PyObject_CallMethod(view, "resetLayerData", nullptr);
+        if (reset_result == nullptr || show_process_layers_progress_message(job) != 0 || yield_python_thread() != 0)
+        {
+            Py_XDECREF(reset_result);
+            Py_DECREF(view);
+            Py_DECREF(controller);
+            Py_DECREF(application);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+        Py_DECREF(reset_result);
+        bool abort_requested = false;
+        if (process_layers_abort_requested(job, &abort_requested) != 0)
+        {
+            Py_DECREF(view);
+            Py_DECREF(controller);
+            Py_DECREF(application);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+        if (abort_requested)
+        {
+            if (hide_process_layers_progress_message(job) != 0)
+            {
+                Py_DECREF(view);
+                Py_DECREF(controller);
+                Py_DECREF(application);
+                Py_DECREF(build_plate_number);
+                return nullptr;
+            }
+            Py_DECREF(view);
+            Py_DECREF(controller);
+            Py_DECREF(application);
+            Py_DECREF(build_plate_number);
+            Py_RETURN_NONE;
+        }
+    }
+
+    PyObject* active_view_changed = PyObject_GetAttrString(controller, "activeViewChanged");
+    PyObject* callback = PyObject_GetAttrString(job, "_onActiveViewChanged");
+    PyObject* connect_result = (active_view_changed != nullptr && callback != nullptr) ? PyObject_CallMethod(active_view_changed, "connect", "O", callback) : nullptr;
+    Py_XDECREF(active_view_changed);
+    Py_XDECREF(callback);
+    if (connect_result == nullptr)
+    {
+        Py_DECREF(view);
+        Py_DECREF(controller);
+        Py_DECREF(application);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    Py_DECREF(connect_result);
+    Py_DECREF(view);
+    Py_DECREF(controller);
+
+    PyObject* cura_scene_node_type = import_attr("cura.Scene.CuraSceneNode", "CuraSceneNode");
+    PyObject* build_plate_decorator_type = import_attr("cura.Scene.BuildPlateDecorator", "BuildPlateDecorator");
+    PyObject* kwargs = PyDict_New();
+    PyObject* new_node = nullptr;
+    PyObject* decorator = nullptr;
+    if (cura_scene_node_type == nullptr || build_plate_decorator_type == nullptr || kwargs == nullptr ||
+        PyDict_SetItemString(kwargs, "no_setting_override", Py_True) != 0)
+    {
+        Py_XDECREF(cura_scene_node_type);
+        Py_XDECREF(build_plate_decorator_type);
+        Py_XDECREF(kwargs);
+        Py_DECREF(application);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    PyObject* new_node_args = PyTuple_New(0);
+    new_node = (new_node_args != nullptr) ? PyObject_Call(cura_scene_node_type, new_node_args, kwargs) : nullptr;
+    Py_XDECREF(new_node_args);
+    decorator = new_node != nullptr ? PyObject_CallFunctionObjArgs(build_plate_decorator_type, build_plate_number, nullptr) : nullptr;
+    Py_DECREF(cura_scene_node_type);
+    Py_DECREF(build_plate_decorator_type);
+    Py_DECREF(kwargs);
+    if (new_node == nullptr || decorator == nullptr)
+    {
+        Py_XDECREF(new_node);
+        Py_XDECREF(decorator);
+        Py_DECREF(application);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    PyObject* add_decorator_result = PyObject_CallMethod(new_node, "addDecorator", "O", decorator);
+    Py_DECREF(decorator);
+    if (add_decorator_result == nullptr)
+    {
+        Py_DECREF(new_node);
+        Py_DECREF(application);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    Py_DECREF(add_decorator_result);
+
+    PyObject* gc_module = PyImport_ImportModule("gc");
+    PyObject* collect_result = gc_module != nullptr ? PyObject_CallMethod(gc_module, "collect", nullptr) : nullptr;
+    Py_XDECREF(gc_module);
+    if (collect_result == nullptr)
+    {
+        Py_DECREF(new_node);
+        Py_DECREF(application);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    Py_DECREF(collect_result);
+
+    PyObject* mesh_type = import_attr("UM.Mesh.MeshData", "MeshData");
+    PyObject* mesh = mesh_type != nullptr ? PyObject_CallObject(mesh_type, nullptr) : nullptr;
+    Py_XDECREF(mesh_type);
+    PyObject* layer_data_builder_type = import_attr("cura.LayerDataBuilder", "LayerDataBuilder");
+    PyObject* layer_data = layer_data_builder_type != nullptr ? PyObject_CallObject(layer_data_builder_type, nullptr) : nullptr;
+    Py_XDECREF(layer_data_builder_type);
+    PyObject* layers = PyObject_GetAttrString(job, "_layers");
+    PyObject* layer_sequence = layers != nullptr ? PySequence_Fast(layers, "_layers must be a sequence") : nullptr;
+    if (mesh == nullptr || layer_data == nullptr || layer_sequence == nullptr)
+    {
+        Py_XDECREF(mesh);
+        Py_XDECREF(layer_data);
+        Py_XDECREF(layer_sequence);
+        Py_XDECREF(layers);
+        Py_DECREF(new_node);
+        Py_DECREF(application);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    const Py_ssize_t layer_count = PySequence_Fast_GET_SIZE(layer_sequence);
+    long min_layer_number = std::numeric_limits<long>::max();
+    long negative_layers = 0;
+    for (Py_ssize_t layer_index = 0; layer_index < layer_count; ++layer_index)
+    {
+        PyObject* layer = PySequence_Fast_GET_ITEM(layer_sequence, layer_index);
+        PyObject* segment_count_object = PyObject_CallMethod(layer, "repeatedMessageCount", "s", "path_segment");
+        const long segment_count = segment_count_object != nullptr ? PyLong_AsLong(segment_count_object) : -1;
+        Py_XDECREF(segment_count_object);
+        if (segment_count < 0)
+        {
+            Py_DECREF(mesh);
+            Py_DECREF(layer_data);
+            Py_DECREF(layer_sequence);
+            Py_DECREF(layers);
+            Py_DECREF(new_node);
+            Py_DECREF(application);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+        if (segment_count > 0)
+        {
+            PyObject* id_object = PyObject_GetAttrString(layer, "id");
+            const long layer_id = id_object != nullptr ? PyLong_AsLong(id_object) : 0;
+            Py_XDECREF(id_object);
+            if (PyErr_Occurred())
+            {
+                Py_DECREF(mesh);
+                Py_DECREF(layer_data);
+                Py_DECREF(layer_sequence);
+                Py_DECREF(layers);
+                Py_DECREF(new_node);
+                Py_DECREF(application);
+                Py_DECREF(build_plate_number);
+                return nullptr;
+            }
+            min_layer_number = std::min(min_layer_number, layer_id);
+            if (layer_id < 0)
+            {
+                ++negative_layers;
+            }
+        }
+    }
+
+    PyObject* layer_polygon_type = import_attr("cura.LayerPolygon", "LayerPolygon");
+    if (layer_polygon_type == nullptr)
+    {
+        Py_DECREF(mesh);
+        Py_DECREF(layer_data);
+        Py_DECREF(layer_sequence);
+        Py_DECREF(layers);
+        Py_DECREF(new_node);
+        Py_DECREF(application);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    long current_layer = 0;
+    for (Py_ssize_t layer_index = 0; layer_index < layer_count; ++layer_index)
+    {
+        PyObject* layer = PySequence_Fast_GET_ITEM(layer_sequence, layer_index);
+        PyObject* id_object = PyObject_GetAttrString(layer, "id");
+        const long layer_id = id_object != nullptr ? PyLong_AsLong(id_object) : 0;
+        Py_XDECREF(id_object);
+        if (PyErr_Occurred())
+        {
+            Py_DECREF(layer_polygon_type);
+            Py_DECREF(mesh);
+            Py_DECREF(layer_data);
+            Py_DECREF(layer_sequence);
+            Py_DECREF(layers);
+            Py_DECREF(new_node);
+            Py_DECREF(application);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+        if (layer_id < min_layer_number)
+        {
+            continue;
+        }
+
+        long abs_layer_number = layer_id - min_layer_number;
+        if (layer_id >= 0 && negative_layers != 0)
+        {
+            abs_layer_number += (min_layer_number + negative_layers);
+        }
+        PyObject* abs_layer_number_object = PyLong_FromLong(abs_layer_number);
+        PyObject* add_layer_result = abs_layer_number_object != nullptr ? PyObject_CallMethod(layer_data, "addLayer", "O", abs_layer_number_object) : nullptr;
+        PyObject* this_layer = add_layer_result != nullptr ? PyObject_CallMethod(layer_data, "getLayer", "O", abs_layer_number_object) : nullptr;
+        PyObject* height_object = PyObject_GetAttrString(layer, "height");
+        PyObject* thickness_object = PyObject_GetAttrString(layer, "thickness");
+        PyObject* set_height_result = (abs_layer_number_object != nullptr && height_object != nullptr) ? PyObject_CallMethod(layer_data, "setLayerHeight", "OO", abs_layer_number_object, height_object) : nullptr;
+        PyObject* set_thickness_result = (abs_layer_number_object != nullptr && thickness_object != nullptr) ? PyObject_CallMethod(layer_data, "setLayerThickness", "OO", abs_layer_number_object, thickness_object) : nullptr;
+        const double layer_height = height_object != nullptr ? PyFloat_AsDouble(height_object) : 0.0;
+        Py_XDECREF(add_layer_result);
+        Py_XDECREF(height_object);
+        Py_XDECREF(thickness_object);
+        Py_XDECREF(set_height_result);
+        Py_XDECREF(set_thickness_result);
+        Py_XDECREF(abs_layer_number_object);
+        if (this_layer == nullptr || PyErr_Occurred())
+        {
+            Py_XDECREF(this_layer);
+            Py_DECREF(layer_polygon_type);
+            Py_DECREF(mesh);
+            Py_DECREF(layer_data);
+            Py_DECREF(layer_sequence);
+            Py_DECREF(layers);
+            Py_DECREF(new_node);
+            Py_DECREF(application);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+
+        PyObject* segment_count_object = PyObject_CallMethod(layer, "repeatedMessageCount", "s", "path_segment");
+        const long segment_count = segment_count_object != nullptr ? PyLong_AsLong(segment_count_object) : -1;
+        Py_XDECREF(segment_count_object);
+        if (segment_count < 0)
+        {
+            Py_DECREF(this_layer);
+            Py_DECREF(layer_polygon_type);
+            Py_DECREF(mesh);
+            Py_DECREF(layer_data);
+            Py_DECREF(layer_sequence);
+            Py_DECREF(layers);
+            Py_DECREF(new_node);
+            Py_DECREF(application);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+
+        for (long segment_index = 0; segment_index < segment_count; ++segment_index)
+        {
+            PyObject* polygon = PyObject_CallMethod(layer, "getRepeatedMessage", "sl", "path_segment", segment_index);
+            if (polygon == nullptr)
+            {
+                Py_DECREF(this_layer);
+                Py_DECREF(layer_polygon_type);
+                Py_DECREF(mesh);
+                Py_DECREF(layer_data);
+                Py_DECREF(layer_sequence);
+                Py_DECREF(layers);
+                Py_DECREF(new_node);
+                Py_DECREF(application);
+                Py_DECREF(build_plate_number);
+                return nullptr;
+            }
+
+            PyObject* extruder = PyObject_GetAttrString(polygon, "extruder");
+            PyObject* line_type_buffer = PyObject_GetAttrString(polygon, "line_type");
+            PyObject* points_buffer = PyObject_GetAttrString(polygon, "points");
+            PyObject* line_width_buffer = PyObject_GetAttrString(polygon, "line_width");
+            PyObject* line_thickness_buffer = PyObject_GetAttrString(polygon, "line_thickness");
+            PyObject* line_feedrate_buffer = PyObject_GetAttrString(polygon, "line_feedrate");
+            PyObject* point_type_object = PyObject_GetAttrString(polygon, "point_type");
+            const long point_type = point_type_object != nullptr ? PyLong_AsLong(point_type_object) : -1;
+            Py_XDECREF(point_type_object);
+            if (extruder == nullptr || line_type_buffer == nullptr || points_buffer == nullptr || line_width_buffer == nullptr ||
+                line_thickness_buffer == nullptr || line_feedrate_buffer == nullptr || PyErr_Occurred())
+            {
+                Py_XDECREF(extruder);
+                Py_XDECREF(line_type_buffer);
+                Py_XDECREF(points_buffer);
+                Py_XDECREF(line_width_buffer);
+                Py_XDECREF(line_thickness_buffer);
+                Py_XDECREF(line_feedrate_buffer);
+                Py_DECREF(polygon);
+                Py_DECREF(this_layer);
+                Py_DECREF(layer_polygon_type);
+                Py_DECREF(mesh);
+                Py_DECREF(layer_data);
+                Py_DECREF(layer_sequence);
+                Py_DECREF(layers);
+                Py_DECREF(new_node);
+                Py_DECREF(application);
+                Py_DECREF(build_plate_number);
+                return nullptr;
+            }
+
+            Py_buffer line_type_view;
+            if (PyObject_GetBuffer(line_type_buffer, &line_type_view, PyBUF_CONTIG_RO) != 0)
+            {
+                Py_DECREF(extruder);
+                Py_DECREF(line_type_buffer);
+                Py_DECREF(points_buffer);
+                Py_DECREF(line_width_buffer);
+                Py_DECREF(line_thickness_buffer);
+                Py_DECREF(line_feedrate_buffer);
+                Py_DECREF(polygon);
+                Py_DECREF(this_layer);
+                Py_DECREF(layer_polygon_type);
+                Py_DECREF(mesh);
+                Py_DECREF(layer_data);
+                Py_DECREF(layer_sequence);
+                Py_DECREF(layers);
+                Py_DECREF(new_node);
+                Py_DECREF(application);
+                Py_DECREF(build_plate_number);
+                return nullptr;
+            }
+            const npy_intp line_type_count = static_cast<npy_intp>(line_type_view.len);
+            PyBuffer_Release(&line_type_view);
+            PyObject* line_types = create_uint8_array_from_buffer(line_type_buffer, line_type_count);
+
+            Py_buffer line_width_view;
+            if (PyObject_GetBuffer(line_width_buffer, &line_width_view, PyBUF_CONTIG_RO) != 0)
+            {
+                Py_DECREF(extruder);
+                Py_DECREF(line_type_buffer);
+                Py_DECREF(points_buffer);
+                Py_DECREF(line_width_buffer);
+                Py_DECREF(line_thickness_buffer);
+                Py_DECREF(line_feedrate_buffer);
+                Py_DECREF(polygon);
+                Py_DECREF(this_layer);
+                Py_DECREF(layer_polygon_type);
+                Py_DECREF(mesh);
+                Py_DECREF(layer_data);
+                Py_DECREF(layer_sequence);
+                Py_DECREF(layers);
+                Py_DECREF(new_node);
+                Py_DECREF(application);
+                Py_DECREF(build_plate_number);
+                return nullptr;
+            }
+            const npy_intp line_width_count = static_cast<npy_intp>(line_width_view.len / static_cast<Py_ssize_t>(sizeof(float)));
+            PyBuffer_Release(&line_width_view);
+            PyObject* line_widths = create_float32_array_from_buffer(line_width_buffer, line_width_count, 1);
+            PyObject* line_thicknesses = create_float32_array_from_buffer(line_thickness_buffer, line_width_count, 1);
+            PyObject* line_feedrates = create_float32_array_from_buffer(line_feedrate_buffer, line_width_count, 1);
+            PyObject* new_points = create_points_array_from_buffer(points_buffer, point_type, layer_height);
+            Py_DECREF(line_type_buffer);
+            Py_DECREF(points_buffer);
+            Py_DECREF(line_width_buffer);
+            Py_DECREF(line_thickness_buffer);
+            Py_DECREF(line_feedrate_buffer);
+            if (line_types == nullptr || line_widths == nullptr || line_thicknesses == nullptr || line_feedrates == nullptr || new_points == nullptr)
+            {
+                Py_DECREF(extruder);
+                Py_XDECREF(line_types);
+                Py_XDECREF(line_widths);
+                Py_XDECREF(line_thicknesses);
+                Py_XDECREF(line_feedrates);
+                Py_XDECREF(new_points);
+                Py_DECREF(polygon);
+                Py_DECREF(this_layer);
+                Py_DECREF(layer_polygon_type);
+                Py_DECREF(mesh);
+                Py_DECREF(layer_data);
+                Py_DECREF(layer_sequence);
+                Py_DECREF(layers);
+                Py_DECREF(new_node);
+                Py_DECREF(application);
+                Py_DECREF(build_plate_number);
+                return nullptr;
+            }
+
+            PyObject* layer_polygon = PyObject_CallFunctionObjArgs(layer_polygon_type, extruder, line_types, new_points, line_widths, line_thicknesses, line_feedrates, nullptr);
+            Py_DECREF(extruder);
+            Py_DECREF(line_types);
+            Py_DECREF(new_points);
+            Py_DECREF(line_widths);
+            Py_DECREF(line_thicknesses);
+            Py_DECREF(line_feedrates);
+            Py_DECREF(polygon);
+            if (layer_polygon == nullptr)
+            {
+                Py_DECREF(this_layer);
+                Py_DECREF(layer_polygon_type);
+                Py_DECREF(mesh);
+                Py_DECREF(layer_data);
+                Py_DECREF(layer_sequence);
+                Py_DECREF(layers);
+                Py_DECREF(new_node);
+                Py_DECREF(application);
+                Py_DECREF(build_plate_number);
+                return nullptr;
+            }
+
+            PyObject* build_cache_result = PyObject_CallMethod(layer_polygon, "buildCache", nullptr);
+            const int append_result = build_cache_result != nullptr ? append_polygon_to_layer(this_layer, layer_polygon) : -1;
+            Py_XDECREF(build_cache_result);
+            Py_DECREF(layer_polygon);
+            if (append_result != 0 || yield_python_thread() != 0)
+            {
+                Py_DECREF(this_layer);
+                Py_DECREF(layer_polygon_type);
+                Py_DECREF(mesh);
+                Py_DECREF(layer_data);
+                Py_DECREF(layer_sequence);
+                Py_DECREF(layers);
+                Py_DECREF(new_node);
+                Py_DECREF(application);
+                Py_DECREF(build_plate_number);
+                return nullptr;
+            }
+        }
+        Py_DECREF(this_layer);
+        if (yield_python_thread() != 0)
+        {
+            Py_DECREF(layer_polygon_type);
+            Py_DECREF(mesh);
+            Py_DECREF(layer_data);
+            Py_DECREF(layer_sequence);
+            Py_DECREF(layers);
+            Py_DECREF(new_node);
+            Py_DECREF(application);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+
+        ++current_layer;
+        const double progress = layer_count > 0 ? (static_cast<double>(current_layer) / static_cast<double>(layer_count)) * 99.0 : 99.0;
+        bool abort_requested = false;
+        if (process_layers_abort_requested(job, &abort_requested) != 0)
+        {
+            Py_DECREF(layer_polygon_type);
+            Py_DECREF(mesh);
+            Py_DECREF(layer_data);
+            Py_DECREF(layer_sequence);
+            Py_DECREF(layers);
+            Py_DECREF(new_node);
+            Py_DECREF(application);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+        if (abort_requested)
+        {
+            Py_DECREF(layer_polygon_type);
+            Py_DECREF(mesh);
+            Py_DECREF(layer_data);
+            Py_DECREF(layer_sequence);
+            Py_DECREF(layers);
+            Py_DECREF(new_node);
+            Py_DECREF(application);
+            Py_DECREF(build_plate_number);
+            if (hide_process_layers_progress_message(job) != 0)
+            {
+                return nullptr;
+            }
+            Py_RETURN_NONE;
+        }
+        if (set_process_layers_progress(job, progress) != 0)
+        {
+            Py_DECREF(layer_polygon_type);
+            Py_DECREF(mesh);
+            Py_DECREF(layer_data);
+            Py_DECREF(layer_sequence);
+            Py_DECREF(layers);
+            Py_DECREF(new_node);
+            Py_DECREF(application);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+    }
+    Py_DECREF(layer_polygon_type);
+
+    PyObject* global_container_stack = PyObject_CallMethod(application, "getGlobalContainerStack", nullptr);
+    PyObject* extruder_manager_type = import_attr("cura.Settings.ExtruderManager", "ExtruderManager");
+    PyObject* extruder_manager = extruder_manager_type != nullptr ? PyObject_CallMethod(extruder_manager_type, "getInstance", nullptr) : nullptr;
+    Py_XDECREF(extruder_manager_type);
+    PyObject* active_extruders = extruder_manager != nullptr ? PyObject_CallMethod(extruder_manager, "getActiveExtruderStacks", nullptr) : nullptr;
+    Py_XDECREF(extruder_manager);
+    PyObject* extruder_sequence = active_extruders != nullptr ? PySequence_Fast(active_extruders, "active extruders must be a sequence") : nullptr;
+    Py_XDECREF(active_extruders);
+    if (global_container_stack == nullptr || extruder_sequence == nullptr)
+    {
+        Py_XDECREF(global_container_stack);
+        Py_XDECREF(extruder_sequence);
+        Py_DECREF(mesh);
+        Py_DECREF(layer_data);
+        Py_DECREF(layer_sequence);
+        Py_DECREF(layers);
+        Py_DECREF(new_node);
+        Py_DECREF(application);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    const Py_ssize_t extruder_count = PySequence_Fast_GET_SIZE(extruder_sequence);
+    npy_intp color_dims[2] = { std::max<Py_ssize_t>(1, extruder_count), 4 };
+    PyObject* material_color_map = PyArray_ZEROS(2, color_dims, NPY_FLOAT32, 0);
+    if (material_color_map == nullptr)
+    {
+        Py_DECREF(global_container_stack);
+        Py_DECREF(extruder_sequence);
+        Py_DECREF(mesh);
+        Py_DECREF(layer_data);
+        Py_DECREF(layer_sequence);
+        Py_DECREF(layers);
+        Py_DECREF(new_node);
+        Py_DECREF(application);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    auto* colors = reinterpret_cast<float*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(material_color_map)));
+
+    PyObject* extruders_model_type = import_attr("cura.Machines.Models.ExtrudersModel", "ExtrudersModel");
+    PyObject* default_colors = extruders_model_type != nullptr ? PyObject_GetAttrString(extruders_model_type, "defaultColors") : nullptr;
+    Py_XDECREF(extruders_model_type);
+
+    if (extruder_count > 0)
+    {
+        for (Py_ssize_t extruder_index = 0; extruder_index < extruder_count; ++extruder_index)
+        {
+            PyObject* extruder = PySequence_Fast_GET_ITEM(extruder_sequence, extruder_index);
+            PyObject* position_value = PyObject_CallMethod(extruder, "getMetaDataEntry", "ss", "position", "0");
+            const long position = position_value != nullptr ? PyLong_AsLong(position_value) : 0;
+            Py_XDECREF(position_value);
+            if (PyErr_Occurred() || position < 0 || position >= color_dims[0])
+            {
+                Py_XDECREF(default_colors);
+                Py_DECREF(material_color_map);
+                Py_DECREF(global_container_stack);
+                Py_DECREF(extruder_sequence);
+                Py_DECREF(mesh);
+                Py_DECREF(layer_data);
+                Py_DECREF(layer_sequence);
+                Py_DECREF(layers);
+                Py_DECREF(new_node);
+                Py_DECREF(application);
+                Py_DECREF(build_plate_number);
+                return nullptr;
+            }
+            std::string default_color = "#e0e000";
+            if (default_colors != nullptr && PySequence_Check(default_colors) && position < PySequence_Size(default_colors))
+            {
+                PyObject* default_color_value = PySequence_GetItem(default_colors, position);
+                if (default_color_value != nullptr)
+                {
+                    default_color = as_string(default_color_value);
+                    Py_DECREF(default_color_value);
+                }
+            }
+            PyObject* material = PyObject_GetAttrString(extruder, "material");
+            PyObject* color_code_value = material != nullptr ? PyObject_CallMethod(material, "getMetaDataEntry", "ss", "color_code", default_color.c_str()) : nullptr;
+            Py_XDECREF(material);
+            const std::array<float, 4> rgba = color_code_value != nullptr ? color_code_to_rgba(as_string(color_code_value)) : std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f};
+            Py_XDECREF(color_code_value);
+            colors[position * 4] = rgba[0];
+            colors[position * 4 + 1] = rgba[1];
+            colors[position * 4 + 2] = rgba[2];
+            colors[position * 4 + 3] = rgba[3];
+        }
+    }
+    else
+    {
+        PyObject* material = global_container_stack != Py_None ? PyObject_GetAttrString(global_container_stack, "material") : nullptr;
+        PyObject* color_code_value = material != nullptr ? PyObject_CallMethod(material, "getMetaDataEntry", "ss", "color_code", "#e0e000") : nullptr;
+        Py_XDECREF(material);
+        const std::array<float, 4> rgba = color_code_value != nullptr ? color_code_to_rgba(as_string(color_code_value)) : std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f};
+        Py_XDECREF(color_code_value);
+        colors[0] = rgba[0];
+        colors[1] = rgba[1];
+        colors[2] = rgba[2];
+        colors[3] = rgba[3];
+    }
+    Py_XDECREF(default_colors);
+    Py_DECREF(global_container_stack);
+    Py_DECREF(extruder_sequence);
+
+    PyObject* open_gl_context_type = import_attr("UM.View.GL.OpenGLContext", "OpenGLContext");
+    PyObject* is_legacy_result = open_gl_context_type != nullptr ? PyObject_CallMethod(open_gl_context_type, "isLegacyOpenGL", nullptr) : nullptr;
+    Py_XDECREF(open_gl_context_type);
+    const int is_legacy = is_legacy_result != nullptr ? PyObject_IsTrue(is_legacy_result) : -1;
+    Py_XDECREF(is_legacy_result);
+    PyObject* preferences = PyObject_CallMethod(application, "getPreferences", nullptr);
+    PyObject* compatibility_mode = preferences != nullptr ? PyObject_CallMethod(preferences, "getValue", "s", "view/force_layer_view_compatibility_mode") : nullptr;
+    Py_XDECREF(preferences);
+    const int compatibility_mode_enabled = compatibility_mode != nullptr ? PyObject_IsTrue(compatibility_mode) : -1;
+    Py_XDECREF(compatibility_mode);
+    if (is_legacy < 0 || compatibility_mode_enabled < 0)
+    {
+        Py_DECREF(material_color_map);
+        Py_DECREF(mesh);
+        Py_DECREF(layer_data);
+        Py_DECREF(layer_sequence);
+        Py_DECREF(layers);
+        Py_DECREF(new_node);
+        Py_DECREF(application);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    const double line_type_brightness = (is_legacy || compatibility_mode_enabled) ? 0.5 : 1.0;
+    PyObject* layer_mesh = PyObject_CallMethod(layer_data, "build", "Od", material_color_map, line_type_brightness);
+    Py_DECREF(material_color_map);
+    if (layer_mesh == nullptr)
+    {
+        Py_DECREF(mesh);
+        Py_DECREF(layer_data);
+        Py_DECREF(layer_sequence);
+        Py_DECREF(layers);
+        Py_DECREF(new_node);
+        Py_DECREF(application);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    bool abort_requested = false;
+    if (process_layers_abort_requested(job, &abort_requested) != 0)
+    {
+        Py_DECREF(layer_mesh);
+        Py_DECREF(mesh);
+        Py_DECREF(layer_data);
+        Py_DECREF(layer_sequence);
+        Py_DECREF(layers);
+        Py_DECREF(new_node);
+        Py_DECREF(application);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    if (abort_requested)
+    {
+        Py_DECREF(layer_mesh);
+        Py_DECREF(mesh);
+        Py_DECREF(layer_data);
+        Py_DECREF(layer_sequence);
+        Py_DECREF(layers);
+        Py_DECREF(new_node);
+        Py_DECREF(application);
+        Py_DECREF(build_plate_number);
+        if (hide_process_layers_progress_message(job) != 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+
+    PyObject* layer_data_decorator_type = import_attr("cura.LayerDataDecorator", "LayerDataDecorator");
+    PyObject* layer_data_decorator = layer_data_decorator_type != nullptr ? PyObject_CallObject(layer_data_decorator_type, nullptr) : nullptr;
+    Py_XDECREF(layer_data_decorator_type);
+    PyObject* set_layer_data_result = layer_data_decorator != nullptr ? PyObject_CallMethod(layer_data_decorator, "setLayerData", "O", layer_mesh) : nullptr;
+    Py_DECREF(layer_mesh);
+    PyObject* add_layer_decorator_result = set_layer_data_result != nullptr ? PyObject_CallMethod(new_node, "addDecorator", "O", layer_data_decorator) : nullptr;
+    Py_XDECREF(set_layer_data_result);
+    Py_XDECREF(layer_data_decorator);
+    PyObject* set_mesh_result = add_layer_decorator_result != nullptr ? PyObject_CallMethod(new_node, "setMeshData", "O", mesh) : nullptr;
+    Py_DECREF(mesh);
+    Py_XDECREF(add_layer_decorator_result);
+    if (set_mesh_result == nullptr)
+    {
+        Py_DECREF(layer_data);
+        Py_DECREF(layer_sequence);
+        Py_DECREF(layers);
+        Py_DECREF(new_node);
+        Py_DECREF(application);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    Py_DECREF(set_mesh_result);
+
+    PyObject* build_volume = PyObject_CallMethod(application, "getBuildVolume", nullptr);
+    PyObject* set_parent_result = build_volume != nullptr ? PyObject_CallMethod(new_node, "setParent", "O", build_volume) : nullptr;
+    Py_XDECREF(build_volume);
+    if (set_parent_result == nullptr)
+    {
+        Py_DECREF(layer_data);
+        Py_DECREF(layer_sequence);
+        Py_DECREF(layers);
+        Py_DECREF(new_node);
+        Py_DECREF(application);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    Py_DECREF(set_parent_result);
+
+    PyObject* settings = PyObject_CallMethod(application, "getGlobalContainerStack", nullptr);
+    PyObject* center_is_zero = settings != nullptr ? PyObject_CallMethod(settings, "getProperty", "ss", "machine_center_is_zero", "value") : nullptr;
+    const int machine_center_is_zero = center_is_zero != nullptr ? PyObject_IsTrue(center_is_zero) : -1;
+    Py_XDECREF(center_is_zero);
+    if (machine_center_is_zero < 0)
+    {
+        Py_XDECREF(settings);
+        Py_DECREF(layer_data);
+        Py_DECREF(layer_sequence);
+        Py_DECREF(layers);
+        Py_DECREF(new_node);
+        Py_DECREF(application);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    if (!machine_center_is_zero)
+    {
+        PyObject* machine_width = PyObject_CallMethod(settings, "getProperty", "ss", "machine_width", "value");
+        PyObject* machine_depth = PyObject_CallMethod(settings, "getProperty", "ss", "machine_depth", "value");
+        const double width = machine_width != nullptr ? PyFloat_AsDouble(machine_width) : 0.0;
+        const double depth = machine_depth != nullptr ? PyFloat_AsDouble(machine_depth) : 0.0;
+        Py_XDECREF(machine_width);
+        Py_XDECREF(machine_depth);
+        if (PyErr_Occurred())
+        {
+            Py_XDECREF(settings);
+            Py_DECREF(layer_data);
+            Py_DECREF(layer_sequence);
+            Py_DECREF(layers);
+            Py_DECREF(new_node);
+            Py_DECREF(application);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+        PyObject* vector_type = import_attr("UM.Math.Vector", "Vector");
+        PyObject* position = vector_type != nullptr ? PyObject_CallFunction(vector_type, "ddd", -width / 2.0, 0.0, depth / 2.0) : nullptr;
+        Py_XDECREF(vector_type);
+        PyObject* set_position_result = position != nullptr ? PyObject_CallMethod(new_node, "setPosition", "O", position) : nullptr;
+        Py_XDECREF(position);
+        if (set_position_result == nullptr)
+        {
+            Py_XDECREF(settings);
+            Py_DECREF(layer_data);
+            Py_DECREF(layer_sequence);
+            Py_DECREF(layers);
+            Py_DECREF(new_node);
+            Py_DECREF(application);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+        Py_DECREF(set_position_result);
+    }
+    Py_XDECREF(settings);
+
+    if (set_process_layers_progress(job, 100.0) != 0 || hide_process_layers_progress_message(job) != 0 ||
+        PyObject_SetAttrString(job, "_layers", Py_None) != 0)
+    {
+        Py_DECREF(layer_data);
+        Py_DECREF(layer_sequence);
+        Py_DECREF(layers);
+        Py_DECREF(new_node);
+        Py_DECREF(application);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+
+    const auto duration = std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time).count();
+    PyObject* duration_value = PyFloat_FromDouble(duration);
+    if (duration_value == nullptr || call_logger_log("d", "Processing layers took %s seconds", duration_value) != 0)
+    {
+        Py_XDECREF(duration_value);
+        Py_DECREF(layer_data);
+        Py_DECREF(layer_sequence);
+        Py_DECREF(layers);
+        Py_DECREF(new_node);
+        Py_DECREF(application);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    Py_DECREF(duration_value);
+
+    Py_DECREF(layer_data);
+    Py_DECREF(layer_sequence);
+    Py_DECREF(layers);
+    Py_DECREF(new_node);
+    Py_DECREF(application);
+    Py_DECREF(build_plate_number);
+    Py_RETURN_NONE;
+}
+
+PyObject* process_sliced_layers_job_on_active_view_changed(PyObject*, PyObject* args)
+{
+    PyObject* job = nullptr;
+    if (!PyArg_ParseTuple(args, "O:process_sliced_layers_job_on_active_view_changed", &job))
+    {
+        return nullptr;
+    }
+
+    PyObject* is_running_result = PyObject_CallMethod(job, "isRunning", nullptr);
+    const int is_running = is_running_result != nullptr ? PyObject_IsTrue(is_running_result) : -1;
+    Py_XDECREF(is_running_result);
+    if (is_running < 0)
+    {
+        return nullptr;
+    }
+    if (!is_running)
+    {
+        Py_RETURN_NONE;
+    }
+
+    PyObject* application_type = import_attr("UM.Application", "Application");
+    PyObject* application = application_type != nullptr ? PyObject_CallMethod(application_type, "getInstance", nullptr) : nullptr;
+    Py_XDECREF(application_type);
+    PyObject* controller = application != nullptr ? PyObject_CallMethod(application, "getController", nullptr) : nullptr;
+    PyObject* view = controller != nullptr ? PyObject_CallMethod(controller, "getActiveView", nullptr) : nullptr;
+    Py_XDECREF(controller);
+    if (application == nullptr || view == nullptr)
+    {
+        Py_XDECREF(view);
+        Py_XDECREF(application);
+        return nullptr;
+    }
+
+    PyObject* plugin_id = PyObject_CallMethod(view, "getPluginId", nullptr);
+    PyObject* simulation_view = PyUnicode_FromString("SimulationView");
+    const int is_simulation_view = (plugin_id != nullptr && simulation_view != nullptr) ? PyObject_RichCompareBool(plugin_id, simulation_view, Py_EQ) : -1;
+    Py_XDECREF(plugin_id);
+    Py_XDECREF(simulation_view);
+    Py_DECREF(view);
+    Py_DECREF(application);
+    if (is_simulation_view < 0)
+    {
+        return nullptr;
+    }
+    if (is_simulation_view)
+    {
+        PyObject* progress_message = PyObject_GetAttrString(job, "_progress_message");
+        if (progress_message != nullptr && progress_message != Py_None)
+        {
+            PyObject* progress = PyObject_CallMethod(progress_message, "getProgress", nullptr);
+            const double progress_value = progress != nullptr ? PyFloat_AsDouble(progress) : 100.0;
+            Py_XDECREF(progress);
+            if (PyErr_Occurred())
+            {
+                Py_DECREF(progress_message);
+                return nullptr;
+            }
+            if (progress_value != 100.0)
+            {
+                PyObject* show_result = PyObject_CallMethod(progress_message, "show", nullptr);
+                if (show_result == nullptr)
+                {
+                    Py_DECREF(progress_message);
+                    return nullptr;
+                }
+                Py_DECREF(show_result);
+            }
+            Py_DECREF(progress_message);
+        }
+    }
+    else if (hide_process_layers_progress_message(job) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
 PyObject* backend_append_gcode_layer(PyObject*, PyObject* args)
 {
     PyObject* backend = nullptr;
@@ -6984,8 +8585,7 @@ PyObject* handle_backend_slicing_finished(PyObject*, PyObject* args)
     }
     if (view_active && layers_idle && plate_matches && !queued)
     {
-        PyObject* process_result = PyObject_CallMethod(backend, "_startProcessSlicedLayersJob", "O", active_build_plate);
-        if (process_result == nullptr)
+        if (start_process_sliced_layers_job_internal(backend, active_build_plate) != 0)
         {
             Py_XDECREF(active_build_plate);
             Py_XDECREF(queue);
@@ -6996,7 +8596,6 @@ PyObject* handle_backend_slicing_finished(PyObject*, PyObject* args)
             Py_DECREF(scene);
             return nullptr;
         }
-        Py_DECREF(process_result);
     }
     if (PyObject_SetAttrString(backend, "_start_slice_job_build_plate", Py_None) != 0)
     {
@@ -11390,6 +12989,12 @@ PyMethodDef methods[] = {
     {"backend_on_extruder_changed", backend_on_extruder_changed, METH_VARARGS, "Handle backend extruder-change queue updates in native code."},
     {"backend_on_scene_changed", backend_on_scene_changed, METH_VARARGS, "Handle backend scene-change scheduling in native code."},
     {"start_backend_slice", start_backend_slice, METH_VARARGS, "Run backend slice scheduling and StartSliceJob bootstrap in native code."},
+    {"handle_backend_print_time_material_estimates", handle_backend_print_time_material_estimates, METH_VARARGS, "Handle backend print-time and material-estimate messages in native code."},
+    {"start_backend_process_sliced_layers_job", start_backend_process_sliced_layers_job, METH_VARARGS, "Start backend sliced-layer processing jobs in native code."},
+    {"backend_on_active_view_changed", backend_on_active_view_changed, METH_VARARGS, "Handle backend active-view changes in native code."},
+    {"backend_on_process_layers_finished", backend_on_process_layers_finished, METH_VARARGS, "Handle backend sliced-layer job completion in native code."},
+    {"run_process_sliced_layers_job", run_process_sliced_layers_job, METH_VARARGS, "Run ProcessSlicedLayersJob layer decoding and preview build in native code."},
+    {"process_sliced_layers_job_on_active_view_changed", process_sliced_layers_job_on_active_view_changed, METH_VARARGS, "Handle ProcessSlicedLayersJob active-view updates in native code."},
     {"backend_append_gcode_layer", backend_append_gcode_layer, METH_VARARGS, "Append backend g-code layer text in native code."},
     {"backend_prepend_gcode_prefix", backend_prepend_gcode_prefix, METH_VARARGS, "Prepend backend g-code prefix text in native code."},
     {"backend_store_slice_uuid", backend_store_slice_uuid, METH_VARARGS, "Store backend slice UUID metadata in native code."},

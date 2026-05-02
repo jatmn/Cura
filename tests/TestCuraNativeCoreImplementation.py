@@ -6,6 +6,8 @@ from UM.Job import Job
 
 from cura.Native import _cura_native_core
 from cura.Settings.SettingVisibilityPreset import SettingVisibilityPreset
+from plugins.CuraEngineBackend import CuraEngineBackend as CuraEngineBackendModule
+from plugins.CuraEngineBackend import ProcessSlicedLayersJob as ProcessSlicedLayersJobModule
 from plugins.CuraEngineBackend.StartSliceJob import StartJobResult, StartSliceJob
 
 
@@ -1342,6 +1344,124 @@ def test_native_backend_on_scene_changed_queues_plate_clears_layers_and_starts_t
     backend._change_timer.start.assert_called_once_with()
 
 
+def test_native_backend_print_estimates_emit_native_materials_and_unused_extruders():
+    class FakeSignal:
+        def __init__(self):
+            self.emit = MagicMock()
+
+    class FakeDefinition:
+        def __init__(self, name):
+            self._name = name
+
+        def getName(self):
+            return self._name
+
+    class FakeExtruder:
+        def __init__(self, name, enabled):
+            self.definition = FakeDefinition(name)
+            self.isEnabled = enabled
+
+    class FakeEstimate:
+        def __init__(self, material_amount):
+            self.material_amount = material_amount
+
+    class FakeMessage:
+        class MessageType:
+            WARNING = "warning"
+
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.actionTriggered = MagicMock()
+            self.addAction = MagicMock()
+            self.show = MagicMock()
+
+    class EstimateMessage:
+        def __init__(self):
+            self._estimates = [FakeEstimate(float("nan")), FakeEstimate(12.5)]
+            self.time_inset_0 = 1.0
+            self.time_inset_x = 2.0
+            self.time_skin = 3.0
+            self.time_infill = 4.0
+            self.time_support_infill = 5.0
+            self.time_support_interface = 6.0
+            self.time_support = 7.0
+            self.time_skirt = 8.0
+            self.time_prime_tower = 9.0
+            self.time_travel = 10.0
+            self.time_retract = 11.0
+            self.time_none = 12.0
+
+        def repeatedMessageCount(self, name):
+            assert name == "materialEstimates"
+            return len(self._estimates)
+
+        def getRepeatedMessage(self, name, index):
+            assert name == "materialEstimates"
+            return self._estimates[index]
+
+    backend = type("BackendShell", (), {})()
+    backend._global_container_stack = type("Stack", (), {
+        "extruderList": [FakeExtruder("AA 0.4", True), FakeExtruder("BB 0.4", True)]
+    })()
+    backend._unused_extruders = []
+    backend._start_slice_job_build_plate = 0
+    backend.printDurationMessage = FakeSignal()
+    backend._onMessageActionTriggered = MagicMock()
+    estimate_message = EstimateMessage()
+
+    with patch("UM.Message.Message", FakeMessage):
+        _cura_native_core.handle_backend_print_time_material_estimates(backend, estimate_message)
+
+    assert backend._unused_extruders == [0]
+    backend.printDurationMessage.emit.assert_called_once()
+    build_plate, times, material_amounts = backend.printDurationMessage.emit.call_args.args
+    assert build_plate == 0
+    assert times["prime_tower"] == 9.0
+    assert material_amounts == [0.0, 12.5]
+
+
+def test_native_backend_active_view_change_starts_layer_job_natively():
+    class FakeSignal:
+        def __init__(self):
+            self.connect = MagicMock()
+
+    class FakeProcessSlicedLayersJob:
+        def __init__(self, layers):
+            self.layers = layers
+            self.finished = FakeSignal()
+            self.started = False
+            self.build_plate = None
+
+        def setBuildPlate(self, build_plate):
+            self.build_plate = build_plate
+
+        def start(self):
+            self.started = True
+
+    backend = type("BackendShell", (), {})()
+    backend._stored_optimized_layer_data = {0: ["layer"]}
+    backend._slicing = False
+    backend._process_layers_job = None
+    backend._build_plates_to_be_sliced = []
+    backend._onProcessLayersFinished = MagicMock()
+    backend._layer_view_active = False
+
+    application = MagicMock()
+    application.getController.return_value.getActiveView.return_value.getPluginId.return_value = "SimulationView"
+    application.getMultiBuildPlateModel.return_value.activeBuildPlate = 0
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application), \
+            patch.object(CuraEngineBackendModule, "ProcessSlicedLayersJob", FakeProcessSlicedLayersJob):
+        _cura_native_core.backend_on_active_view_changed(backend)
+
+    assert backend._layer_view_active is True
+    assert isinstance(backend._process_layers_job, FakeProcessSlicedLayersJob)
+    assert backend._process_layers_job.layers == ["layer"]
+    assert backend._process_layers_job.build_plate == 0
+    assert backend._process_layers_job.started is True
+    backend._process_layers_job.finished.connect.assert_called_once_with(backend._onProcessLayersFinished)
+
+
 def test_native_backend_slicing_finished_replaces_tokens_and_starts_layer_job():
     class Iterator:
         def __init__(self, root):
@@ -1383,15 +1503,16 @@ def test_native_backend_slicing_finished_replaces_tokens_and_starts_layer_job():
     backend._layer_view_active = True
     backend._process_layers_job = None
     backend._build_plates_to_be_sliced = []
+    backend._stored_optimized_layer_data = {0: ["layer"]}
     backend._time_start_process = 10.0
     backend._time_end_slice = None
     backend._slicing = True
     backend.enableTimer = MagicMock()
     backend._invokeSlice = MagicMock()
-    backend._startProcessSlicedLayersJob = MagicMock()
     backend.stopPlugins = MagicMock()
     backend.processingProgress = FakeSignal()
     backend.state_changes = []
+    backend._onProcessLayersFinished = MagicMock()
 
     def set_state(state):
         backend.state_changes.append(state)
@@ -1407,8 +1528,26 @@ def test_native_backend_slicing_finished_replaces_tokens_and_starts_layer_job():
     application.getPrintInformation.return_value = print_information
     application.getMultiBuildPlateModel.return_value.activeBuildPlate = 0
 
+    class FakeLayerSignal:
+        def __init__(self):
+            self.connect = MagicMock()
+
+    class FakeProcessSlicedLayersJob:
+        def __init__(self, layers):
+            self.layers = layers
+            self.finished = FakeLayerSignal()
+            self.started = False
+            self.build_plate = None
+
+        def setBuildPlate(self, build_plate):
+            self.build_plate = build_plate
+
+        def start(self):
+            self.started = True
+
     with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application), \
-            patch("UM.Scene.Iterator.DepthFirstIterator.DepthFirstIterator", Iterator):
+            patch("UM.Scene.Iterator.DepthFirstIterator.DepthFirstIterator", Iterator), \
+            patch.object(CuraEngineBackendModule, "ProcessSlicedLayersJob", FakeProcessSlicedLayersJob):
         _cura_native_core.handle_backend_slicing_finished(backend, MagicMock())
 
     assert backend.state_changes[-1] == 3
@@ -1423,7 +1562,10 @@ def test_native_backend_slicing_finished_replaces_tokens_and_starts_layer_job():
         "job=Demo",
     ]
     backend.stopPlugins.assert_called_once_with()
-    backend._startProcessSlicedLayersJob.assert_called_once_with(0)
+    assert isinstance(backend._process_layers_job, FakeProcessSlicedLayersJob)
+    assert backend._process_layers_job.build_plate == 0
+    assert backend._process_layers_job.started is True
+    backend._process_layers_job.finished.connect.assert_called_once_with(backend._onProcessLayersFinished)
     backend.enableTimer.assert_not_called()
     backend._invokeSlice.assert_not_called()
 
@@ -1466,7 +1608,6 @@ def test_native_backend_slicing_finished_reschedules_pending_build_plate():
     backend._slicing = True
     backend.enableTimer = MagicMock()
     backend._invokeSlice = MagicMock()
-    backend._startProcessSlicedLayersJob = MagicMock()
     backend.stopPlugins = MagicMock()
     backend.processingProgress = FakeSignal()
     backend.setState = MagicMock()
@@ -1484,7 +1625,318 @@ def test_native_backend_slicing_finished_reschedules_pending_build_plate():
 
     backend.enableTimer.assert_called_once_with()
     backend._invokeSlice.assert_called_once_with()
-    backend._startProcessSlicedLayersJob.assert_not_called()
+    assert backend._process_layers_job is None
+
+
+def test_native_backend_process_layers_finished_clears_cache_and_invokes_slice():
+    class FakeJob:
+        def getBuildPlate(self):
+            return 2
+
+    backend = type("BackendShell", (), {})()
+    backend._stored_optimized_layer_data = {2: ["layer"], 3: ["keep"]}
+    backend._process_layers_job = object()
+    backend._invokeSlice = MagicMock()
+
+    _cura_native_core.backend_on_process_layers_finished(backend, FakeJob())
+
+    assert 2 not in backend._stored_optimized_layer_data
+    assert backend._stored_optimized_layer_data[3] == ["keep"]
+    assert backend._process_layers_job is None
+    backend._invokeSlice.assert_called_once_with()
+
+
+def test_native_process_sliced_layers_job_builds_preview_data_in_native_code():
+    class FakeProgressMessage:
+        def __init__(self):
+            self.show = MagicMock()
+            self.hide = MagicMock()
+            self._progress = 0
+
+        def setProgress(self, progress):
+            self._progress = progress
+
+        def getProgress(self):
+            return self._progress
+
+    class FakeView:
+        def __init__(self):
+            self.resetLayerData = MagicMock()
+
+        def getPluginId(self):
+            return "SimulationView"
+
+    class FakeSignal:
+        def __init__(self):
+            self.connect = MagicMock()
+
+    class FakeController:
+        def __init__(self, view):
+            self._view = view
+            self.activeViewChanged = FakeSignal()
+
+        def getActiveView(self):
+            return self._view
+
+    class FakeBuildVolume:
+        pass
+
+    class FakePreferences:
+        def getValue(self, key):
+            assert key == "view/force_layer_view_compatibility_mode"
+            return False
+
+    class FakeMaterial:
+        def __init__(self, color_code):
+            self._color_code = color_code
+
+        def getMetaDataEntry(self, key, default = None):
+            assert key == "color_code"
+            return self._color_code or default
+
+    class FakeGlobalStack:
+        def __init__(self):
+            self.material = FakeMaterial("#112233")
+
+        def getProperty(self, key, property_name):
+            assert property_name == "value"
+            return {
+                "machine_center_is_zero": False,
+                "machine_width": 200.0,
+                "machine_depth": 200.0,
+            }[key]
+
+    class FakeApplication:
+        def __init__(self, controller, build_volume):
+            self._controller = controller
+            self._build_volume = build_volume
+            self._global_stack = FakeGlobalStack()
+            self._preferences = FakePreferences()
+
+        def getController(self):
+            return self._controller
+
+        def getBuildVolume(self):
+            return self._build_volume
+
+        def getGlobalContainerStack(self):
+            return self._global_stack
+
+        def getPreferences(self):
+            return self._preferences
+
+    class FakeManager:
+        def getActiveExtruderStacks(self):
+            return []
+
+    class FakeMeshData:
+        pass
+
+    class FakeLayerDataLayer:
+        def __init__(self):
+            self.polygons = []
+            self.height = None
+            self.thickness = None
+
+    class FakeLayerDataBuilder:
+        last_instance = None
+
+        def __init__(self):
+            self.layers = {}
+            self.build_args = None
+            FakeLayerDataBuilder.last_instance = self
+
+        def addLayer(self, number):
+            self.layers.setdefault(number, FakeLayerDataLayer())
+
+        def getLayer(self, number):
+            return self.layers[number]
+
+        def setLayerHeight(self, number, height):
+            self.layers[number].height = height
+
+        def setLayerThickness(self, number, thickness):
+            self.layers[number].thickness = thickness
+
+        def build(self, material_color_map, line_type_brightness):
+            self.build_args = (material_color_map, line_type_brightness)
+            return {"mesh": "layer", "colors": material_color_map, "brightness": line_type_brightness}
+
+    class FakeLayerPolygon:
+        last_instance = None
+
+        def __init__(self, extruder, line_types, points, line_widths, line_thicknesses, line_feedrates):
+            self.extruder = extruder
+            self.line_types = line_types
+            self.points = points
+            self.line_widths = line_widths
+            self.line_thicknesses = line_thicknesses
+            self.line_feedrates = line_feedrates
+            self.cache_built = False
+            FakeLayerPolygon.last_instance = self
+
+        def buildCache(self):
+            self.cache_built = True
+
+    class FakeLayerDataDecorator:
+        def __init__(self):
+            self.layer_data = None
+
+        def setLayerData(self, layer_data):
+            self.layer_data = layer_data
+
+    class FakeNode:
+        last_instance = None
+
+        def __init__(self, no_setting_override = False):
+            self.no_setting_override = no_setting_override
+            self.decorators = []
+            self.mesh = None
+            self.parent = None
+            self.position = None
+            FakeNode.last_instance = self
+
+        def addDecorator(self, decorator):
+            self.decorators.append(decorator)
+
+        def setMeshData(self, mesh):
+            self.mesh = mesh
+
+        def setParent(self, parent):
+            self.parent = parent
+
+        def setPosition(self, position):
+            self.position = position
+
+    class FakeBuildPlateDecorator:
+        def __init__(self, build_plate):
+            self.build_plate = build_plate
+
+    class FakeVector:
+        def __init__(self, x, y, z):
+            self.x = x
+            self.y = y
+            self.z = z
+
+    class FakePolygonMessage:
+        def __init__(self):
+            self.extruder = 0
+            self.line_type = b"\x01\x02"
+            self.points = numpy.array([1.0, 2.0, 3.0, 4.0], dtype = numpy.float32).tobytes()
+            self.point_type = 0
+            self.line_width = numpy.array([0.4, 0.5], dtype = numpy.float32).tobytes()
+            self.line_thickness = numpy.array([0.2, 0.3], dtype = numpy.float32).tobytes()
+            self.line_feedrate = numpy.array([25.0, 26.0], dtype = numpy.float32).tobytes()
+
+    class FakeLayerMessage:
+        def __init__(self):
+            self.id = 0
+            self.height = 200.0
+            self.thickness = 200.0
+            self._polygon = FakePolygonMessage()
+
+        def repeatedMessageCount(self, name):
+            assert name == "path_segment"
+            return 1
+
+        def getRepeatedMessage(self, name, index):
+            assert name == "path_segment"
+            assert index == 0
+            return self._polygon
+
+    view = FakeView()
+    controller = FakeController(view)
+    build_volume = FakeBuildVolume()
+    application = FakeApplication(controller, build_volume)
+    job = type("JobShell", (), {})()
+    job._layers = [FakeLayerMessage()]
+    job._progress_message = FakeProgressMessage()
+    job._abort_requested = False
+    job._build_plate_number = 0
+    job._onActiveViewChanged = MagicMock()
+
+    with patch("UM.Application.Application.getInstance", return_value = application), \
+            patch("UM.Mesh.MeshData.MeshData", FakeMeshData), \
+            patch("cura.Scene.CuraSceneNode.CuraSceneNode", FakeNode), \
+            patch("cura.Scene.BuildPlateDecorator.BuildPlateDecorator", FakeBuildPlateDecorator), \
+            patch("cura.LayerDataBuilder.LayerDataBuilder", FakeLayerDataBuilder), \
+            patch("cura.LayerPolygon.LayerPolygon", FakeLayerPolygon), \
+            patch("cura.LayerDataDecorator.LayerDataDecorator", FakeLayerDataDecorator), \
+            patch("cura.Settings.ExtruderManager.ExtruderManager.getInstance", return_value = FakeManager()), \
+            patch("UM.View.GL.OpenGLContext.OpenGLContext.isLegacyOpenGL", return_value = False), \
+            patch("UM.Math.Vector.Vector", FakeVector), \
+            patch("UM.Job.Job.yieldThread"), \
+            patch("gc.collect"):
+        _cura_native_core.run_process_sliced_layers_job(job)
+
+    view.resetLayerData.assert_called_once_with()
+    controller.activeViewChanged.connect.assert_called_once_with(job._onActiveViewChanged)
+    assert job._layers is None
+    assert job._progress_message.getProgress() == 100
+    job._progress_message.show.assert_called_once_with()
+    job._progress_message.hide.assert_called_once_with()
+    assert isinstance(FakeNode.last_instance.parent, FakeBuildVolume)
+    assert isinstance(FakeNode.last_instance.position, FakeVector)
+    assert FakeNode.last_instance.position.x == -100.0
+    assert FakeNode.last_instance.position.z == 100.0
+    assert isinstance(FakeLayerPolygon.last_instance.points, numpy.ndarray)
+    assert FakeLayerPolygon.last_instance.points.shape == (2, 3)
+    assert FakeLayerPolygon.last_instance.points.dtype == numpy.float32
+    assert FakeLayerPolygon.last_instance.cache_built is True
+    material_color_map, brightness = FakeLayerDataBuilder.last_instance.build_args
+    assert material_color_map.shape == (1, 4)
+    assert brightness == 1.0
+    assert numpy.allclose(material_color_map[0], [0x11 / 255.0, 0x22 / 255.0, 0x33 / 255.0, 1.0])
+
+
+def test_native_process_sliced_layers_job_active_view_handler_is_native():
+    class FakeMessage:
+        def __init__(self, progress):
+            self._progress = progress
+            self.show = MagicMock()
+            self.hide = MagicMock()
+
+        def getProgress(self):
+            return self._progress
+
+    class FakeView:
+        def __init__(self, plugin_id):
+            self._plugin_id = plugin_id
+
+        def getPluginId(self):
+            return self._plugin_id
+
+    class FakeController:
+        def __init__(self, view):
+            self._view = view
+
+        def getActiveView(self):
+            return self._view
+
+    class FakeApplication:
+        def __init__(self, controller):
+            self._controller = controller
+
+        def getController(self):
+            return self._controller
+
+    running_job = type("JobShell", (), {})()
+    running_job.isRunning = MagicMock(return_value = True)
+    running_job._progress_message = FakeMessage(50)
+
+    with patch("UM.Application.Application.getInstance", return_value = FakeApplication(FakeController(FakeView("SimulationView")))):
+        _cura_native_core.process_sliced_layers_job_on_active_view_changed(running_job)
+
+    running_job._progress_message.show.assert_called_once_with()
+
+    hidden_job = type("JobShell", (), {})()
+    hidden_job.isRunning = MagicMock(return_value = True)
+    hidden_job._progress_message = FakeMessage(10)
+
+    with patch("UM.Application.Application.getInstance", return_value = FakeApplication(FakeController(FakeView("SolidView")))):
+        _cura_native_core.process_sliced_layers_job_on_active_view_changed(hidden_job)
+
+    hidden_job._progress_message.hide.assert_called_once_with()
 
 
 def test_native_backend_gcode_handlers_and_slice_uuid_update_native_state():

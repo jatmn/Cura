@@ -2,7 +2,6 @@
 #  Cura is released under the terms of the LGPLv3 or higher.
 
 import argparse #To run the engine in debug mode if the front-end is in debug mode.
-from cmath import isnan
 from collections import defaultdict
 import os
 from PyQt6.QtCore import QObject, QTimer, QUrl, pyqtSlot
@@ -560,39 +559,7 @@ class CuraEngineBackend(QObject, Backend):
         :param message: The protobuf message containing the print time per feature and
             material amount per extruder
         """
-
-        material_amounts = []
-        self._unused_extruders = []
-        for index in range(message.repeatedMessageCount("materialEstimates")):
-            material_use_for_tool = message.getRepeatedMessage("materialEstimates", index).material_amount
-            if isnan(material_use_for_tool):
-                material_amounts.append(0.0)
-                if self._global_container_stack.extruderList[int(index)].isEnabled:
-                    self._unused_extruders.append(index)
-            else:
-                material_amounts.append(material_use_for_tool)
-
-        if self._unused_extruders:
-            extruder_names = [self._global_container_stack.extruderList[int(idx)].definition.getName() for idx in self._unused_extruders]
-            unused_extruders = [f"<li>{extruder_name}</li>" for extruder_name in extruder_names]
-            warning_message = Message(
-                text=catalog.i18nc("@message", "<html>At least one extruder remains unused in this print:"
-                                               f"<ul><b>{"".join(unused_extruders)}</b></ul><br/>This can sometimes become a problem, "
-                                               "for example when the bed temperature is adjusted for the material present in the unused extruder. "
-                                               "It might be desirable to disable these unused extruders.</html>"),
-                title=catalog.i18nc("@message:title", "Unused Extruder(s)"),
-                message_type=Message.MessageType.WARNING
-            )
-            warning_message.addAction("disable_extruders",
-                name=catalog.i18nc("@button", "Disable unused extruder(s)"),
-                icon="",
-                description=catalog.i18nc("@label", "Automatically disable the unused extruder(s)")
-            )
-            warning_message.actionTriggered.connect(self._onMessageActionTriggered)
-            warning_message.show()
-
-        times = self._parseMessagePrintTimes(message)
-        self.printDurationMessage.emit(self._start_slice_job_build_plate, times, material_amounts)
+        _cura_native_core.handle_backend_print_time_material_estimates(self, message)
 
     def _onMessageActionTriggered(self, message: Message, message_action: str) -> None:
         if message_action == "disable_extruders":
@@ -603,28 +570,6 @@ class CuraEngineBackend(QObject, Backend):
             message.hide()
             for required_extruder in self._required_extruders:
                 CuraApplication.getInstance().getMachineManager().setExtruderEnabled(required_extruder, True)
-
-    def _parseMessagePrintTimes(self, message: Arcus.PythonMessage) -> Dict[str, float]:
-        """Called for parsing message to retrieve estimated time per feature
-
-        :param message: The protobuf message containing the print time per feature
-        """
-
-        result = {
-            "inset_0": message.time_inset_0,
-            "inset_x": message.time_inset_x,
-            "skin": message.time_skin,
-            "infill": message.time_infill,
-            "support_infill": message.time_support_infill,
-            "support_interface": message.time_support_interface,
-            "support": message.time_support,
-            "skirt": message.time_skirt,
-            "prime_tower": message.time_prime_tower,
-            "travel": message.time_travel,
-            "retract": message.time_retract,
-            "none": message.time_none
-        }
-        return result
 
     def _onBackendConnected(self) -> None:
         """Called when the back-end connects to the front-end."""
@@ -665,31 +610,11 @@ class CuraEngineBackend(QObject, Backend):
             self._onSceneChanged(source)
 
     def _startProcessSlicedLayersJob(self, build_plate_number: int) -> None:
-        self._process_layers_job = ProcessSlicedLayersJob(self._stored_optimized_layer_data[build_plate_number])
-        self._process_layers_job.setBuildPlate(build_plate_number)
-        self._process_layers_job.finished.connect(self._onProcessLayersFinished)
-        self._process_layers_job.start()
+        _cura_native_core.start_backend_process_sliced_layers_job(self, build_plate_number)
 
     def _onActiveViewChanged(self) -> None:
         """Called when the user changes the active view mode."""
-
-        view = CuraApplication.getInstance().getController().getActiveView()
-        if view:
-            active_build_plate = CuraApplication.getInstance().getMultiBuildPlateModel().activeBuildPlate
-            if view.getPluginId() == "SimulationView":
-                # If switching to layer view, we should process the layers if that hasn't been done yet.
-                self._layer_view_active = True
-                # There is data and we're not slicing at the moment
-                # if we are slicing, there is no need to re-calculate the data as it will be invalid in a moment.
-                # TODO: what build plate I am slicing
-                if (active_build_plate in self._stored_optimized_layer_data and
-                    not self._slicing and
-                    not self._process_layers_job and
-                    active_build_plate not in self._build_plates_to_be_sliced):
-
-                    self._startProcessSlicedLayersJob(active_build_plate)
-            else:
-                self._layer_view_active = False
+        _cura_native_core.backend_on_active_view_changed(self)
 
     def _onBackendQuit(self) -> None:
         """Called when the back-end self-terminates.
@@ -739,13 +664,7 @@ class CuraEngineBackend(QObject, Backend):
             self._onChanged()
 
     def _onProcessLayersFinished(self, job: ProcessSlicedLayersJob) -> None:
-        if job.getBuildPlate() in self._stored_optimized_layer_data:
-            del self._stored_optimized_layer_data[job.getBuildPlate()]
-        else:
-            Logger.log("w", "The optimized layer data was already deleted for buildplate %s", job.getBuildPlate())
-        self._process_layers_job = None
-        Logger.log("d", "See if there is more to slice(2)...")
-        self._invokeSlice()
+        _cura_native_core.backend_on_process_layers_finished(self, job)
 
     def enableTimer(self) -> None:
         """Connect slice function to timer."""

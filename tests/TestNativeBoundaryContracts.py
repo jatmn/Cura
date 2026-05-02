@@ -14,6 +14,7 @@ from cura.Native.NativeContracts import (
 from cura.Native import _convex_hull_core
 from cura.Scene.ConvexHullDecorator import ConvexHullDecorator
 from plugins.CuraEngineBackend import CuraEngineBackend as CuraEngineBackendModule
+from plugins.CuraEngineBackend import ProcessSlicedLayersJob as ProcessSlicedLayersJobModule
 from plugins.CuraEngineBackend.StartSliceJob import StartJobResult, StartSliceJob
 
 
@@ -286,6 +287,38 @@ def test_cura_engine_backend_gcode_handlers_are_native_handoffs():
     native_layer.assert_called_once_with(backend, message)
     native_prefix.assert_called_once_with(backend, message)
     native_uuid.assert_called_once_with(backend, message)
+
+
+def test_cura_engine_backend_print_estimates_and_layer_jobs_are_native_handoffs():
+    backend = type("BackendShell", (), {})()
+    message = object()
+    job = object()
+
+    with patch.object(CuraEngineBackendModule._cura_native_core, "handle_backend_print_time_material_estimates") as native_estimates, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "start_backend_process_sliced_layers_job") as native_start_layers, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_active_view_changed") as native_active_view, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_process_layers_finished") as native_layers_finished:
+        CuraEngineBackendModule.CuraEngineBackend._onPrintTimeMaterialEstimates(backend, message)
+        CuraEngineBackendModule.CuraEngineBackend._startProcessSlicedLayersJob(backend, 3)
+        CuraEngineBackendModule.CuraEngineBackend._onActiveViewChanged(backend)
+        CuraEngineBackendModule.CuraEngineBackend._onProcessLayersFinished(backend, job)
+
+    native_estimates.assert_called_once_with(backend, message)
+    native_start_layers.assert_called_once_with(backend, 3)
+    native_active_view.assert_called_once_with(backend)
+    native_layers_finished.assert_called_once_with(backend, job)
+
+
+def test_process_sliced_layers_job_is_a_native_handoff():
+    job = type("JobShell", (), {})()
+
+    with patch.object(ProcessSlicedLayersJobModule._cura_native_core, "run_process_sliced_layers_job") as native_run, \
+            patch.object(ProcessSlicedLayersJobModule._cura_native_core, "process_sliced_layers_job_on_active_view_changed") as native_active_view:
+        ProcessSlicedLayersJobModule.ProcessSlicedLayersJob._runMeasured(job)
+        ProcessSlicedLayersJobModule.ProcessSlicedLayersJob._onActiveViewChanged(job)
+
+    native_run.assert_called_once_with(job)
+    native_active_view.assert_called_once_with(job)
 
 
 def test_qt_thread_affinity_stays_out_of_native_helper_contract():
