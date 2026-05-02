@@ -9079,6 +9079,324 @@ PyObject* backend_close(PyObject*, PyObject* args)
     Py_RETURN_NONE;
 }
 
+PyObject* backend_bootstrap_engine_location(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_bootstrap_engine_location", &backend))
+    {
+        return nullptr;
+    }
+
+    PyObject* platform_class = import_attr("UM.Platform", "Platform");
+    PyObject* is_windows_result = platform_class != nullptr ? PyObject_CallMethod(platform_class, "isWindows", nullptr) : nullptr;
+    const int is_windows = is_windows_result != nullptr ? PyObject_IsTrue(is_windows_result) : -1;
+    Py_XDECREF(platform_class);
+    Py_XDECREF(is_windows_result);
+    if (is_windows < 0)
+    {
+        return nullptr;
+    }
+
+    PyObject* executable_name = PyUnicode_FromString(is_windows != 0 ? "CuraEngine.exe" : "CuraEngine");
+    if (executable_name == nullptr || PyObject_SetAttrString(backend, "_default_engine_location", executable_name) != 0)
+    {
+        Py_XDECREF(executable_name);
+        return nullptr;
+    }
+
+    PyObject* os_module = PyImport_ImportModule("os");
+    PyObject* os_path = os_module != nullptr ? PyObject_GetAttrString(os_module, "path") : nullptr;
+    PyObject* sys_module = PyImport_ImportModule("sys");
+    PyObject* sys_executable = sys_module != nullptr ? PyObject_GetAttrString(sys_module, "executable") : nullptr;
+    PyObject* executable_dir = (os_path != nullptr && sys_executable != nullptr) ? PyObject_CallMethod(os_path, "dirname", "O", sys_executable) : nullptr;
+    PyObject* resources_dir = executable_dir != nullptr ? PyObject_CallMethod(os_path, "join", "Oss", executable_dir, "..", "Resources") : nullptr;
+    PyObject* resources_dir_abs = (os_path != nullptr && resources_dir != nullptr) ? PyObject_CallMethod(os_path, "abspath", "O", resources_dir) : nullptr;
+    PyObject* executable_dir_abs = (os_path != nullptr && executable_dir != nullptr) ? PyObject_CallMethod(os_path, "abspath", "O", executable_dir) : nullptr;
+    PyObject* executable_bin_dir = executable_dir != nullptr ? PyObject_CallMethod(os_path, "join", "Os", executable_dir, "bin") : nullptr;
+    PyObject* executable_bin_dir_abs = (os_path != nullptr && executable_bin_dir != nullptr) ? PyObject_CallMethod(os_path, "abspath", "O", executable_bin_dir) : nullptr;
+    PyObject* executable_parent_dir = executable_dir != nullptr ? PyObject_CallMethod(os_path, "join", "Os", executable_dir, "..") : nullptr;
+    PyObject* executable_parent_dir_abs = (os_path != nullptr && executable_parent_dir != nullptr) ? PyObject_CallMethod(os_path, "abspath", "O", executable_parent_dir) : nullptr;
+    PyObject* cura_application_class = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* install_prefix = cura_application_class != nullptr ? PyObject_CallMethod(cura_application_class, "getInstallPrefix", nullptr) : nullptr;
+    PyObject* install_prefix_bin = (os_path != nullptr && install_prefix != nullptr) ? PyObject_CallMethod(os_path, "join", "Os", install_prefix, "bin") : nullptr;
+    PyObject* executable_abs = (os_path != nullptr && sys_executable != nullptr) ? PyObject_CallMethod(os_path, "abspath", "O", sys_executable) : nullptr;
+    PyObject* executable_abs_dir = (os_path != nullptr && executable_abs != nullptr) ? PyObject_CallMethod(os_path, "dirname", "O", executable_abs) : nullptr;
+    Py_XDECREF(cura_application_class);
+    Py_XDECREF(install_prefix);
+    Py_XDECREF(resources_dir);
+    Py_XDECREF(executable_bin_dir);
+    Py_XDECREF(executable_parent_dir);
+    Py_XDECREF(executable_abs);
+    Py_XDECREF(executable_dir);
+    Py_XDECREF(sys_executable);
+    Py_XDECREF(sys_module);
+    if (os_module == nullptr || os_path == nullptr || resources_dir_abs == nullptr || executable_dir_abs == nullptr ||
+        executable_bin_dir_abs == nullptr || executable_parent_dir_abs == nullptr || install_prefix_bin == nullptr ||
+        executable_abs_dir == nullptr)
+    {
+        Py_XDECREF(os_module);
+        Py_XDECREF(os_path);
+        Py_XDECREF(resources_dir_abs);
+        Py_XDECREF(executable_dir_abs);
+        Py_XDECREF(executable_bin_dir_abs);
+        Py_XDECREF(executable_parent_dir_abs);
+        Py_XDECREF(install_prefix_bin);
+        Py_XDECREF(executable_abs_dir);
+        Py_DECREF(executable_name);
+        return nullptr;
+    }
+
+    PyObject* search_path = PyList_New(0);
+    if (search_path == nullptr ||
+        PyList_Append(search_path, resources_dir_abs) != 0 ||
+        PyList_Append(search_path, executable_dir_abs) != 0 ||
+        PyList_Append(search_path, executable_bin_dir_abs) != 0 ||
+        PyList_Append(search_path, executable_parent_dir_abs) != 0 ||
+        PyList_Append(search_path, install_prefix_bin) != 0 ||
+        PyList_Append(search_path, executable_abs_dir) != 0)
+    {
+        Py_XDECREF(search_path);
+        Py_DECREF(os_module);
+        Py_DECREF(os_path);
+        Py_DECREF(resources_dir_abs);
+        Py_DECREF(executable_dir_abs);
+        Py_DECREF(executable_bin_dir_abs);
+        Py_DECREF(executable_parent_dir_abs);
+        Py_DECREF(install_prefix_bin);
+        Py_DECREF(executable_abs_dir);
+        Py_DECREF(executable_name);
+        return nullptr;
+    }
+
+    Py_ssize_t search_path_count = PyList_GET_SIZE(search_path);
+    for (Py_ssize_t index = 0; index < search_path_count; ++index)
+    {
+        PyObject* path_entry = PyList_GET_ITEM(search_path, index);
+        PyObject* engine_path = PyObject_CallMethod(os_path, "join", "OO", path_entry, executable_name);
+        PyObject* file_exists = engine_path != nullptr ? PyObject_CallMethod(os_path, "isfile", "O", engine_path) : nullptr;
+        const int exists = file_exists != nullptr ? PyObject_IsTrue(file_exists) : -1;
+        Py_XDECREF(file_exists);
+        if (exists < 0)
+        {
+            Py_XDECREF(engine_path);
+            Py_DECREF(search_path);
+            Py_DECREF(os_module);
+            Py_DECREF(os_path);
+            Py_DECREF(resources_dir_abs);
+            Py_DECREF(executable_dir_abs);
+            Py_DECREF(executable_bin_dir_abs);
+            Py_DECREF(executable_parent_dir_abs);
+            Py_DECREF(install_prefix_bin);
+            Py_DECREF(executable_abs_dir);
+            Py_DECREF(executable_name);
+            return nullptr;
+        }
+        if (exists != 0)
+        {
+            if (PyObject_SetAttrString(backend, "_default_engine_location", engine_path) != 0)
+            {
+                Py_DECREF(engine_path);
+                Py_DECREF(search_path);
+                Py_DECREF(os_module);
+                Py_DECREF(os_path);
+                Py_DECREF(resources_dir_abs);
+                Py_DECREF(executable_dir_abs);
+                Py_DECREF(executable_bin_dir_abs);
+                Py_DECREF(executable_parent_dir_abs);
+                Py_DECREF(install_prefix_bin);
+                Py_DECREF(executable_abs_dir);
+                Py_DECREF(executable_name);
+                return nullptr;
+            }
+            Py_DECREF(engine_path);
+            break;
+        }
+        Py_XDECREF(engine_path);
+    }
+    Py_DECREF(search_path);
+    Py_DECREF(resources_dir_abs);
+    Py_DECREF(executable_dir_abs);
+    Py_DECREF(executable_bin_dir_abs);
+    Py_DECREF(executable_parent_dir_abs);
+    Py_DECREF(install_prefix_bin);
+    Py_DECREF(executable_abs_dir);
+
+    PyObject* default_engine_location = PyObject_GetAttrString(backend, "_default_engine_location");
+    const int has_default_engine_location = default_engine_location != nullptr ? PyObject_IsTrue(default_engine_location) : -1;
+    if (default_engine_location == nullptr || has_default_engine_location < 0)
+    {
+        Py_XDECREF(default_engine_location);
+        Py_DECREF(os_module);
+        Py_DECREF(os_path);
+        Py_DECREF(executable_name);
+        return nullptr;
+    }
+
+    if (has_default_engine_location == 0)
+    {
+        PyObject* is_linux_result = import_attr("UM.Platform", "Platform");
+        PyObject* linux_state = is_linux_result != nullptr ? PyObject_CallMethod(is_linux_result, "isLinux", nullptr) : nullptr;
+        const int is_linux = linux_state != nullptr ? PyObject_IsTrue(linux_state) : -1;
+        Py_XDECREF(is_linux_result);
+        Py_XDECREF(linux_state);
+        if (is_linux < 0)
+        {
+            Py_DECREF(default_engine_location);
+            Py_DECREF(os_module);
+            Py_DECREF(os_path);
+            Py_DECREF(executable_name);
+            return nullptr;
+        }
+        if (is_linux != 0)
+        {
+            PyObject* getenv_result = PyObject_CallMethod(os_module, "getenv", "s", "PATH");
+            const int has_path = getenv_result != nullptr ? PyObject_IsTrue(getenv_result) : -1;
+            if (getenv_result == nullptr || has_path < 0)
+            {
+                Py_XDECREF(getenv_result);
+                Py_DECREF(default_engine_location);
+                Py_DECREF(os_module);
+                Py_DECREF(os_path);
+                Py_DECREF(executable_name);
+                return nullptr;
+            }
+            if (has_path == 0)
+            {
+                Py_DECREF(getenv_result);
+                Py_DECREF(default_engine_location);
+                Py_DECREF(os_module);
+                Py_DECREF(os_path);
+                Py_DECREF(executable_name);
+                PyErr_SetString(PyExc_OSError, "There is something wrong with your Linux installation.");
+                return nullptr;
+            }
+
+            PyObject* os_pathsep = PyObject_GetAttrString(os_module, "pathsep");
+            PyObject* path_dirs = os_pathsep != nullptr ? PyObject_CallMethod(getenv_result, "split", "O", os_pathsep) : nullptr;
+            Py_DECREF(getenv_result);
+            Py_XDECREF(os_pathsep);
+            if (path_dirs == nullptr)
+            {
+                Py_DECREF(default_engine_location);
+                Py_DECREF(os_module);
+                Py_DECREF(os_path);
+                Py_DECREF(executable_name);
+                return nullptr;
+            }
+
+            Py_ssize_t path_dir_count = PySequence_Size(path_dirs);
+            if (path_dir_count < 0)
+            {
+                Py_DECREF(path_dirs);
+                Py_DECREF(default_engine_location);
+                Py_DECREF(os_module);
+                Py_DECREF(os_path);
+                Py_DECREF(executable_name);
+                return nullptr;
+            }
+            for (Py_ssize_t index = 0; index < path_dir_count; ++index)
+            {
+                PyObject* path_dir = PySequence_GetItem(path_dirs, index);
+                PyObject* exec_path = path_dir != nullptr ? PyObject_CallMethod(os_path, "join", "OO", path_dir, executable_name) : nullptr;
+                PyObject* path_exists = exec_path != nullptr ? PyObject_CallMethod(os_path, "exists", "O", exec_path) : nullptr;
+                const int exists = path_exists != nullptr ? PyObject_IsTrue(path_exists) : -1;
+                Py_XDECREF(path_exists);
+                Py_XDECREF(path_dir);
+                if (exists < 0)
+                {
+                    Py_XDECREF(exec_path);
+                    Py_DECREF(path_dirs);
+                    Py_DECREF(default_engine_location);
+                    Py_DECREF(os_module);
+                    Py_DECREF(os_path);
+                    Py_DECREF(executable_name);
+                    return nullptr;
+                }
+                if (exists != 0)
+                {
+                    if (PyObject_SetAttrString(backend, "_default_engine_location", exec_path) != 0)
+                    {
+                        Py_DECREF(exec_path);
+                        Py_DECREF(path_dirs);
+                        Py_DECREF(default_engine_location);
+                        Py_DECREF(os_module);
+                        Py_DECREF(os_path);
+                        Py_DECREF(executable_name);
+                        return nullptr;
+                    }
+                    Py_DECREF(exec_path);
+                    break;
+                }
+                Py_XDECREF(exec_path);
+            }
+            Py_DECREF(path_dirs);
+
+            Py_DECREF(default_engine_location);
+            default_engine_location = PyObject_GetAttrString(backend, "_default_engine_location");
+            const int refreshed_has_location = default_engine_location != nullptr ? PyObject_IsTrue(default_engine_location) : -1;
+            if (default_engine_location == nullptr || refreshed_has_location < 0)
+            {
+                Py_XDECREF(default_engine_location);
+                Py_DECREF(os_module);
+                Py_DECREF(os_path);
+                Py_DECREF(executable_name);
+                return nullptr;
+            }
+        }
+    }
+
+    if (PyObject_IsTrue(default_engine_location) == 0)
+    {
+        Py_DECREF(default_engine_location);
+        Py_DECREF(os_module);
+        Py_DECREF(os_path);
+        Py_DECREF(executable_name);
+        PyErr_SetString(PyExc_EnvironmentError, "Could not find CuraEngine");
+        return nullptr;
+    }
+
+    if (call_logger_log("i", "Found CuraEngine at: %s", default_engine_location) != 0)
+    {
+        Py_DECREF(default_engine_location);
+        Py_DECREF(os_module);
+        Py_DECREF(os_path);
+        Py_DECREF(executable_name);
+        return nullptr;
+    }
+
+    PyObject* abs_engine_location = PyObject_CallMethod(os_path, "abspath", "O", default_engine_location);
+    if (abs_engine_location == nullptr || PyObject_SetAttrString(backend, "_default_engine_location", abs_engine_location) != 0)
+    {
+        Py_XDECREF(abs_engine_location);
+        Py_DECREF(default_engine_location);
+        Py_DECREF(os_module);
+        Py_DECREF(os_path);
+        Py_DECREF(executable_name);
+        return nullptr;
+    }
+    Py_DECREF(default_engine_location);
+
+    PyObject* cura_application_class_for_instance = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* application = cura_application_class_for_instance != nullptr ? PyObject_CallMethod(cura_application_class_for_instance, "getInstance", nullptr) : nullptr;
+    PyObject* preferences = application != nullptr ? PyObject_CallMethod(application, "getPreferences", nullptr) : nullptr;
+    PyObject* add_preference_result = (preferences != nullptr && abs_engine_location != nullptr)
+        ? PyObject_CallMethod(preferences, "addPreference", "sO", "backend/location", abs_engine_location)
+        : nullptr;
+    Py_XDECREF(cura_application_class_for_instance);
+    Py_XDECREF(application);
+    Py_XDECREF(preferences);
+    Py_DECREF(os_module);
+    Py_DECREF(os_path);
+    Py_DECREF(executable_name);
+    Py_DECREF(abs_engine_location);
+    if (add_preference_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(add_preference_result);
+    Py_RETURN_NONE;
+}
+
 PyObject* backend_get_engine_command(PyObject*, PyObject* args)
 {
     PyObject* backend = nullptr;
@@ -9181,6 +9499,560 @@ PyObject* backend_get_engine_command(PyObject*, PyObject* args)
     }
 
     return command;
+}
+
+PyObject* backend_log_line(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    PyObject* line = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:backend_log_line", &backend, &line))
+    {
+        return nullptr;
+    }
+
+    if (PyBytes_Check(line) == 0)
+    {
+        PyErr_SetString(PyExc_TypeError, "backend log line must be bytes");
+        return nullptr;
+    }
+
+    char* buffer = nullptr;
+    Py_ssize_t length = 0;
+    if (PyBytes_AsStringAndSize(line, &buffer, &length) != 0)
+    {
+        return nullptr;
+    }
+
+    PyObject* line_unicode = PyUnicode_DecodeUTF8(buffer, length, nullptr);
+    if (line_unicode == nullptr)
+    {
+        PyErr_Clear();
+        line_unicode = PyUnicode_DecodeLatin1(buffer, length, nullptr);
+        if (line_unicode == nullptr)
+        {
+            return nullptr;
+        }
+    }
+
+    PyObject* stripped_line = PyObject_CallMethod(line_unicode, "strip", nullptr);
+    Py_DECREF(line_unicode);
+    if (stripped_line == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* prefixed_line = PyUnicode_FromFormat("[Backend] %S", stripped_line);
+    Py_DECREF(stripped_line);
+    if (prefixed_line == nullptr)
+    {
+        return nullptr;
+    }
+    const int log_result = call_logger_log("d", "%s", prefixed_line);
+    Py_DECREF(prefixed_line);
+    if (log_result != 0)
+    {
+        return nullptr;
+    }
+
+    PyObject* backend_log = PyObject_GetAttrString(backend, "_backend_log");
+    PyObject* append_result = backend_log != nullptr ? PyObject_CallMethod(backend_log, "append", "O", line) : nullptr;
+    Py_XDECREF(backend_log);
+    if (append_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(append_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_flush_backend_log(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_flush_backend_log", &backend))
+    {
+        return nullptr;
+    }
+
+    PyObject* max_lines = PyObject_GetAttrString(backend, "_backend_log_max_lines");
+    const int has_max_lines = max_lines != nullptr ? PyObject_IsTrue(max_lines) : -1;
+    Py_XDECREF(max_lines);
+    if (has_max_lines < 0)
+    {
+        return nullptr;
+    }
+    if (has_max_lines == 0)
+    {
+        PyObject* empty_log = PyList_New(0);
+        if (empty_log == nullptr || PyObject_SetAttrString(backend, "_backend_log", empty_log) != 0)
+        {
+            Py_XDECREF(empty_log);
+            return nullptr;
+        }
+        Py_DECREF(empty_log);
+    }
+
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_ensure_old_process_terminated(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_ensure_old_process_terminated", &backend))
+    {
+        return nullptr;
+    }
+
+    PyObject* process = PyObject_GetAttrString(backend, "_process");
+    const int has_process = process != nullptr ? PyObject_IsTrue(process) : -1;
+    if (process == nullptr || has_process < 0)
+    {
+        Py_XDECREF(process);
+        if (has_process < 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+    if (has_process != 0)
+    {
+        PyObject* terminate_result = PyObject_CallMethod(process, "terminate", nullptr);
+        if (terminate_result == nullptr)
+        {
+            if (!PyErr_ExceptionMatches(PyExc_PermissionError))
+            {
+                Py_DECREF(process);
+                return nullptr;
+            }
+            PyErr_Clear();
+            if (call_logger_log("e", "Unable to kill running engine. Access is denied.") != 0)
+            {
+                Py_DECREF(process);
+                return nullptr;
+            }
+            Py_DECREF(process);
+            Py_RETURN_NONE;
+        }
+        Py_DECREF(terminate_result);
+
+        PyObject* wait_result = PyObject_CallMethod(process, "wait", nullptr);
+        if (wait_result == nullptr)
+        {
+            PyErr_Clear();
+            Py_DECREF(process);
+            Py_RETURN_NONE;
+        }
+        const int logged = call_logger_log("d", "Engine process is killed. Received return code %s", wait_result);
+        Py_DECREF(wait_result);
+        if (logged != 0)
+        {
+            Py_DECREF(process);
+            return nullptr;
+        }
+    }
+    Py_DECREF(process);
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_run_engine_process(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    PyObject* command_list = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:backend_run_engine_process", &backend, &command_list))
+    {
+        return nullptr;
+    }
+
+    PyObject* subprocess_module = PyImport_ImportModule("subprocess");
+    PyObject* sys_module = PyImport_ImportModule("sys");
+    if (subprocess_module == nullptr || sys_module == nullptr)
+    {
+        Py_XDECREF(subprocess_module);
+        Py_XDECREF(sys_module);
+        return nullptr;
+    }
+
+    PyObject* kwargs = PyDict_New();
+    PyObject* stdin_none = Py_NewRef(Py_None);
+    PyObject* pipe = PyObject_GetAttrString(subprocess_module, "PIPE");
+    if (kwargs == nullptr || stdin_none == nullptr || pipe == nullptr ||
+        PyDict_SetItemString(kwargs, "stdin", stdin_none) != 0 ||
+        PyDict_SetItemString(kwargs, "stdout", pipe) != 0 ||
+        PyDict_SetItemString(kwargs, "stderr", pipe) != 0)
+    {
+        Py_XDECREF(kwargs);
+        Py_XDECREF(stdin_none);
+        Py_XDECREF(pipe);
+        Py_DECREF(subprocess_module);
+        Py_DECREF(sys_module);
+        return nullptr;
+    }
+    Py_DECREF(stdin_none);
+    Py_DECREF(pipe);
+
+    PyObject* platform_name = PyObject_GetAttrString(sys_module, "platform");
+    const int is_windows = platform_name != nullptr ? PyUnicode_CompareWithASCIIString(platform_name, "win32") == 0 : 0;
+    Py_XDECREF(platform_name);
+    Py_DECREF(sys_module);
+    if (PyErr_Occurred())
+    {
+        Py_DECREF(kwargs);
+        Py_DECREF(subprocess_module);
+        return nullptr;
+    }
+
+    if (is_windows)
+    {
+        PyObject* startupinfo_type = PyObject_GetAttrString(subprocess_module, "STARTUPINFO");
+        PyObject* startupinfo = startupinfo_type != nullptr ? PyObject_CallNoArgs(startupinfo_type) : nullptr;
+        PyObject* use_show_window = PyObject_GetAttrString(subprocess_module, "STARTF_USESHOWWINDOW");
+        PyObject* sw_hide = PyObject_GetAttrString(subprocess_module, "SW_HIDE");
+        PyObject* dw_flags = startupinfo != nullptr ? PyObject_GetAttrString(startupinfo, "dwFlags") : nullptr;
+        long flags = dw_flags != nullptr ? PyLong_AsLong(dw_flags) : 0;
+        long hide_value = sw_hide != nullptr ? PyLong_AsLong(sw_hide) : 0;
+        long show_window_flag = use_show_window != nullptr ? PyLong_AsLong(use_show_window) : 0;
+        Py_XDECREF(startupinfo_type);
+        Py_XDECREF(use_show_window);
+        Py_XDECREF(sw_hide);
+        Py_XDECREF(dw_flags);
+        if (startupinfo == nullptr || PyErr_Occurred())
+        {
+            Py_XDECREF(startupinfo);
+            Py_DECREF(kwargs);
+            Py_DECREF(subprocess_module);
+            return nullptr;
+        }
+        PyObject* new_flags = PyLong_FromLong(flags | show_window_flag);
+        PyObject* new_show_window = PyLong_FromLong(hide_value);
+        if (new_flags == nullptr || new_show_window == nullptr ||
+            PyObject_SetAttrString(startupinfo, "dwFlags", new_flags) != 0 ||
+            PyObject_SetAttrString(startupinfo, "wShowWindow", new_show_window) != 0 ||
+            PyDict_SetItemString(kwargs, "startupinfo", startupinfo) != 0)
+        {
+            Py_XDECREF(new_flags);
+            Py_XDECREF(new_show_window);
+            Py_DECREF(startupinfo);
+            Py_DECREF(kwargs);
+            Py_DECREF(subprocess_module);
+            return nullptr;
+        }
+        Py_DECREF(new_flags);
+        Py_DECREF(new_show_window);
+        Py_DECREF(startupinfo);
+    }
+
+    PyObject* popen = PyObject_GetAttrString(subprocess_module, "Popen");
+    Py_DECREF(subprocess_module);
+    PyObject* empty_args = PyTuple_Pack(1, command_list);
+    PyObject* process = (popen != nullptr && empty_args != nullptr) ? PyObject_Call(popen, empty_args, kwargs) : nullptr;
+    Py_XDECREF(popen);
+    Py_XDECREF(empty_args);
+    Py_DECREF(kwargs);
+    if (process != nullptr)
+    {
+        return process;
+    }
+
+    if (PyErr_ExceptionMatches(PyExc_PermissionError))
+    {
+        PyErr_Clear();
+        if (call_logger_log("e", "Couldn't start back-end: No permission to execute process.") != 0)
+        {
+            return nullptr;
+        }
+    }
+    else if (PyErr_ExceptionMatches(PyExc_FileNotFoundError))
+    {
+        PyErr_Clear();
+        PyObject* first_command = PySequence_GetItem(command_list, 0);
+        if (first_command == nullptr || call_logger_log("e", "Unable to find backend executable: %s", first_command) != 0)
+        {
+            Py_XDECREF(first_command);
+            return nullptr;
+        }
+        Py_DECREF(first_command);
+    }
+    else if (PyErr_ExceptionMatches(PyExc_BlockingIOError))
+    {
+        PyErr_Clear();
+        if (call_logger_log("e", "Couldn't start back-end: Resource is temporarily unavailable") != 0)
+        {
+            return nullptr;
+        }
+    }
+    else if (PyErr_ExceptionMatches(PyExc_OSError))
+    {
+        PyObject *exc_type = nullptr, *exc_value = nullptr, *exc_tb = nullptr;
+        PyErr_Fetch(&exc_type, &exc_value, &exc_tb);
+        PyErr_NormalizeException(&exc_type, &exc_value, &exc_tb);
+        if (exc_value == nullptr || call_logger_log("e", "Couldn't start back-end: Operating system is blocking it (antivirus?): %s", exc_value) != 0)
+        {
+            Py_XDECREF(exc_type);
+            Py_XDECREF(exc_value);
+            Py_XDECREF(exc_tb);
+            return nullptr;
+        }
+        Py_XDECREF(exc_type);
+        Py_XDECREF(exc_value);
+        Py_XDECREF(exc_tb);
+    }
+    else
+    {
+        return nullptr;
+    }
+
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_store_output_log_thread(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    PyObject* handle = nullptr;
+    PyObject* emit_quit_object = nullptr;
+    if (!PyArg_ParseTuple(args, "OOO:backend_store_output_log_thread", &backend, &handle, &emit_quit_object))
+    {
+        return nullptr;
+    }
+
+    const int emit_quit = PyObject_IsTrue(emit_quit_object);
+    if (emit_quit < 0)
+    {
+        return nullptr;
+    }
+
+    while (true)
+    {
+        PyObject* line = PyObject_CallMethod(handle, "readline", nullptr);
+        if (line == nullptr)
+        {
+            PyErr_Clear();
+            if (call_logger_log("w", emit_quit != 0 ? "Exception handling stdout log from backend." : "Exception handling stderr log from backend.") != 0)
+            {
+                return nullptr;
+            }
+            continue;
+        }
+
+        const int is_empty = (PyBytes_Check(line) != 0) ? (PyBytes_GET_SIZE(line) == 0) : 0;
+        if (is_empty)
+        {
+            if (emit_quit != 0)
+            {
+                PyObject* backend_quit = PyObject_GetAttrString(backend, "backendQuit");
+                PyObject* emit_result = backend_quit != nullptr ? PyObject_CallMethod(backend_quit, "emit", nullptr) : nullptr;
+                Py_XDECREF(backend_quit);
+                if (emit_result == nullptr)
+                {
+                    Py_DECREF(line);
+                    return nullptr;
+                }
+                Py_DECREF(emit_result);
+            }
+            Py_DECREF(line);
+            break;
+        }
+
+        PyObject* log_result = PyObject_CallMethod(backend, "_backendLog", "O", line);
+        Py_DECREF(line);
+        if (log_result == nullptr)
+        {
+            return nullptr;
+        }
+        Py_DECREF(log_result);
+    }
+
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_begin_log_threads(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_begin_log_threads", &backend))
+    {
+        return nullptr;
+    }
+
+    PyObject* command = PyObject_CallMethod(backend, "getEngineCommand", nullptr);
+    PyObject* command_text = command != nullptr ? PyObject_Str(command) : nullptr;
+    PyObject* log_line = command_text != nullptr ? PyUnicode_FromFormat("Calling engine with: %S\n", command_text) : nullptr;
+    PyObject* log_line_bytes = log_line != nullptr ? PyUnicode_AsUTF8String(log_line) : nullptr;
+    PyObject* log_result = log_line_bytes != nullptr ? PyObject_CallMethod(backend, "_backendLog", "O", log_line_bytes) : nullptr;
+    Py_XDECREF(command);
+    Py_XDECREF(command_text);
+    Py_XDECREF(log_line);
+    Py_XDECREF(log_line_bytes);
+    if (log_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(log_result);
+
+    PyObject* process = PyObject_GetAttrString(backend, "_process");
+    PyObject* stdout_handle = process != nullptr ? PyObject_GetAttrString(process, "stdout") : nullptr;
+    PyObject* stderr_handle = process != nullptr ? PyObject_GetAttrString(process, "stderr") : nullptr;
+    Py_XDECREF(process);
+    if (stdout_handle == nullptr || stderr_handle == nullptr)
+    {
+        Py_XDECREF(stdout_handle);
+        Py_XDECREF(stderr_handle);
+        return nullptr;
+    }
+
+    PyObject* threading_module = PyImport_ImportModule("threading");
+    PyObject* thread_type = threading_module != nullptr ? PyObject_GetAttrString(threading_module, "Thread") : nullptr;
+    Py_DECREF(threading_module);
+    if (thread_type == nullptr)
+    {
+        Py_DECREF(stdout_handle);
+        Py_DECREF(stderr_handle);
+        return nullptr;
+    }
+
+    PyObject* stdout_target = PyObject_GetAttrString(backend, "_storeOutputToLogThread");
+    PyObject* stdout_args = PyTuple_Pack(1, stdout_handle);
+    PyObject* stdout_kwargs = Py_BuildValue("{s:O,s:O}", "target", stdout_target, "args", stdout_args);
+    PyObject* stdout_ctor_args = PyTuple_New(0);
+    PyObject* stdout_thread = (stdout_kwargs != nullptr && stdout_ctor_args != nullptr) ? PyObject_Call(thread_type, stdout_ctor_args, stdout_kwargs) : nullptr;
+    Py_XDECREF(stdout_target);
+    Py_XDECREF(stdout_args);
+    Py_XDECREF(stdout_kwargs);
+    Py_XDECREF(stdout_ctor_args);
+    if (stdout_thread == nullptr)
+    {
+        Py_DECREF(thread_type);
+        Py_DECREF(stdout_handle);
+        Py_DECREF(stderr_handle);
+        return nullptr;
+    }
+    if (PyObject_SetAttrString(stdout_thread, "daemon", Py_True) != 0)
+    {
+        Py_DECREF(stdout_thread);
+        Py_DECREF(thread_type);
+        Py_DECREF(stdout_handle);
+        Py_DECREF(stderr_handle);
+        return nullptr;
+    }
+    PyObject* stdout_start = PyObject_CallMethod(stdout_thread, "start", nullptr);
+    Py_DECREF(stdout_thread);
+    if (stdout_start == nullptr)
+    {
+        Py_DECREF(thread_type);
+        Py_DECREF(stdout_handle);
+        Py_DECREF(stderr_handle);
+        return nullptr;
+    }
+    Py_DECREF(stdout_start);
+
+    PyObject* stderr_target = PyObject_GetAttrString(backend, "_storeStderrToLogThread");
+    PyObject* stderr_args = PyTuple_Pack(1, stderr_handle);
+    PyObject* stderr_kwargs = Py_BuildValue("{s:O,s:O}", "target", stderr_target, "args", stderr_args);
+    PyObject* stderr_ctor_args = PyTuple_New(0);
+    PyObject* stderr_thread = (stderr_kwargs != nullptr && stderr_ctor_args != nullptr) ? PyObject_Call(thread_type, stderr_ctor_args, stderr_kwargs) : nullptr;
+    Py_XDECREF(stderr_target);
+    Py_XDECREF(stderr_args);
+    Py_XDECREF(stderr_kwargs);
+    Py_XDECREF(stderr_ctor_args);
+    Py_DECREF(thread_type);
+    Py_DECREF(stdout_handle);
+    Py_DECREF(stderr_handle);
+    if (stderr_thread == nullptr)
+    {
+        return nullptr;
+    }
+    if (PyObject_SetAttrString(stderr_thread, "daemon", Py_True) != 0)
+    {
+        Py_DECREF(stderr_thread);
+        return nullptr;
+    }
+    PyObject* stderr_start = PyObject_CallMethod(stderr_thread, "start", nullptr);
+    Py_DECREF(stderr_thread);
+    if (stderr_start == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(stderr_start);
+
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_start_engine(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_start_engine", &backend))
+    {
+        return nullptr;
+    }
+
+    PyObject* command = PyObject_CallMethod(backend, "getEngineCommand", nullptr);
+    const int has_command = command != nullptr ? PyObject_IsTrue(command) : -1;
+    if (command == nullptr || has_command < 0)
+    {
+        Py_XDECREF(command);
+        return nullptr;
+    }
+    if (has_command == 0)
+    {
+        Py_DECREF(command);
+        PyObject* create_socket_result = PyObject_CallMethod(backend, "_createSocket", nullptr);
+        if (create_socket_result == nullptr)
+        {
+            return nullptr;
+        }
+        Py_DECREF(create_socket_result);
+        Py_RETURN_NONE;
+    }
+
+    PyObject* flush_result = PyObject_CallMethod(backend, "_flushBackendLog", nullptr);
+    if (flush_result == nullptr)
+    {
+        Py_DECREF(command);
+        return nullptr;
+    }
+    Py_DECREF(flush_result);
+
+    PyObject* terminate_old_result = PyObject_CallMethod(backend, "_ensureOldProcessIsTerminated", nullptr);
+    if (terminate_old_result == nullptr)
+    {
+        Py_DECREF(command);
+        return nullptr;
+    }
+    Py_DECREF(terminate_old_result);
+
+    PyObject* process = PyObject_CallMethod(backend, "_runEngineProcess", "O", command);
+    if (process == nullptr)
+    {
+        Py_DECREF(command);
+        return nullptr;
+    }
+    if (process == Py_None)
+    {
+        Py_DECREF(process);
+        Py_DECREF(command);
+        Py_RETURN_NONE;
+    }
+    if (PyObject_SetAttrString(backend, "_process", process) != 0)
+    {
+        Py_DECREF(process);
+        Py_DECREF(command);
+        return nullptr;
+    }
+    Py_DECREF(process);
+
+    PyObject* first_command = PySequence_GetItem(command, 0);
+    const int started_log = first_command != nullptr ? call_logger_log("i", "Started engine process: %s", first_command) : -1;
+    Py_XDECREF(first_command);
+    Py_DECREF(command);
+    if (started_log != 0)
+    {
+        return nullptr;
+    }
+
+    PyObject* begin_threads_result = PyObject_CallMethod(backend, "_beginThreads", nullptr);
+    if (begin_threads_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(begin_threads_result);
+    Py_RETURN_NONE;
 }
 
 PyObject* backend_start_plugins(PyObject*, PyObject* args)
@@ -14433,6 +15305,679 @@ PyObject* start_network_discovery_now(PyObject*, PyObject* args)
     Py_RETURN_TRUE;
 }
 
+PyObject* local_cluster_output_device_manager_get_stored_manual_addresses_impl(PyObject* manager)
+{
+    PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* application = app_class != nullptr ? PyObject_CallMethod(app_class, "getInstance", nullptr) : nullptr;
+    PyObject* preferences = application != nullptr ? PyObject_CallMethod(application, "getPreferences", nullptr) : nullptr;
+    PyObject* key = PyObject_GetAttrString(manager, "MANUAL_DEVICES_PREFERENCE_KEY");
+    PyObject* empty_text = PyUnicode_FromString("");
+    PyObject* add_preference_result = (preferences != nullptr && key != nullptr && empty_text != nullptr)
+        ? PyObject_CallMethod(preferences, "addPreference", "OO", key, empty_text)
+        : nullptr;
+    PyObject* manual_instances = (preferences != nullptr && key != nullptr)
+        ? PyObject_CallMethod(preferences, "getValue", "O", key)
+        : nullptr;
+    PyObject* split_result = manual_instances != nullptr ? PyObject_CallMethod(manual_instances, "split", "s", ",") : nullptr;
+    Py_XDECREF(app_class);
+    Py_XDECREF(application);
+    Py_XDECREF(preferences);
+    Py_XDECREF(key);
+    Py_XDECREF(empty_text);
+    Py_XDECREF(add_preference_result);
+    Py_XDECREF(manual_instances);
+    return split_result;
+}
+
+PyObject* local_cluster_output_device_manager_get_printer_type_identifiers_impl()
+{
+    PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* application = app_class != nullptr ? PyObject_CallMethod(app_class, "getInstance", nullptr) : nullptr;
+    PyObject* container_registry = application != nullptr ? PyObject_CallMethod(application, "getContainerRegistry", nullptr) : nullptr;
+    Py_XDECREF(app_class);
+    Py_XDECREF(application);
+    if (container_registry == nullptr)
+    {
+        Py_XDECREF(container_registry);
+        return nullptr;
+    }
+
+    PyObject* find_method = PyObject_GetAttrString(container_registry, "findContainersMetadata");
+    PyObject* call_args = PyTuple_New(0);
+    PyObject* call_kwargs = Py_BuildValue("{s:s,s:s}", "type", "machine", "manufacturer", "Ultimaker B.V.");
+    PyObject* ultimaker_machines = (find_method != nullptr && call_args != nullptr && call_kwargs != nullptr)
+        ? PyObject_Call(find_method, call_args, call_kwargs)
+        : nullptr;
+    Py_XDECREF(find_method);
+    Py_XDECREF(call_args);
+    Py_XDECREF(call_kwargs);
+    Py_DECREF(container_registry);
+    if (ultimaker_machines == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* machine_sequence = PySequence_Fast(ultimaker_machines, "Ultimaker machine metadata must be a sequence");
+    Py_DECREF(ultimaker_machines);
+    if (machine_sequence == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* found_machine_type_identifiers = PyDict_New();
+    if (found_machine_type_identifiers == nullptr)
+    {
+        Py_DECREF(machine_sequence);
+        return nullptr;
+    }
+
+    const Py_ssize_t machine_count = PySequence_Fast_GET_SIZE(machine_sequence);
+    for (Py_ssize_t index = 0; index < machine_count; ++index)
+    {
+        PyObject* machine = PySequence_Fast_GET_ITEM(machine_sequence, index);
+        PyObject* machine_type = PyObject_CallMethod(machine, "get", "sO", "id", Py_None);
+        PyObject* machine_bom_numbers = PyObject_CallMethod(machine, "get", "sO", "bom_numbers", Py_None);
+        const int has_machine_type = machine_type != nullptr ? PyObject_IsTrue(machine_type) : -1;
+        const int has_bom_numbers = machine_bom_numbers != nullptr ? PyObject_IsTrue(machine_bom_numbers) : -1;
+        if (machine_type == nullptr || machine_bom_numbers == nullptr || has_machine_type < 0 || has_bom_numbers < 0)
+        {
+            Py_XDECREF(machine_type);
+            Py_XDECREF(machine_bom_numbers);
+            Py_DECREF(found_machine_type_identifiers);
+            Py_DECREF(machine_sequence);
+            return nullptr;
+        }
+        if (has_machine_type != 0 && has_bom_numbers != 0)
+        {
+            PyObject* bom_sequence = PySequence_Fast(machine_bom_numbers, "bom_numbers must be a sequence");
+            if (bom_sequence == nullptr)
+            {
+                Py_DECREF(machine_type);
+                Py_DECREF(machine_bom_numbers);
+                Py_DECREF(found_machine_type_identifiers);
+                Py_DECREF(machine_sequence);
+                return nullptr;
+            }
+            const Py_ssize_t bom_count = PySequence_Fast_GET_SIZE(bom_sequence);
+            for (Py_ssize_t bom_index = 0; bom_index < bom_count; ++bom_index)
+            {
+                PyObject* bom_number = PySequence_Fast_GET_ITEM(bom_sequence, bom_index);
+                PyObject* bom_text = PyObject_Str(bom_number);
+                if (bom_text == nullptr || PyDict_SetItem(found_machine_type_identifiers, bom_text, machine_type) != 0)
+                {
+                    Py_XDECREF(bom_text);
+                    Py_DECREF(bom_sequence);
+                    Py_DECREF(machine_type);
+                    Py_DECREF(machine_bom_numbers);
+                    Py_DECREF(found_machine_type_identifiers);
+                    Py_DECREF(machine_sequence);
+                    return nullptr;
+                }
+                Py_DECREF(bom_text);
+            }
+            Py_DECREF(bom_sequence);
+        }
+        Py_DECREF(machine_type);
+        Py_DECREF(machine_bom_numbers);
+    }
+    Py_DECREF(machine_sequence);
+    return found_machine_type_identifiers;
+}
+
+int local_cluster_output_device_manager_on_device_discovered_impl(PyObject* manager, PyObject* key, PyObject* address, PyObject* properties)
+{
+    PyObject* machine_key = PyBytes_FromString("machine");
+    PyObject* empty_bytes = PyBytes_FromString("");
+    PyObject* machine_identifier = (properties != nullptr && machine_key != nullptr && empty_bytes != nullptr)
+        ? PyObject_CallMethod(properties, "get", "OO", machine_key, empty_bytes)
+        : nullptr;
+    PyObject* machine_identifier_text = machine_identifier != nullptr ? PyObject_CallMethod(machine_identifier, "decode", "s", "utf-8") : nullptr;
+    PyObject* printer_type_identifiers = local_cluster_output_device_manager_get_printer_type_identifiers_impl();
+    PyObject* printer_type_key = PyBytes_FromString("printer_type");
+    PyObject* unknown_printer_type = PyBytes_FromString("Unknown");
+    if (machine_key == nullptr || empty_bytes == nullptr || machine_identifier == nullptr || machine_identifier_text == nullptr ||
+        printer_type_identifiers == nullptr || printer_type_key == nullptr || unknown_printer_type == nullptr ||
+        PyDict_SetItem(properties, printer_type_key, unknown_printer_type) != 0)
+    {
+        Py_XDECREF(machine_key);
+        Py_XDECREF(empty_bytes);
+        Py_XDECREF(machine_identifier);
+        Py_XDECREF(machine_identifier_text);
+        Py_XDECREF(printer_type_identifiers);
+        Py_XDECREF(printer_type_key);
+        Py_XDECREF(unknown_printer_type);
+        return -1;
+    }
+    Py_DECREF(machine_key);
+    Py_DECREF(empty_bytes);
+    Py_DECREF(machine_identifier);
+    Py_DECREF(unknown_printer_type);
+
+    PyObject* printer_type_items = PyMapping_Items(printer_type_identifiers);
+    Py_DECREF(printer_type_identifiers);
+    if (printer_type_items == nullptr)
+    {
+        Py_DECREF(machine_identifier_text);
+        Py_DECREF(printer_type_key);
+        return -1;
+    }
+    PyObject* printer_type_sequence = PySequence_Fast(printer_type_items, "printer type identifiers must be a sequence");
+    Py_DECREF(printer_type_items);
+    if (printer_type_sequence == nullptr)
+    {
+        Py_DECREF(machine_identifier_text);
+        Py_DECREF(printer_type_key);
+        return -1;
+    }
+
+    const Py_ssize_t item_count = PySequence_Fast_GET_SIZE(printer_type_sequence);
+    for (Py_ssize_t index = 0; index < item_count; ++index)
+    {
+        PyObject* item = PySequence_Fast_GET_ITEM(printer_type_sequence, index);
+        PyObject* bom = PySequence_GetItem(item, 0);
+        PyObject* printer_type = PySequence_GetItem(item, 1);
+        PyObject* match_result = (machine_identifier_text != nullptr && bom != nullptr)
+            ? PyObject_CallMethod(machine_identifier_text, "startswith", "O", bom)
+            : nullptr;
+        int startswith = -1;
+        if (match_result != nullptr)
+        {
+            startswith = PyObject_IsTrue(match_result);
+        }
+        Py_XDECREF(match_result);
+        if (bom == nullptr || printer_type == nullptr || startswith < 0)
+        {
+            Py_XDECREF(bom);
+            Py_XDECREF(printer_type);
+            Py_DECREF(printer_type_sequence);
+            Py_DECREF(machine_identifier_text);
+            Py_DECREF(printer_type_key);
+            return -1;
+        }
+        if (startswith != 0)
+        {
+            PyObject* printer_type_bytes = PyObject_CallMethod(printer_type, "encode", "s", "utf8");
+            if (printer_type_bytes == nullptr || PyDict_SetItem(properties, printer_type_key, printer_type_bytes) != 0)
+            {
+                Py_XDECREF(printer_type_bytes);
+                Py_DECREF(bom);
+                Py_DECREF(printer_type);
+                Py_DECREF(printer_type_sequence);
+                Py_DECREF(machine_identifier_text);
+                Py_DECREF(printer_type_key);
+                return -1;
+            }
+            Py_DECREF(printer_type_bytes);
+            Py_DECREF(bom);
+            Py_DECREF(printer_type);
+            break;
+        }
+        Py_DECREF(bom);
+        Py_DECREF(printer_type);
+    }
+    Py_DECREF(printer_type_sequence);
+    Py_DECREF(machine_identifier_text);
+    Py_DECREF(printer_type_key);
+
+    PyObject* local_cluster_output_device_class = import_attr("plugins.UM3NetworkPrinting.src.Network.LocalClusterOutputDeviceManager", "LocalClusterOutputDevice");
+    PyObject* device = local_cluster_output_device_class != nullptr
+        ? PyObject_CallFunctionObjArgs(local_cluster_output_device_class, key, address, properties, nullptr)
+        : nullptr;
+    Py_XDECREF(local_cluster_output_device_class);
+    if (device == nullptr)
+    {
+        return -1;
+    }
+
+    PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* application = app_class != nullptr ? PyObject_CallMethod(app_class, "getInstance", nullptr) : nullptr;
+    PyObject* discovered_printers_model = application != nullptr ? PyObject_CallMethod(application, "getDiscoveredPrintersModel", nullptr) : nullptr;
+    PyObject* discovered_by_address = discovered_printers_model != nullptr ? PyObject_GetAttrString(discovered_printers_model, "discoveredPrintersByAddress") : nullptr;
+    const int has_address = (discovered_by_address != nullptr) ? PySequence_Contains(discovered_by_address, address) : -1;
+    Py_XDECREF(app_class);
+    Py_XDECREF(application);
+    Py_XDECREF(discovered_by_address);
+    if (discovered_printers_model == nullptr || has_address < 0)
+    {
+        Py_XDECREF(discovered_printers_model);
+        Py_DECREF(device);
+        return -1;
+    }
+
+    PyObject* device_name = PyObject_CallMethod(device, "getName", nullptr);
+    PyObject* device_printer_type = PyObject_GetAttrString(device, "printerType");
+    if (device_name == nullptr || device_printer_type == nullptr)
+    {
+        Py_XDECREF(device_name);
+        Py_XDECREF(device_printer_type);
+        Py_DECREF(discovered_printers_model);
+        Py_DECREF(device);
+        return -1;
+    }
+
+    PyObject* model_result = nullptr;
+    if (has_address != 0)
+    {
+        model_result = PyObject_CallMethod(discovered_printers_model, "updateDiscoveredPrinter", "OOO", address, device_name, device_printer_type);
+    }
+    else
+    {
+        PyObject* device_id = PyObject_CallMethod(device, "getId", nullptr);
+        PyObject* create_callback = PyObject_GetAttrString(manager, "_createMachineFromDiscoveredDevice");
+        if (device_id == nullptr || create_callback == nullptr)
+        {
+            Py_XDECREF(device_id);
+            Py_XDECREF(create_callback);
+            Py_DECREF(device_name);
+            Py_DECREF(device_printer_type);
+            Py_DECREF(discovered_printers_model);
+            Py_DECREF(device);
+            return -1;
+        }
+        model_result = PyObject_CallMethod(
+            discovered_printers_model,
+            "addDiscoveredPrinter",
+            "OOOOOO",
+            address,
+            device_id,
+            device_name,
+            create_callback,
+            device_printer_type,
+            device);
+        Py_DECREF(device_id);
+        Py_DECREF(create_callback);
+    }
+    Py_DECREF(device_name);
+    Py_DECREF(device_printer_type);
+    Py_DECREF(discovered_printers_model);
+    if (model_result == nullptr)
+    {
+        Py_DECREF(device);
+        return -1;
+    }
+    Py_DECREF(model_result);
+
+    PyObject* discovered_devices = PyObject_GetAttrString(manager, "_discovered_devices");
+    PyObject* device_id = PyObject_CallMethod(device, "getId", nullptr);
+    if (discovered_devices == nullptr || device_id == nullptr || PyObject_SetItem(discovered_devices, device_id, device) != 0)
+    {
+        Py_XDECREF(discovered_devices);
+        Py_XDECREF(device_id);
+        Py_DECREF(device);
+        return -1;
+    }
+    Py_DECREF(discovered_devices);
+    Py_DECREF(device_id);
+
+    PyObject* discovered_devices_changed = PyObject_GetAttrString(manager, "discoveredDevicesChanged");
+    PyObject* emit_result = discovered_devices_changed != nullptr ? PyObject_CallMethod(discovered_devices_changed, "emit", nullptr) : nullptr;
+    Py_XDECREF(discovered_devices_changed);
+    if (emit_result == nullptr)
+    {
+        Py_DECREF(device);
+        return -1;
+    }
+    Py_DECREF(emit_result);
+
+    PyObject* connect_result = PyObject_CallMethod(manager, "_connectToActiveMachine", nullptr);
+    Py_DECREF(device);
+    if (connect_result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(connect_result);
+    return 0;
+}
+
+PyObject* local_cluster_output_device_manager_get_stored_manual_addresses(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    if (!PyArg_ParseTuple(args, "O:local_cluster_output_device_manager_get_stored_manual_addresses", &manager))
+    {
+        return nullptr;
+    }
+    return local_cluster_output_device_manager_get_stored_manual_addresses_impl(manager);
+}
+
+PyObject* local_cluster_output_device_manager_store_manual_address(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    PyObject* address = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:local_cluster_output_device_manager_store_manual_address", &manager, &address))
+    {
+        return nullptr;
+    }
+
+    PyObject* stored_addresses = local_cluster_output_device_manager_get_stored_manual_addresses_impl(manager);
+    if (stored_addresses == nullptr)
+    {
+        return nullptr;
+    }
+    const int has_address = PySequence_Contains(stored_addresses, address);
+    if (has_address < 0)
+    {
+        Py_DECREF(stored_addresses);
+        return nullptr;
+    }
+    if (has_address != 0)
+    {
+        Py_DECREF(stored_addresses);
+        Py_RETURN_NONE;
+    }
+    if (PyList_Append(stored_addresses, address) != 0)
+    {
+        Py_DECREF(stored_addresses);
+        return nullptr;
+    }
+
+    PyObject* delimiter = PyUnicode_FromString(",");
+    PyObject* joined_value = delimiter != nullptr ? PyUnicode_Join(delimiter, stored_addresses) : nullptr;
+    Py_DECREF(stored_addresses);
+    Py_XDECREF(delimiter);
+    if (joined_value == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* application = app_class != nullptr ? PyObject_CallMethod(app_class, "getInstance", nullptr) : nullptr;
+    PyObject* preferences = application != nullptr ? PyObject_CallMethod(application, "getPreferences", nullptr) : nullptr;
+    PyObject* key = PyObject_GetAttrString(manager, "MANUAL_DEVICES_PREFERENCE_KEY");
+    PyObject* set_result = (preferences != nullptr && key != nullptr) ? PyObject_CallMethod(preferences, "setValue", "OO", key, joined_value) : nullptr;
+    Py_XDECREF(app_class);
+    Py_XDECREF(application);
+    Py_XDECREF(preferences);
+    Py_XDECREF(key);
+    Py_DECREF(joined_value);
+    if (set_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(set_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* local_cluster_output_device_manager_remove_stored_manual_address(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    PyObject* address = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:local_cluster_output_device_manager_remove_stored_manual_address", &manager, &address))
+    {
+        return nullptr;
+    }
+
+    PyObject* stored_addresses = local_cluster_output_device_manager_get_stored_manual_addresses_impl(manager);
+    if (stored_addresses == nullptr)
+    {
+        return nullptr;
+    }
+
+    Py_ssize_t remove_index = -1;
+    const Py_ssize_t address_count = PySequence_Size(stored_addresses);
+    if (address_count < 0)
+    {
+        Py_DECREF(stored_addresses);
+        return nullptr;
+    }
+    for (Py_ssize_t index = 0; index < address_count; ++index)
+    {
+        PyObject* current = PySequence_GetItem(stored_addresses, index);
+        const int matches = current != nullptr ? PyObject_RichCompareBool(current, address, Py_EQ) : -1;
+        Py_XDECREF(current);
+        if (matches < 0)
+        {
+            Py_DECREF(stored_addresses);
+            return nullptr;
+        }
+        if (matches != 0)
+        {
+            remove_index = index;
+            break;
+        }
+    }
+
+    if (remove_index < 0)
+    {
+        Py_DECREF(stored_addresses);
+        if (call_logger_log("w", "Could not remove address from stored_addresses, it was not there") != 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+    if (PySequence_DelItem(stored_addresses, remove_index) != 0)
+    {
+        Py_DECREF(stored_addresses);
+        return nullptr;
+    }
+
+    PyObject* delimiter = PyUnicode_FromString(",");
+    PyObject* joined_value = delimiter != nullptr ? PyUnicode_Join(delimiter, stored_addresses) : nullptr;
+    Py_DECREF(stored_addresses);
+    Py_XDECREF(delimiter);
+    if (joined_value == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* application = app_class != nullptr ? PyObject_CallMethod(app_class, "getInstance", nullptr) : nullptr;
+    PyObject* preferences = application != nullptr ? PyObject_CallMethod(application, "getPreferences", nullptr) : nullptr;
+    PyObject* key = PyObject_GetAttrString(manager, "MANUAL_DEVICES_PREFERENCE_KEY");
+    PyObject* set_result = (preferences != nullptr && key != nullptr) ? PyObject_CallMethod(preferences, "setValue", "OO", key, joined_value) : nullptr;
+    Py_XDECREF(app_class);
+    Py_XDECREF(application);
+    Py_XDECREF(preferences);
+    Py_XDECREF(key);
+    Py_DECREF(joined_value);
+    if (set_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(set_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* local_cluster_output_device_manager_get_printer_type_identifiers(PyObject*, PyObject* args)
+{
+    if (!PyArg_ParseTuple(args, ":local_cluster_output_device_manager_get_printer_type_identifiers"))
+    {
+        return nullptr;
+    }
+    return local_cluster_output_device_manager_get_printer_type_identifiers_impl();
+}
+
+PyObject* local_cluster_output_device_manager_on_device_discovered(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    PyObject* key = nullptr;
+    PyObject* address = nullptr;
+    PyObject* properties = nullptr;
+    if (!PyArg_ParseTuple(args, "OOOO:local_cluster_output_device_manager_on_device_discovered", &manager, &key, &address, &properties))
+    {
+        return nullptr;
+    }
+    if (local_cluster_output_device_manager_on_device_discovered_impl(manager, key, address, properties) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* local_cluster_output_device_manager_on_discovered_device_removed(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    PyObject* device_id = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:local_cluster_output_device_manager_on_discovered_device_removed", &manager, &device_id))
+    {
+        return nullptr;
+    }
+
+    PyObject* discovered_devices = PyObject_GetAttrString(manager, "_discovered_devices");
+    PyObject* device = discovered_devices != nullptr ? PyObject_CallMethod(discovered_devices, "pop", "OO", device_id, Py_None) : nullptr;
+    Py_XDECREF(discovered_devices);
+    if (device == nullptr)
+    {
+        return nullptr;
+    }
+    if (device == Py_None)
+    {
+        Py_DECREF(device);
+        Py_RETURN_NONE;
+    }
+
+    PyObject* close_result = PyObject_CallMethod(device, "close", nullptr);
+    PyObject* device_address = PyObject_GetAttrString(device, "address");
+    Py_DECREF(device);
+    if (close_result == nullptr || device_address == nullptr)
+    {
+        Py_XDECREF(close_result);
+        Py_XDECREF(device_address);
+        return nullptr;
+    }
+    Py_DECREF(close_result);
+
+    PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* application = app_class != nullptr ? PyObject_CallMethod(app_class, "getInstance", nullptr) : nullptr;
+    PyObject* discovered_printers_model = application != nullptr ? PyObject_CallMethod(application, "getDiscoveredPrintersModel", nullptr) : nullptr;
+    PyObject* remove_result = discovered_printers_model != nullptr ? PyObject_CallMethod(discovered_printers_model, "removeDiscoveredPrinter", "O", device_address) : nullptr;
+    Py_XDECREF(app_class);
+    Py_XDECREF(application);
+    Py_XDECREF(discovered_printers_model);
+    Py_DECREF(device_address);
+    if (remove_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(remove_result);
+
+    PyObject* discovered_devices_changed = PyObject_GetAttrString(manager, "discoveredDevicesChanged");
+    PyObject* emit_result = discovered_devices_changed != nullptr ? PyObject_CallMethod(discovered_devices_changed, "emit", nullptr) : nullptr;
+    Py_XDECREF(discovered_devices_changed);
+    if (emit_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(emit_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* local_cluster_output_device_manager_on_check_manual_device_response(PyObject*, PyObject* args)
+{
+    PyObject* manager = nullptr;
+    PyObject* address = nullptr;
+    PyObject* status = nullptr;
+    PyObject* callback = Py_None;
+    if (!PyArg_ParseTuple(args, "OOO|O:local_cluster_output_device_manager_on_check_manual_device_response", &manager, &address, &status, &callback))
+    {
+        return nullptr;
+    }
+
+    PyObject* properties = PyDict_New();
+    PyObject* name_key = PyBytes_FromString("name");
+    PyObject* address_key = PyBytes_FromString("address");
+    PyObject* machine_key = PyBytes_FromString("machine");
+    PyObject* manual_key = PyBytes_FromString("manual");
+    PyObject* firmware_key = PyBytes_FromString("firmware_version");
+    PyObject* cluster_size_key = PyBytes_FromString("cluster_size");
+    PyObject* manual_true = PyBytes_FromString("true");
+    PyObject* cluster_size_one = PyBytes_FromString("1");
+    PyObject* status_name = PyObject_GetAttrString(status, "name");
+    PyObject* status_name_bytes = status_name != nullptr ? PyObject_CallMethod(status_name, "encode", "s", "utf-8") : nullptr;
+    PyObject* address_bytes = address != nullptr ? PyObject_CallMethod(address, "encode", "s", "utf-8") : nullptr;
+    PyObject* hardware = PyObject_GetAttrString(status, "hardware");
+    PyObject* empty_type_id = PyUnicode_FromString("");
+    PyObject* type_id = (hardware != nullptr && empty_type_id != nullptr) ? PyObject_CallMethod(hardware, "get", "sO", "typeid", empty_type_id) : nullptr;
+    PyObject* type_id_text = type_id != nullptr ? PyObject_Str(type_id) : nullptr;
+    PyObject* type_id_bytes = type_id_text != nullptr ? PyObject_CallMethod(type_id_text, "encode", "s", "utf-8") : nullptr;
+    PyObject* firmware = PyObject_GetAttrString(status, "firmware");
+    PyObject* firmware_bytes = firmware != nullptr ? PyObject_CallMethod(firmware, "encode", "s", "utf-8") : nullptr;
+    if (properties == nullptr || name_key == nullptr || address_key == nullptr || machine_key == nullptr || manual_key == nullptr ||
+        firmware_key == nullptr || cluster_size_key == nullptr || manual_true == nullptr || cluster_size_one == nullptr ||
+        status_name_bytes == nullptr || address_bytes == nullptr || type_id_bytes == nullptr || firmware_bytes == nullptr ||
+        PyDict_SetItem(properties, name_key, status_name_bytes) != 0 ||
+        PyDict_SetItem(properties, address_key, address_bytes) != 0 ||
+        PyDict_SetItem(properties, machine_key, type_id_bytes) != 0 ||
+        PyDict_SetItem(properties, manual_key, manual_true) != 0 ||
+        PyDict_SetItem(properties, firmware_key, firmware_bytes) != 0 ||
+        PyDict_SetItem(properties, cluster_size_key, cluster_size_one) != 0)
+    {
+        Py_XDECREF(properties);
+        Py_XDECREF(name_key);
+        Py_XDECREF(address_key);
+        Py_XDECREF(machine_key);
+        Py_XDECREF(manual_key);
+        Py_XDECREF(firmware_key);
+        Py_XDECREF(cluster_size_key);
+        Py_XDECREF(manual_true);
+        Py_XDECREF(cluster_size_one);
+        Py_XDECREF(status_name);
+        Py_XDECREF(status_name_bytes);
+        Py_XDECREF(address_bytes);
+        Py_XDECREF(hardware);
+        Py_XDECREF(empty_type_id);
+        Py_XDECREF(type_id);
+        Py_XDECREF(type_id_text);
+        Py_XDECREF(type_id_bytes);
+        Py_XDECREF(firmware);
+        Py_XDECREF(firmware_bytes);
+        return nullptr;
+    }
+    Py_DECREF(name_key);
+    Py_DECREF(address_key);
+    Py_DECREF(machine_key);
+    Py_DECREF(manual_key);
+    Py_DECREF(firmware_key);
+    Py_DECREF(cluster_size_key);
+    Py_DECREF(manual_true);
+    Py_DECREF(cluster_size_one);
+    Py_XDECREF(status_name);
+    Py_DECREF(status_name_bytes);
+    Py_DECREF(address_bytes);
+    Py_XDECREF(hardware);
+    Py_XDECREF(empty_type_id);
+    Py_XDECREF(type_id);
+    Py_XDECREF(type_id_text);
+    Py_DECREF(type_id_bytes);
+    Py_XDECREF(firmware);
+    Py_DECREF(firmware_bytes);
+
+    PyObject* manual_device_id = PyUnicode_FromFormat("manual:%S", address);
+    if (manual_device_id == nullptr || local_cluster_output_device_manager_on_device_discovered_impl(manager, manual_device_id, address, properties) != 0)
+    {
+        Py_XDECREF(manual_device_id);
+        Py_DECREF(properties);
+        return nullptr;
+    }
+    Py_DECREF(manual_device_id);
+    Py_DECREF(properties);
+
+    PyObject* store_args = PyTuple_Pack(2, manager, address);
+    PyObject* store_result = store_args != nullptr ? local_cluster_output_device_manager_store_manual_address(nullptr, store_args) : nullptr;
+    Py_XDECREF(store_args);
+    if (store_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(store_result);
+
+    if (callback != Py_None)
+    {
+        PyObject* app_class = import_attr("cura.CuraApplication", "CuraApplication");
+        PyObject* application = app_class != nullptr ? PyObject_CallMethod(app_class, "getInstance", nullptr) : nullptr;
+        PyObject* call_later_result = application != nullptr ? PyObject_CallMethod(application, "callLater", "OOO", callback, Py_True, address) : nullptr;
+        Py_XDECREF(app_class);
+        Py_XDECREF(application);
+        if (call_later_result == nullptr)
+        {
+            return nullptr;
+        }
+        Py_DECREF(call_later_result);
+    }
+
+    Py_RETURN_NONE;
+}
+
 PyObject* local_cluster_output_device_manager_start(PyObject*, PyObject* args)
 {
     PyObject* manager = nullptr;
@@ -16354,7 +17899,15 @@ PyMethodDef methods[] = {
     {"backend_on_process_layers_finished", backend_on_process_layers_finished, METH_VARARGS, "Handle backend sliced-layer job completion in native code."},
     {"backend_initialize", backend_initialize, METH_VARARGS, "Initialize CuraEngine backend signal wiring in native code."},
     {"backend_close", backend_close, METH_VARARGS, "Close CuraEngine backend state in native code."},
+    {"backend_bootstrap_engine_location", backend_bootstrap_engine_location, METH_VARARGS, "Resolve the CuraEngine executable path and backend/location preference in native code."},
     {"backend_get_engine_command", backend_get_engine_command, METH_VARARGS, "Build the CuraEngine backend command line in native code."},
+    {"backend_start_engine", backend_start_engine, METH_VARARGS, "Start the CuraEngine backend process in native code."},
+    {"backend_begin_log_threads", backend_begin_log_threads, METH_VARARGS, "Start CuraEngine backend stdout/stderr log threads in native code."},
+    {"backend_ensure_old_process_terminated", backend_ensure_old_process_terminated, METH_VARARGS, "Terminate any prior CuraEngine backend process in native code."},
+    {"backend_flush_backend_log", backend_flush_backend_log, METH_VARARGS, "Reset backend log buffering state in native code."},
+    {"backend_run_engine_process", backend_run_engine_process, METH_VARARGS, "Launch the CuraEngine backend process in native code."},
+    {"backend_store_output_log_thread", backend_store_output_log_thread, METH_VARARGS, "Handle CuraEngine backend output-thread log forwarding in native code."},
+    {"backend_log_line", backend_log_line, METH_VARARGS, "Decode, log, and buffer one backend output line in native code."},
     {"backend_create_socket", backend_create_socket, METH_VARARGS, "Create or recreate the CuraEngine backend socket in native code."},
     {"backend_stop_slicing", backend_stop_slicing, METH_VARARGS, "Stop slicing and reset backend socket state in native code."},
     {"backend_start_plugins", backend_start_plugins, METH_VARARGS, "Start backend plugins in native code."},
@@ -16410,6 +17963,13 @@ PyMethodDef methods[] = {
     {"local_cluster_output_device_manager_remove_manual_device", local_cluster_output_device_manager_remove_manual_device, METH_VARARGS, "Remove a manual local UM3 cluster in native code."},
     {"local_cluster_output_device_manager_refresh_connections", local_cluster_output_device_manager_refresh_connections, METH_VARARGS, "Refresh local UM3 cluster connections in native code."},
     {"local_cluster_output_device_manager_get_discovered_devices", local_cluster_output_device_manager_get_discovered_devices, METH_VARARGS, "Return the current local UM3 discovered-device mapping in native code."},
+    {"local_cluster_output_device_manager_get_stored_manual_addresses", local_cluster_output_device_manager_get_stored_manual_addresses, METH_VARARGS, "Load stored manual UM3 printer addresses in native code."},
+    {"local_cluster_output_device_manager_store_manual_address", local_cluster_output_device_manager_store_manual_address, METH_VARARGS, "Store a manual UM3 printer address in native code."},
+    {"local_cluster_output_device_manager_remove_stored_manual_address", local_cluster_output_device_manager_remove_stored_manual_address, METH_VARARGS, "Remove a stored manual UM3 printer address in native code."},
+    {"local_cluster_output_device_manager_get_printer_type_identifiers", local_cluster_output_device_manager_get_printer_type_identifiers, METH_VARARGS, "Resolve UM3 printer BOM-number mappings in native code."},
+    {"local_cluster_output_device_manager_on_device_discovered", local_cluster_output_device_manager_on_device_discovered, METH_VARARGS, "Handle local UM3 device discovery bookkeeping in native code."},
+    {"local_cluster_output_device_manager_on_discovered_device_removed", local_cluster_output_device_manager_on_discovered_device_removed, METH_VARARGS, "Handle local UM3 device removal bookkeeping in native code."},
+    {"local_cluster_output_device_manager_on_check_manual_device_response", local_cluster_output_device_manager_on_check_manual_device_response, METH_VARARGS, "Handle manual UM3 device verification responses in native code."},
     {"local_cluster_output_device_manager_associate_active_machine_with_printer_device", local_cluster_output_device_manager_associate_active_machine_with_printer_device, METH_VARARGS, "Associate the active machine with a local UM3 cluster in native code."},
     {"cloud_output_device_manager_start", cloud_output_device_manager_start, METH_VARARGS, "Start cloud UM3 discovery orchestration in native code."},
     {"cloud_output_device_manager_stop", cloud_output_device_manager_stop, METH_VARARGS, "Stop cloud UM3 discovery orchestration in native code."},

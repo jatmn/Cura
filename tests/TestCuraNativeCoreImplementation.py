@@ -2318,6 +2318,28 @@ def test_native_backend_connected_replays_changed_after_restart():
     backend._onChanged.assert_called_once_with()
 
 
+def test_native_backend_bootstrap_engine_location_moves_path_discovery_native():
+    backend = type("BackendShell", (), {})()
+    preferences = MagicMock()
+    application = MagicMock()
+    application.getPreferences.return_value = preferences
+
+    expected_engine = "/opt/cura/bin/CuraEngine.exe"
+    normalize = lambda path: str(path).replace("\\", "/")
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application), \
+            patch("cura.CuraApplication.CuraApplication.getInstallPrefix", return_value = "/opt/cura"), \
+            patch("UM.Platform.Platform.isWindows", return_value = True), \
+            patch("UM.Platform.Platform.isLinux", return_value = False), \
+            patch.object(__import__("sys"), "executable", "/opt/cura/cura"), \
+            patch("os.path.abspath", side_effect = normalize), \
+            patch("os.path.isfile", side_effect = lambda path: normalize(path) == expected_engine):
+        _cura_native_core.backend_bootstrap_engine_location(backend)
+
+    assert backend._default_engine_location == expected_engine
+    preferences.addPreference.assert_called_once_with("backend/location", expected_engine)
+
+
 def test_native_backend_initialize_and_engine_command_move_startup_shell_native():
     class FakeSignal:
         def __init__(self):
@@ -2379,6 +2401,131 @@ def test_native_backend_initialize_and_engine_command_move_startup_shell_native(
     assert backend._machine_error_checker is machine_error_checker
     assert backend._init_done is True
     assert command == ["C:/custom/CuraEngine.exe", "connect", "127.0.0.1:49674", "", "-vvv"]
+
+
+def test_native_backend_start_engine_owns_process_launch_flow():
+    backend = type("BackendShell", (), {})()
+    backend.getEngineCommand = MagicMock(return_value = [])
+    backend._createSocket = MagicMock()
+
+    _cura_native_core.backend_start_engine(backend)
+
+    backend._createSocket.assert_called_once_with()
+
+    backend = type("BackendShell", (), {})()
+    backend.getEngineCommand = MagicMock(return_value = ["CuraEngine.exe", "connect", "127.0.0.1:49674", ""])
+    backend._flushBackendLog = MagicMock()
+    backend._ensureOldProcessIsTerminated = MagicMock()
+    fake_process = MagicMock()
+    backend._runEngineProcess = MagicMock(return_value = fake_process)
+    backend._beginThreads = MagicMock()
+    backend._process = None
+
+    _cura_native_core.backend_start_engine(backend)
+
+    backend._flushBackendLog.assert_called_once_with()
+    backend._ensureOldProcessIsTerminated.assert_called_once_with()
+    backend._runEngineProcess.assert_called_once_with(["CuraEngine.exe", "connect", "127.0.0.1:49674", ""])
+    backend._beginThreads.assert_called_once_with()
+    assert backend._process is fake_process
+
+
+def test_native_backend_process_helpers_launch_and_manage_log_threads():
+    class FakeThread:
+        records = []
+
+        def __init__(self, target = None, args = ()):
+            self.target = target
+            self.args = args
+            self.daemon = False
+            self.started = False
+            FakeThread.records.append(self)
+
+        def start(self):
+            self.started = True
+
+    fake_process = type("Process", (), {"stdout": object(), "stderr": object()})()
+    backend = type("BackendShell", (), {})()
+    backend._process = fake_process
+    backend._backendLog = MagicMock()
+    backend._storeOutputToLogThread = MagicMock()
+    backend._storeStderrToLogThread = MagicMock()
+    backend.getEngineCommand = MagicMock(return_value = ["CuraEngine.exe", "connect"])
+
+    with patch("threading.Thread", FakeThread):
+        _cura_native_core.backend_begin_log_threads(backend)
+
+    assert len(FakeThread.records) == 2
+    assert FakeThread.records[0].target is backend._storeOutputToLogThread
+    assert FakeThread.records[0].args == (fake_process.stdout,)
+    assert FakeThread.records[0].daemon is True
+    assert FakeThread.records[0].started is True
+    assert FakeThread.records[1].target is backend._storeStderrToLogThread
+    assert FakeThread.records[1].args == (fake_process.stderr,)
+    assert FakeThread.records[1].daemon is True
+    assert FakeThread.records[1].started is True
+    assert backend._backendLog.call_count == 1
+    assert b"Calling engine with:" in backend._backendLog.call_args.args[0]
+
+    backend = type("BackendShell", (), {})()
+    backend._process = MagicMock()
+    backend._process.terminate = MagicMock()
+    backend._process.wait = MagicMock(return_value = 7)
+
+    _cura_native_core.backend_ensure_old_process_terminated(backend)
+
+    backend._process.terminate.assert_called_once_with()
+    backend._process.wait.assert_called_once_with()
+
+
+def test_native_backend_ensure_old_process_terminated_ignores_wait_race():
+    backend = type("BackendShell", (), {})()
+    backend._process = MagicMock()
+    backend._process.terminate = MagicMock()
+    backend._process.wait = MagicMock(side_effect = RuntimeError("already exiting"))
+
+    _cura_native_core.backend_ensure_old_process_terminated(backend)
+
+    backend._process.terminate.assert_called_once_with()
+    backend._process.wait.assert_called_once_with()
+
+
+def test_native_backend_run_process_and_log_helpers_are_native_owned():
+    fake_process = MagicMock()
+    backend = type("BackendShell", (), {})()
+
+    with patch("subprocess.Popen", return_value = fake_process):
+        process = _cura_native_core.backend_run_engine_process(backend, ["CuraEngine.exe", "connect"])
+
+    assert process is fake_process
+
+    backend = type("BackendShell", (), {})()
+    backend._backend_log = []
+    _cura_native_core.backend_log_line(backend, b"hello world\n")
+    _cura_native_core.backend_log_line(backend, bytes([0xe9]))
+    assert backend._backend_log == [b"hello world\n", bytes([0xe9])]
+
+    class FakeHandle:
+        def __init__(self, lines):
+            self._lines = iter(lines)
+
+        def readline(self):
+            return next(self._lines)
+
+    class FakeSignal:
+        def __init__(self):
+            self.emit = MagicMock()
+
+    backend = type("BackendShell", (), {})()
+    backend._backendLog = MagicMock()
+    backend.backendQuit = FakeSignal()
+
+    _cura_native_core.backend_store_output_log_thread(backend, FakeHandle([b"first\n", b""]), True)
+    _cura_native_core.backend_store_output_log_thread(backend, FakeHandle([b"err\n", b""]), False)
+
+    assert backend._backendLog.call_args_list[0].args == (b"first\n",)
+    assert backend._backendLog.call_args_list[1].args == (b"err\n",)
+    backend.backendQuit.emit.assert_called_once_with()
 
 
 def test_native_backend_terminate_and_quit_cleanup_process_state():
@@ -2554,6 +2701,99 @@ def test_native_local_cluster_manager_add_remove_and_associate_helpers():
     local_manager._connectToActiveMachine.assert_called_once_with()
     assert container_registry.called_with_id == "ultimaker_s5"
     application.getMachineManager.return_value.switchPrinterType.assert_called_once_with("UltiMaker S5")
+
+
+def test_native_local_cluster_manager_discovery_bookkeeping_moves_to_native():
+    class FakeSignal:
+        def __init__(self):
+            self.emit = MagicMock()
+
+    class FakeDiscoveredPrintersModel:
+        def __init__(self):
+            self.discoveredPrintersByAddress = {}
+            self.addDiscoveredPrinter = MagicMock(side_effect = self._add)
+            self.updateDiscoveredPrinter = MagicMock()
+            self.removeDiscoveredPrinter = MagicMock(side_effect = self._remove)
+
+        def _add(self, ip_address, key, name, create_callback, machine_type, device):
+            self.discoveredPrintersByAddress[ip_address] = {"key": key, "name": name, "machine_type": machine_type, "device": device}
+
+        def _remove(self, ip_address):
+            self.discoveredPrintersByAddress.pop(ip_address, None)
+
+    class FakeLocalClusterOutputDevice:
+        def __init__(self, key, address, properties):
+            self.key = key
+            self.address = address
+            self.ipAddress = address
+            self._properties = properties
+            self.printerType = properties[b"printer_type"].decode("utf-8")
+            self.name = properties[b"name"].decode("utf-8")
+            self.closed = False
+
+        def getName(self):
+            return self.name
+
+        def getId(self):
+            return self.key
+
+        def close(self):
+            self.closed = True
+
+    discovered_printers_model = FakeDiscoveredPrintersModel()
+    preferences = MagicMock()
+    preferences.getValue.return_value = ""
+    application = MagicMock()
+    application.getDiscoveredPrintersModel.return_value = discovered_printers_model
+    application.getContainerRegistry.return_value.findContainersMetadata.return_value = [
+        {"id": "ultimaker_s5", "bom_numbers": ["S5"]},
+        {"id": "ultimaker_s7", "bom_numbers": ["S7"]},
+    ]
+    application.getPreferences.return_value = preferences
+    application.callLater = MagicMock()
+
+    local_manager = type("LocalManagerShell", (), {})()
+    local_manager.MANUAL_DEVICES_PREFERENCE_KEY = LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager.MANUAL_DEVICES_PREFERENCE_KEY
+    local_manager._discovered_devices = {}
+    local_manager.discoveredDevicesChanged = FakeSignal()
+    local_manager._connectToActiveMachine = MagicMock()
+    local_manager._createMachineFromDiscoveredDevice = MagicMock()
+
+    properties = {
+        b"name": b"Office S5",
+        b"address": b"10.0.0.8",
+        b"machine": b"S5-ABC",
+        b"firmware_version": b"7.0.0",
+        b"cluster_size": b"1",
+    }
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application), \
+            patch.object(LocalClusterOutputDeviceManagerModule, "LocalClusterOutputDevice", FakeLocalClusterOutputDevice):
+        printer_types = _cura_native_core.local_cluster_output_device_manager_get_printer_type_identifiers()
+        _cura_native_core.local_cluster_output_device_manager_on_device_discovered(local_manager, "printer-1", "10.0.0.8", properties)
+        _cura_native_core.local_cluster_output_device_manager_on_device_discovered(local_manager, "printer-1", "10.0.0.8", properties.copy())
+        _cura_native_core.local_cluster_output_device_manager_on_discovered_device_removed(local_manager, "printer-1")
+
+        status = MagicMock()
+        status.name = "Manual S5"
+        status.hardware = {"typeid": "S5-XYZ"}
+        status.firmware = "7.1.0"
+        callback = MagicMock()
+        _cura_native_core.local_cluster_output_device_manager_on_check_manual_device_response(local_manager, "10.0.0.9", status, callback)
+
+    assert printer_types == {"S5": "ultimaker_s5", "S7": "ultimaker_s7"}
+    assert properties[b"printer_type"] == b"ultimaker_s5"
+    assert discovered_printers_model.addDiscoveredPrinter.call_count == 2
+    assert discovered_printers_model.addDiscoveredPrinter.call_args_list[0].args[:3] == ("10.0.0.8", "printer-1", "Office S5")
+    assert discovered_printers_model.addDiscoveredPrinter.call_args_list[1].args[:3] == ("10.0.0.9", "manual:10.0.0.9", "Manual S5")
+    discovered_printers_model.updateDiscoveredPrinter.assert_called_once_with("10.0.0.8", "Office S5", "ultimaker_s5")
+    discovered_printers_model.removeDiscoveredPrinter.assert_any_call("10.0.0.8")
+    assert "manual:10.0.0.9" in local_manager._discovered_devices
+    preferences.addPreference.assert_called_with(local_manager.MANUAL_DEVICES_PREFERENCE_KEY, "")
+    preferences.setValue.assert_called_with(local_manager.MANUAL_DEVICES_PREFERENCE_KEY, ",10.0.0.9")
+    application.callLater.assert_called_once_with(callback, True, "10.0.0.9")
+    assert local_manager.discoveredDevicesChanged.emit.call_count == 4
+    assert local_manager._connectToActiveMachine.call_count == 3
 
 
 def test_native_cloud_output_device_manager_helpers_manage_running_and_sync_state():

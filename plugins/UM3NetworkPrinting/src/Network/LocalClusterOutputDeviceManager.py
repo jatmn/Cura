@@ -103,18 +103,7 @@ class LocalClusterOutputDeviceManager:
     def _onCheckManualDeviceResponse(self, address: str, status: PrinterSystemStatus,
                                      callback: Optional[Callable[[bool, str], None]] = None) -> None:
         """Callback for when a manual device check request was responded to."""
-
-        self._onDeviceDiscovered("manual:{}".format(address), address, {
-            b"name": status.name.encode("utf-8"),
-            b"address": address.encode("utf-8"),
-            b"machine": str(status.hardware.get("typeid", "")).encode("utf-8"),
-            b"manual": b"true",
-            b"firmware_version": status.firmware.encode("utf-8"),
-            b"cluster_size": b"1"
-        })
-        self._storeManualAddress(address)
-        if callback is not None:
-            CuraApplication.getInstance().callLater(callback, True, address)
+        _cura_native_core.local_cluster_output_device_manager_on_check_manual_device_response(self, address, status, callback)
 
     @staticmethod
     def _getPrinterTypeIdentifiers() -> Dict[str, str]:
@@ -122,65 +111,15 @@ class LocalClusterOutputDeviceManager:
 
         These numbers are available in the machine definition already so we just search for them here.
         """
-
-        container_registry = CuraApplication.getInstance().getContainerRegistry()
-        ultimaker_machines = container_registry.findContainersMetadata(type="machine", manufacturer="Ultimaker B.V.")
-        found_machine_type_identifiers = {}  # type: Dict[str, str]
-        for machine in ultimaker_machines:
-            machine_type = machine.get("id", None)
-            machine_bom_numbers = machine.get("bom_numbers", [])
-            if machine_type and machine_bom_numbers:
-                for bom_number in machine_bom_numbers:
-                    # This produces a n:1 mapping of bom numbers to machine types
-                    # allowing the S5R1 and S5R2 hardware to use a single S5 definition.
-                    found_machine_type_identifiers[str(bom_number)] = machine_type
-        return found_machine_type_identifiers
+        return _cura_native_core.local_cluster_output_device_manager_get_printer_type_identifiers()
 
     def _onDeviceDiscovered(self, key: str, address: str, properties: Dict[bytes, bytes]) -> None:
         """Add a new device."""
-
-        machine_identifier = properties.get(b"machine", b"").decode("utf-8")
-        printer_type_identifiers = self._getPrinterTypeIdentifiers()
-
-        # Detect the machine type based on the BOM number that is sent over the network.
-        properties[b"printer_type"] = b"Unknown"
-        for bom, p_type in printer_type_identifiers.items():
-            if machine_identifier.startswith(bom):
-                properties[b"printer_type"] = bytes(p_type, encoding="utf8")
-                break
-
-        device = LocalClusterOutputDevice(key, address, properties)
-        discovered_printers_model = CuraApplication.getInstance().getDiscoveredPrintersModel()
-        if address in list(discovered_printers_model.discoveredPrintersByAddress.keys()):
-            # The printer was already added, we just update the available data.
-            discovered_printers_model.updateDiscoveredPrinter(
-                ip_address=address,
-                name=device.getName(),
-                machine_type=device.printerType
-            )
-        else:
-            # The printer was not added yet so let's do that.
-            discovered_printers_model.addDiscoveredPrinter(
-                ip_address=address,
-                key=device.getId(),
-                name=device.getName(),
-                create_callback=self._createMachineFromDiscoveredDevice,
-                machine_type=device.printerType,
-                device=device
-            )
-        self._discovered_devices[device.getId()] = device
-        self.discoveredDevicesChanged.emit()
-        self._connectToActiveMachine()
+        _cura_native_core.local_cluster_output_device_manager_on_device_discovered(self, key, address, properties)
 
     def _onDiscoveredDeviceRemoved(self, device_id: str) -> None:
         """Remove a device."""
-
-        device = self._discovered_devices.pop(device_id, None)  # type: Optional[LocalClusterOutputDevice]
-        if not device:
-            return
-        device.close()
-        CuraApplication.getInstance().getDiscoveredPrintersModel().removeDiscoveredPrinter(device.address)
-        self.discoveredDevicesChanged.emit()
+        _cura_native_core.local_cluster_output_device_manager_on_discovered_device_removed(self, device_id)
 
     def _createMachineFromDiscoveredDevice(self, device_id: str) -> None:
         """Create a machine instance based on the discovered network printer."""
@@ -205,32 +144,15 @@ class LocalClusterOutputDeviceManager:
 
     def _storeManualAddress(self, address: str) -> None:
         """Add an address to the stored preferences."""
-
-        stored_addresses = self._getStoredManualAddresses()
-        if address in stored_addresses:
-            return  # Prevent duplicates.
-        stored_addresses.append(address)
-        new_value = ",".join(stored_addresses)
-        CuraApplication.getInstance().getPreferences().setValue(self.MANUAL_DEVICES_PREFERENCE_KEY, new_value)
+        _cura_native_core.local_cluster_output_device_manager_store_manual_address(self, address)
 
     def _removeStoredManualAddress(self, address: str) -> None:
         """Remove an address from the stored preferences."""
-
-        stored_addresses = self._getStoredManualAddresses()
-        try:
-            stored_addresses.remove(address)  # Can throw a ValueError
-            new_value = ",".join(stored_addresses)
-            CuraApplication.getInstance().getPreferences().setValue(self.MANUAL_DEVICES_PREFERENCE_KEY, new_value)
-        except ValueError:
-            Logger.log("w", "Could not remove address from stored_addresses, it was not there")
+        _cura_native_core.local_cluster_output_device_manager_remove_stored_manual_address(self, address)
 
     def _getStoredManualAddresses(self) -> List[str]:
         """Load the user-configured manual devices from Cura preferences."""
-
-        preferences = CuraApplication.getInstance().getPreferences()
-        preferences.addPreference(self.MANUAL_DEVICES_PREFERENCE_KEY, "")
-        manual_instances = preferences.getValue(self.MANUAL_DEVICES_PREFERENCE_KEY).split(",")
-        return manual_instances
+        return _cura_native_core.local_cluster_output_device_manager_get_stored_manual_addresses(self)
 
     def _connectToOutputDevice(self, device: UltimakerNetworkedPrinterOutputDevice, machine: GlobalStack) -> None:
         """Add a device to the current active machine."""

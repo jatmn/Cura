@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 from unittest.mock import ANY, MagicMock, patch
 
 import numpy
@@ -387,27 +388,43 @@ def test_layer_polygon_preview_helpers_are_native_handoffs():
 def test_cura_engine_backend_lifecycle_helpers_are_native_handoffs():
     backend = type("BackendShell", (), {})()
 
-    with patch.object(CuraEngineBackendModule._cura_native_core, "backend_initialize") as native_initialize, \
-            patch.object(CuraEngineBackendModule._cura_native_core, "backend_close") as native_close, \
-            patch.object(CuraEngineBackendModule._cura_native_core, "backend_get_engine_command", return_value = ["engine"]) as native_get_command, \
-            patch.object(CuraEngineBackendModule._cura_native_core, "backend_start_plugins") as native_start_plugins, \
-            patch.object(CuraEngineBackendModule._cura_native_core, "backend_stop_plugins") as native_stop_plugins, \
-            patch.object(CuraEngineBackendModule._cura_native_core, "backend_stop_slicing") as native_stop_slicing, \
-            patch.object(CuraEngineBackendModule._cura_native_core, "backend_terminate") as native_terminate, \
-            patch.object(CuraEngineBackendModule._cura_native_core, "backend_create_socket") as native_create_socket, \
-            patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_socket_error") as native_socket_error, \
-            patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_connected") as native_connected, \
-            patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_tool_operation_started") as native_tool_start, \
-            patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_tool_operation_stopped") as native_tool_stop, \
-            patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_quit") as native_quit, \
-            patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_global_stack_changed") as native_global_stack, \
-            patch.object(CuraEngineBackendModule._cura_native_core, "backend_enable_timer") as native_enable_timer, \
-            patch.object(CuraEngineBackendModule._cura_native_core, "backend_disable_timer") as native_disable_timer, \
-            patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_preferences_changed") as native_preferences, \
-            patch.object(CuraEngineBackendModule._cura_native_core, "backend_tickle") as native_tickle:
+    with ExitStack() as stack:
+        native_initialize = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_initialize"))
+        native_close = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_close"))
+        native_get_command = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_get_engine_command", return_value = ["engine"]))
+        native_start_engine = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_start_engine"))
+        native_begin_threads = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_begin_log_threads"))
+        native_terminate_old = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_ensure_old_process_terminated"))
+        native_flush_log = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_flush_backend_log"))
+        native_run_process = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_run_engine_process", return_value = object()))
+        native_store_thread = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_store_output_log_thread"))
+        native_log_line = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_log_line"))
+        native_start_plugins = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_start_plugins"))
+        native_stop_plugins = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_stop_plugins"))
+        native_stop_slicing = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_stop_slicing"))
+        native_terminate = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_terminate"))
+        native_create_socket = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_create_socket"))
+        native_socket_error = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_socket_error"))
+        native_connected = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_connected"))
+        native_tool_start = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_tool_operation_started"))
+        native_tool_stop = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_tool_operation_stopped"))
+        native_quit = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_quit"))
+        native_global_stack = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_global_stack_changed"))
+        native_enable_timer = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_enable_timer"))
+        native_disable_timer = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_disable_timer"))
+        native_preferences = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_preferences_changed"))
+        native_tickle = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_tickle"))
         CuraEngineBackendModule.CuraEngineBackend.initialize(backend)
         CuraEngineBackendModule.CuraEngineBackend.close(backend)
         assert CuraEngineBackendModule.CuraEngineBackend.getEngineCommand(backend) == ["engine"]
+        CuraEngineBackendModule.CuraEngineBackend.startEngine(backend)
+        CuraEngineBackendModule.CuraEngineBackend._beginThreads(backend)
+        CuraEngineBackendModule.CuraEngineBackend._ensureOldProcessIsTerminated(backend)
+        CuraEngineBackendModule.CuraEngineBackend._flushBackendLog(backend)
+        CuraEngineBackendModule.CuraEngineBackend._runEngineProcess(backend, ["engine"])
+        CuraEngineBackendModule.CuraEngineBackend._storeOutputToLogThread(backend, object())
+        CuraEngineBackendModule.CuraEngineBackend._storeStderrToLogThread(backend, object())
+        CuraEngineBackendModule.CuraEngineBackend._backendLog(backend, b"log")
         CuraEngineBackendModule.CuraEngineBackend.startPlugins(backend)
         CuraEngineBackendModule.CuraEngineBackend.stopPlugins(backend)
         CuraEngineBackendModule.CuraEngineBackend.stopSlicing(backend)
@@ -427,6 +444,14 @@ def test_cura_engine_backend_lifecycle_helpers_are_native_handoffs():
     native_initialize.assert_called_once_with(backend)
     native_close.assert_called_once_with(backend)
     native_get_command.assert_called_once_with(backend)
+    native_start_engine.assert_called_once_with(backend)
+    native_begin_threads.assert_called_once_with(backend)
+    native_terminate_old.assert_called_once_with(backend)
+    native_flush_log.assert_called_once_with(backend)
+    native_run_process.assert_called_once_with(backend, ["engine"])
+    assert native_store_thread.call_args_list[0].args == (backend, ANY, True)
+    assert native_store_thread.call_args_list[1].args == (backend, ANY, False)
+    native_log_line.assert_called_once_with(backend, b"log")
     native_start_plugins.assert_called_once_with(backend)
     native_stop_plugins.assert_called_once_with(backend)
     native_stop_slicing.assert_called_once_with(backend)
@@ -449,6 +474,8 @@ def test_um3_manager_public_entrypoints_are_native_handoffs():
     cloud_manager = object.__new__(CloudOutputDeviceManagerModule.CloudOutputDeviceManager)
     callback = MagicMock()
     device = MagicMock()
+    status = MagicMock()
+    properties = {b"machine": b"S5"}
 
     with patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_start") as native_local_start, \
             patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_stop") as native_local_stop, \
@@ -457,6 +484,13 @@ def test_um3_manager_public_entrypoints_are_native_handoffs():
             patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_remove_manual_device") as native_local_remove, \
             patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_refresh_connections") as native_local_refresh, \
             patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_get_discovered_devices", return_value = {"device": object()}) as native_local_get, \
+            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_get_stored_manual_addresses", return_value = ["10.0.0.8"]) as native_local_get_stored, \
+            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_store_manual_address") as native_local_store, \
+            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_remove_stored_manual_address") as native_local_remove_stored, \
+            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_get_printer_type_identifiers", return_value = {"S5": "ultimaker_s5"}) as native_local_types, \
+            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_on_device_discovered") as native_local_discovered, \
+            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_on_discovered_device_removed") as native_local_removed, \
+            patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_on_check_manual_device_response") as native_local_manual_response, \
             patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_associate_active_machine_with_printer_device") as native_local_associate, \
             patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_start") as native_cloud_start, \
             patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_stop") as native_cloud_stop, \
@@ -470,6 +504,13 @@ def test_um3_manager_public_entrypoints_are_native_handoffs():
         LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager.removeManualDevice(local_manager, "device-id", "10.0.0.8")
         LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager.refreshConnections(local_manager)
         assert LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager.getDiscoveredDevices(local_manager) == {"device": ANY}
+        assert LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager._getStoredManualAddresses(local_manager) == ["10.0.0.8"]
+        LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager._storeManualAddress(local_manager, "10.0.0.8")
+        LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager._removeStoredManualAddress(local_manager, "10.0.0.8")
+        assert LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager._getPrinterTypeIdentifiers() == {"S5": "ultimaker_s5"}
+        LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager._onDeviceDiscovered(local_manager, "id", "10.0.0.8", properties)
+        LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager._onDiscoveredDeviceRemoved(local_manager, "id")
+        LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager._onCheckManualDeviceResponse(local_manager, "10.0.0.8", status, callback)
         LocalClusterOutputDeviceManagerModule.LocalClusterOutputDeviceManager.associateActiveMachineWithPrinterDevice(local_manager, device)
 
         CloudOutputDeviceManagerModule.CloudOutputDeviceManager.start(cloud_manager)
@@ -485,6 +526,13 @@ def test_um3_manager_public_entrypoints_are_native_handoffs():
     native_local_remove.assert_called_once_with(local_manager, "device-id", "10.0.0.8")
     native_local_refresh.assert_called_once_with(local_manager)
     native_local_get.assert_called_once_with(local_manager)
+    native_local_get_stored.assert_called_once_with(local_manager)
+    native_local_store.assert_called_once_with(local_manager, "10.0.0.8")
+    native_local_remove_stored.assert_called_once_with(local_manager, "10.0.0.8")
+    native_local_types.assert_called_once_with()
+    native_local_discovered.assert_called_once_with(local_manager, "id", "10.0.0.8", properties)
+    native_local_removed.assert_called_once_with(local_manager, "id")
+    native_local_manual_response.assert_called_once_with(local_manager, "10.0.0.8", status, callback)
     native_local_associate.assert_called_once_with(local_manager, device)
     native_cloud_start.assert_called_once_with(cloud_manager)
     native_cloud_stop.assert_called_once_with(cloud_manager)

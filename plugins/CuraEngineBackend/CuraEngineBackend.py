@@ -2,10 +2,8 @@
 #  Cura is released under the terms of the LGPLv3 or higher.
 
 from collections import defaultdict
-import os
 from PyQt6.QtCore import QObject, QTimer, QUrl, pyqtSlot
-import sys
-from typing import Any, cast, Dict, List, Optional, Set, TYPE_CHECKING
+from typing import Any, Dict, List, Optional, Set, TYPE_CHECKING
 
 from PyQt6.QtGui import QDesktopServices, QImage
 
@@ -14,7 +12,6 @@ from UM.Scene.SceneNode import SceneNode
 from UM.Signal import Signal
 from UM.Logger import Logger
 from UM.Message import Message
-from UM.Platform import Platform
 from UM.Settings.Interfaces import DefinitionContainerInterface
 from UM.Settings.SettingInstance import SettingInstance #For typing.
 from UM.Tool import Tool #For typing.
@@ -66,48 +63,11 @@ class CuraEngineBackend(QObject, Backend):
         self._init_done = False
         self._immediate_slice_after_init = False
 
-        # Find out where the engine is located, and how it is called.
-        # This depends on how Cura is packaged and which OS we are running on.
-        executable_name = "CuraEngine"
-        if Platform.isWindows():
-            executable_name += ".exe"
-        self._default_engine_location = executable_name
-
-        search_path = [
-            os.path.abspath(os.path.join(os.path.dirname(sys.executable), "..", "Resources")),
-            os.path.abspath(os.path.dirname(sys.executable)),
-            os.path.abspath(os.path.join(os.path.dirname(sys.executable), "bin")),
-            os.path.abspath(os.path.join(os.path.dirname(sys.executable), "..")),
-
-            os.path.join(CuraApplication.getInstallPrefix(), "bin"),
-            os.path.dirname(os.path.abspath(sys.executable)),
-        ]
-        for path in search_path:
-            engine_path = os.path.join(path, executable_name)
-            if os.path.isfile(engine_path):
-                self._default_engine_location = engine_path
-                break
-
-        if Platform.isLinux() and not self._default_engine_location:
-            if not os.getenv("PATH"):
-                raise OSError("There is something wrong with your Linux installation.")
-            for pathdir in cast(str, os.getenv("PATH")).split(os.pathsep):
-                execpath = os.path.join(pathdir, executable_name)
-                if os.path.exists(execpath):
-                    self._default_engine_location = execpath
-                    break
-
         application: CuraApplication = CuraApplication.getInstance()
         self._multi_build_plate_model: Optional[MultiBuildPlateModel] = None
         self._machine_error_checker: Optional[MachineErrorChecker] = None
 
-        if not self._default_engine_location:
-            raise EnvironmentError("Could not find CuraEngine")
-
-        Logger.log("i", "Found CuraEngine at: %s", self._default_engine_location)
-
-        self._default_engine_location = os.path.abspath(self._default_engine_location)
-        application.getPreferences().addPreference("backend/location", self._default_engine_location)
+        _cura_native_core.backend_bootstrap_engine_location(self)
 
         # Workaround to disable layer view processing if layer view is not active.
         self._layer_view_active: bool = False
@@ -252,6 +212,30 @@ class CuraEngineBackend(QObject, Backend):
         :return: list of commands and args / parameters.
         """
         return _cura_native_core.backend_get_engine_command(self)
+
+    def startEngine(self) -> None:
+        _cura_native_core.backend_start_engine(self)
+
+    def _beginThreads(self) -> None:
+        _cura_native_core.backend_begin_log_threads(self)
+
+    def _ensureOldProcessIsTerminated(self) -> None:
+        _cura_native_core.backend_ensure_old_process_terminated(self)
+
+    def _flushBackendLog(self) -> None:
+        _cura_native_core.backend_flush_backend_log(self)
+
+    def _runEngineProcess(self, command_list: List[str]):
+        return _cura_native_core.backend_run_engine_process(self, command_list)
+
+    def _storeOutputToLogThread(self, handle) -> None:
+        _cura_native_core.backend_store_output_log_thread(self, handle, True)
+
+    def _storeStderrToLogThread(self, handle) -> None:
+        _cura_native_core.backend_store_output_log_thread(self, handle, False)
+
+    def _backendLog(self, line: bytes) -> None:
+        _cura_native_core.backend_log_line(self, line)
 
     @pyqtSlot()
     def stopSlicing(self) -> None:
