@@ -709,9 +709,13 @@ PyObject* zero_conf_client_queue_service(PyObject*, PyObject* args)
     }
 
     PyObject* item = PyTuple_Pack(4, zeroconf, service_type, name, state_change);
-    PyObject* put_result = item != nullptr ? PyObject_CallMethod(request_queue, "put", "(O)", item) : nullptr;
+    PyObject* put_method = PyObject_GetAttrString(request_queue, "put");
+    PyObject* put_args = item != nullptr ? PyTuple_Pack(1, item) : nullptr;
+    PyObject* put_result = (put_method != nullptr && put_args != nullptr) ? PyObject_CallObject(put_method, put_args) : nullptr;
     PyObject* set_result = request_event != nullptr ? PyObject_CallMethod(request_event, "set", nullptr) : nullptr;
     Py_XDECREF(item);
+    Py_XDECREF(put_method);
+    Py_XDECREF(put_args);
     Py_DECREF(request_queue);
     Py_DECREF(request_event);
     if (put_result == nullptr || set_result == nullptr)
@@ -863,7 +867,11 @@ PyObject* zero_conf_client_handle_on_service_changed_requests(PyObject*, PyObjec
         for (Py_ssize_t index = 0; index < reschedule_count; ++index)
         {
             PyObject* request = PyList_GET_ITEM(reschedule_requests, index);
-            PyObject* put_result = PyObject_CallMethod(request_queue, "put", "(O)", request);
+            PyObject* put_method = PyObject_GetAttrString(request_queue, "put");
+            PyObject* put_args = PyTuple_Pack(1, request);
+            PyObject* put_result = (put_method != nullptr && put_args != nullptr) ? PyObject_CallObject(put_method, put_args) : nullptr;
+            Py_XDECREF(put_method);
+            Py_XDECREF(put_args);
             if (put_result == nullptr)
             {
                 Py_DECREF(reschedule_requests);
@@ -3505,11 +3513,15 @@ int cloud_output_device_manager_create_machine_stacks_impl(PyObject* manager, Py
             PyObject* existing_machine = (device_printer_type != nullptr && metadata != nullptr)
                 ? PyObject_CallMethod(machine_manager, "getMachine", "OO", device_printer_type, metadata)
                 : nullptr;
-            PyObject* current_cluster_id = existing_machine != nullptr ? PyObject_CallMethod(existing_machine, "getMetaDataEntry", "s", "um_cloud_cluster_id") : nullptr;
+            PyObject* current_cluster_id = (existing_machine != nullptr && existing_machine != Py_None)
+                ? PyObject_CallMethod(existing_machine, "getMetaDataEntry", "s", "um_cloud_cluster_id")
+                : nullptr;
             PyObject* new_device_key = PyObject_GetAttrString(output_device, "key");
-            const int cluster_changed = (current_cluster_id != nullptr && new_device_key != nullptr)
-                ? PyObject_RichCompareBool(current_cluster_id, new_device_key, Py_NE)
-                : -1;
+            const int cluster_changed = (existing_machine == Py_None)
+                ? 0
+                : (current_cluster_id != nullptr && new_device_key != nullptr)
+                    ? PyObject_RichCompareBool(current_cluster_id, new_device_key, Py_NE)
+                    : -1;
             Py_XDECREF(metadata);
             Py_XDECREF(device_printer_type);
             Py_XDECREF(current_cluster_id);

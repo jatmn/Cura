@@ -3375,6 +3375,142 @@ def test_native_cloud_output_device_manager_finished_sync_reconciles_devices_and
     FakeRemovedMessage.instances[0].show.assert_called_once_with()
 
 
+def test_native_cloud_output_device_manager_create_machine_stacks_ignores_missing_host_guid_match():
+    class FakeCatalog:
+        def i18nc(self, _context, text):
+            return text
+
+    class FakeStack:
+        def __init__(self, name, metadata):
+            self.name = name
+            self._metadata = dict(metadata)
+            self.connection_types = []
+
+        def getMetaDataEntry(self, key, default = None):
+            return self._metadata.get(key, default)
+
+        def setMetaDataEntry(self, key, value):
+            self._metadata[key] = value
+
+        def setName(self, value):
+            self.name = value
+
+        def addConfiguredConnectionType(self, value):
+            self.connection_types.append(value)
+
+        def getId(self):
+            return self.name
+
+    class FakeCloudOutputDevice:
+        def __init__(self, _api, cluster):
+            self.key = cluster.cluster_id
+            self.name = cluster.friendly_name
+            self.printerType = cluster.printer_type
+            self.printerTypeName = cluster.printer_type
+            self.firmwareVersion = "7.0.0"
+            self.clusterSize = 1
+            self.clusterData = cluster
+            self.connectionType = type("ConnectionType", (), {"value": "cloud"})()
+
+        def getId(self):
+            return self.key
+
+    class FakeAbstractCloudOutputDevice:
+        def __init__(self, _api, printer_type, _request_write, _refresh):
+            self.key = f"ABSTRACT_{printer_type}"
+            self.printerType = printer_type
+            self.connectionType = type("ConnectionType", (), {"value": "cloud"})()
+
+    class FakeMessage:
+        instances = []
+
+        def __init__(self, num_printers_found):
+            self.num_printers_found = num_printers_found
+            self.show = MagicMock()
+            self.updateProgressText = MagicMock()
+            self.finalize = MagicMock()
+            FakeMessage.instances.append(self)
+
+    class FakeCloudPrintersModel:
+        def __init__(self):
+            self.payloads = []
+
+        def addDiscoveredCloudPrinters(self, payload):
+            self.payloads.append(payload)
+
+    class FakeMachineManager:
+        def __init__(self):
+            self.activeMachine = None
+            self.activated = []
+
+        def getMachine(self, printer_type, metadata):
+            assert printer_type == "ultimaker_s5"
+            if metadata.get("host_guid") == "host-guid-1":
+                return None
+            return None
+
+        def setActiveMachine(self, machine_id):
+            self.activeMachine = machine_id
+            self.activated.append(machine_id)
+
+    existing_stack = FakeStack("Existing Cloud S5", {
+        "um_cloud_cluster_id": "old-cluster",
+        "host_guid": "host-guid-1",
+    })
+    created_machine = FakeStack("Created Cloud S5", {})
+    machine_manager = FakeMachineManager()
+    discovered_cloud_printers_model = FakeCloudPrintersModel()
+
+    application = MagicMock()
+    application.getMachineManager.return_value = machine_manager
+    application.getDiscoveredCloudPrintersModel.return_value = discovered_cloud_printers_model
+    application.processEvents = MagicMock()
+
+    manager = type("CloudManagerShell", (), {})()
+    manager._remote_clusters = {}
+    manager._abstract_clusters = {}
+    manager._um_cloud_printers = {"old-cluster": existing_stack}
+    manager._api = MagicMock()
+    manager._requestWrite = MagicMock()
+    manager.refreshConnections = MagicMock()
+    manager.i18n_catalog = FakeCatalog()
+
+    cluster = CloudOutputDeviceManagerModule.CloudClusterResponse(
+        cluster_id = "cluster-1",
+        host_guid = "host-guid-1",
+        host_name = "cluster-one",
+        is_online = True,
+        status = "active",
+        display_status = "active",
+        friendly_name = "Cloud S5",
+        printer_type = "ultimaker_s5",
+        capabilities = ["monitoring"],
+    )
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application), \
+            patch.object(CloudOutputDeviceManagerModule, "CloudOutputDevice", FakeCloudOutputDevice), \
+            patch.object(CloudOutputDeviceManagerModule, "AbstractCloudOutputDevice", FakeAbstractCloudOutputDevice), \
+            patch.object(CloudOutputDeviceManagerModule, "NewPrinterDetectedMessage", FakeMessage), \
+            patch("cura.Settings.CuraStackBuilder.CuraStackBuilder.createAbstractMachine", return_value = object()), \
+            patch("cura.Settings.CuraStackBuilder.CuraStackBuilder.createMachine", return_value = created_machine):
+        _cura_native_core.cloud_output_device_manager_create_machine_stacks(manager, [cluster])
+
+    assert discovered_cloud_printers_model.payloads == [[{
+        "key": "cluster-1",
+        "name": "Cloud S5",
+        "machine_type": "ultimaker_s5",
+        "firmware_version": "7.0.0",
+    }]]
+    assert set(manager._remote_clusters.keys()) == {"cluster-1"}
+    assert machine_manager.activated == ["Cloud S5"]
+    assert created_machine.name == "Cloud S5"
+    assert created_machine.getMetaDataEntry("um_cloud_cluster_id") == "cluster-1"
+    assert created_machine.getMetaDataEntry("host_guid") == "host-guid-1"
+    assert len(FakeMessage.instances) == 1
+    FakeMessage.instances[0].show.assert_called_once_with()
+    FakeMessage.instances[0].finalize.assert_called_once()
+
+
 def test_native_cloud_output_device_manager_failed_sync_sets_error_state():
     manager = type("CloudManagerShell", (), {})()
     manager._syncing = True
