@@ -100,9 +100,9 @@ PRODUCTION_PYTHON_SURFACES: Dict[str, PythonSurface] = {
         path = "cura/UI/ObjectsModel.py",
         classification = "migration_candidate",
         owner = "ui",
-        python_work = ("QObject shell", "scene iteration", "SceneNode role exposure"),
+        python_work = ("ListModel/QML shell", "SceneNode role exposure"),
         native_task = "native.objects_model",
-        completion_gate = "C++/Qt model owns scene iteration, QML roles/signals, and native handles without a Python QObject shell"
+        completion_gate = "C++ owns ObjectsModel role registration, update scheduling, scene iteration, selection/preference lookup, indexing, ordering, summaries, and node extraction; the remaining blocker is replacing the Python ListModel/SceneNode role shell with a native Qt model outside Marketplace translation"
     ),
     "marketplace": PythonSurface(
         path = "plugins/Marketplace/Marketplace.py",

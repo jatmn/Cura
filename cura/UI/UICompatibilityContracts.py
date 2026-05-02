@@ -53,11 +53,11 @@ OBJECTS_MODEL_CONTRACT = UIModelCompatibilityContract(
     properties = (),
     signals = ("itemsChanged",),
     plugin_surface = "plugins continue to receive Python SceneNode objects through the node role",
-    compatibility_wrapper = "existing ObjectsModel Python ListModel remains the QML/plugin-facing wrapper",
+    compatibility_wrapper = "thin ObjectsModel Python ListModel remains the QML/plugin-facing wrapper",
     owner = "python_qobject",
-    algorithmic_work = ("filtering", "indexing", "ordering", "summary"),
-    native_coverage = (),
-    migration_status = "required",
+    algorithmic_work = ("role registration", "scene iteration", "update orchestration", "filtering", "indexing", "ordering", "summary"),
+    native_coverage = ("role registration", "scene iteration", "selection/preference lookup", "update scheduling", "filtering", "indexing", "ordering", "summary", "node extraction"),
+    migration_status = "partial",
     plugin_translation_only = False
 )
 

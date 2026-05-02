@@ -24,7 +24,7 @@ def test_setting_visibility_model_hotspot_and_qml_contract_are_documented():
     assert contract.signals == ("onItemsChanged", "activePresetChanged")
     assert "QObject" in contract.compatibility_wrapper
     assert contract.owner == "python_qobject"
-    assert contract.native_coverage == ("population", "ordering", "id lookup", "active preset lookup", "settings serialization")
+    assert contract.native_coverage == ("model initialization", "population", "ordering", "id lookup", "preference synchronization", "active preset lookup", "settings serialization")
     assert contract.migration_status == "partial"
 
 
@@ -48,8 +48,9 @@ def test_objects_model_compatibility_wrapper_documents_scene_node_role():
     assert "node" in OBJECTS_MODEL_CONTRACT.roles
     assert "itemsChanged" in OBJECTS_MODEL_CONTRACT.signals
     assert "SceneNode" in OBJECTS_MODEL_CONTRACT.plugin_surface
-    assert OBJECTS_MODEL_CONTRACT.algorithmic_work == ("filtering", "indexing", "ordering", "summary")
-    assert OBJECTS_MODEL_CONTRACT.migration_status == "required"
+    assert OBJECTS_MODEL_CONTRACT.algorithmic_work == ("role registration", "scene iteration", "update orchestration", "filtering", "indexing", "ordering", "summary")
+    assert OBJECTS_MODEL_CONTRACT.native_coverage == ("role registration", "scene iteration", "selection/preference lookup", "update scheduling", "filtering", "indexing", "ordering", "summary", "node extraction")
+    assert OBJECTS_MODEL_CONTRACT.migration_status == "partial"
 
 
 def test_measured_ui_models_have_source_audit_contracts():

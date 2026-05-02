@@ -17,6 +17,7 @@ from cura import Layer as LayerModule
 from cura import LayerDataBuilder as LayerDataBuilderModule
 from cura import LayerPolygon as LayerPolygonModule
 from cura.Machines.Models import SettingVisibilityPresetsModel as SettingVisibilityPresetsModelModule
+from cura.UI import ObjectsModel as ObjectsModelModule
 from cura.Scene.ConvexHullDecorator import ConvexHullDecorator
 from plugins.CuraEngineBackend import CuraEngineBackend as CuraEngineBackendModule
 from plugins.CuraEngineBackend import ProcessSlicedLayersJob as ProcessSlicedLayersJobModule
@@ -406,6 +407,34 @@ def test_setting_visibility_model_shell_is_native_handoff():
 
     native_set_active.assert_called_once_with(shell, "basic")
     native_preferences_changed.assert_called_once_with(shell, "general/visible_settings")
+
+
+def test_objects_model_shell_is_native_handoff():
+    with patch.object(ObjectsModelModule.ListModel, "__init__", return_value = None), \
+            patch.object(ObjectsModelModule._cura_native_core, "objects_model_initialize") as native_initialize:
+        created = ObjectsModelModule.ObjectsModel()
+
+    native_initialize.assert_called_once_with(created)
+
+    shell = type("ObjectsModelShell", (), {})()
+    with ExitStack() as stack:
+        native_set_build_plate = stack.enter_context(patch.object(ObjectsModelModule._cura_native_core, "objects_model_set_active_build_plate"))
+        native_get_nodes = stack.enter_context(patch.object(ObjectsModelModule._cura_native_core, "objects_model_get_nodes", return_value = ["node"]))
+        native_scene_changed = stack.enter_context(patch.object(ObjectsModelModule._cura_native_core, "objects_model_on_scene_changed"))
+        native_schedule = stack.enter_context(patch.object(ObjectsModelModule._cura_native_core, "objects_model_schedule_update"))
+        native_update = stack.enter_context(patch.object(ObjectsModelModule._cura_native_core, "objects_model_update"))
+
+        ObjectsModelModule.ObjectsModel.setActiveBuildPlate(shell, 3)
+        assert ObjectsModelModule.ObjectsModel.getNodes(shell) == ["node"]
+        ObjectsModelModule.ObjectsModel._updateSceneDelayed(shell, object())
+        ObjectsModelModule.ObjectsModel._updateDelayed(shell)
+        ObjectsModelModule.ObjectsModel._updateMeasured(shell)
+
+    native_set_build_plate.assert_called_once_with(shell, 3)
+    native_get_nodes.assert_called_once_with(shell)
+    native_scene_changed.assert_called_once_with(shell, ANY)
+    native_schedule.assert_called_once_with(shell)
+    native_update.assert_called_once_with(shell)
 
 
 def test_cura_engine_backend_lifecycle_helpers_are_native_handoffs():

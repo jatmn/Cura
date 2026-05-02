@@ -563,6 +563,453 @@ int set_dict_item_steals(PyObject* dict, const char* key, PyObject* value)
     return result;
 }
 
+int objects_model_add_role_name(PyObject* model, const char* role_attr, const char* role_name)
+{
+    PyObject* role = PyObject_GetAttrString(model, role_attr);
+    PyObject* result = role != nullptr ? PyObject_CallMethod(model, "addRoleName", "Os", role, role_name) : nullptr;
+    Py_XDECREF(role);
+    if (result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(result);
+    return 0;
+}
+
+int objects_model_connect(PyObject* signal, PyObject* callback)
+{
+    if (signal == nullptr || callback == nullptr)
+    {
+        return -1;
+    }
+    PyObject* result = PyObject_CallMethod(signal, "connect", "O", callback);
+    if (result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(result);
+    return 0;
+}
+
+int objects_model_schedule_update_impl(PyObject* model)
+{
+    PyObject* timer = PyObject_GetAttrString(model, "_update_timer");
+    if (timer == nullptr)
+    {
+        return -1;
+    }
+    PyObject* result = PyObject_CallMethod(timer, "start", nullptr);
+    Py_DECREF(timer);
+    if (result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(result);
+    return 0;
+}
+
+int objects_model_collect_scene_nodes_depth_first(PyObject* node, PyObject* nodes)
+{
+    if (node == Py_None)
+    {
+        return 0;
+    }
+
+    PyObject* depth_first_iterator_class = import_attr("UM.Scene.Iterator.DepthFirstIterator", "DepthFirstIterator");
+    PyObject* iterator = depth_first_iterator_class != nullptr ? call_iterator_class(depth_first_iterator_class, node) : nullptr;
+    Py_XDECREF(depth_first_iterator_class);
+    if (iterator == nullptr)
+    {
+        return -1;
+    }
+
+    PyObject* current = nullptr;
+    while ((current = PyIter_Next(iterator)) != nullptr)
+    {
+        if (PyList_Append(nodes, current) != 0)
+        {
+            Py_DECREF(current);
+            Py_DECREF(iterator);
+            return -1;
+        }
+        Py_DECREF(current);
+    }
+
+    const int failed = PyErr_Occurred() ? -1 : 0;
+    Py_DECREF(iterator);
+    return failed;
+}
+
+PyObject* objects_model_initialize(PyObject*, PyObject* args)
+{
+    PyObject* model = nullptr;
+    if (!PyArg_ParseTuple(args, "O:objects_model_initialize", &model))
+    {
+        return nullptr;
+    }
+
+    if (objects_model_add_role_name(model, "NameRole", "name") != 0 ||
+        objects_model_add_role_name(model, "SelectedRole", "selected") != 0 ||
+        objects_model_add_role_name(model, "OutsideAreaRole", "outside_build_area") != 0 ||
+        objects_model_add_role_name(model, "BuilplateNumberRole", "buildplate_number") != 0 ||
+        objects_model_add_role_name(model, "ExtruderNumberRole", "extruder_number") != 0 ||
+        objects_model_add_role_name(model, "PerObjectSettingsCountRole", "per_object_settings_count") != 0 ||
+        objects_model_add_role_name(model, "MeshTypeRole", "mesh_type") != 0 ||
+        objects_model_add_role_name(model, "NodeRole", "node") != 0)
+    {
+        return nullptr;
+    }
+
+    PyObject* application_class = import_attr("UM.Application", "Application");
+    PyObject* application = application_class != nullptr ? PyObject_CallMethod(application_class, "getInstance", nullptr) : nullptr;
+    PyObject* controller = application != nullptr ? PyObject_CallMethod(application, "getController", nullptr) : nullptr;
+    PyObject* scene = controller != nullptr ? PyObject_CallMethod(controller, "getScene", nullptr) : nullptr;
+    PyObject* scene_changed = scene != nullptr ? PyObject_GetAttrString(scene, "sceneChanged") : nullptr;
+    PyObject* preferences = application != nullptr ? PyObject_CallMethod(application, "getPreferences", nullptr) : nullptr;
+    PyObject* preference_changed = preferences != nullptr ? PyObject_GetAttrString(preferences, "preferenceChanged") : nullptr;
+    PyObject* selection_class = import_attr("UM.Scene.Selection", "Selection");
+    PyObject* selection_changed = selection_class != nullptr ? PyObject_GetAttrString(selection_class, "selectionChanged") : nullptr;
+    PyObject* update_scene = PyObject_GetAttrString(model, "_updateSceneDelayed");
+    PyObject* update_delayed = PyObject_GetAttrString(model, "_updateDelayed");
+    const int connected = (scene_changed != nullptr && preference_changed != nullptr && selection_changed != nullptr &&
+                           update_scene != nullptr && update_delayed != nullptr &&
+                           objects_model_connect(scene_changed, update_scene) == 0 &&
+                           objects_model_connect(preference_changed, update_delayed) == 0 &&
+                           objects_model_connect(selection_changed, update_delayed) == 0);
+    Py_XDECREF(update_delayed);
+    Py_XDECREF(update_scene);
+    Py_XDECREF(selection_changed);
+    Py_XDECREF(selection_class);
+    Py_XDECREF(preference_changed);
+    Py_XDECREF(preferences);
+    Py_XDECREF(scene_changed);
+    Py_XDECREF(scene);
+    Py_XDECREF(controller);
+    Py_XDECREF(application);
+    Py_XDECREF(application_class);
+    if (!connected)
+    {
+        return nullptr;
+    }
+
+    PyObject* qtimer_type = import_attr("PyQt6.QtCore", "QTimer");
+    PyObject* timer = qtimer_type != nullptr ? PyObject_CallNoArgs(qtimer_type) : nullptr;
+    PyObject* set_interval = timer != nullptr ? PyObject_CallMethod(timer, "setInterval", "i", 200) : nullptr;
+    PyObject* set_single_shot = set_interval != nullptr ? PyObject_CallMethod(timer, "setSingleShot", "O", Py_True) : nullptr;
+    PyObject* timeout = set_single_shot != nullptr ? PyObject_GetAttrString(timer, "timeout") : nullptr;
+    PyObject* update = timeout != nullptr ? PyObject_GetAttrString(model, "_update") : nullptr;
+    const int timeout_connected = timeout != nullptr && update != nullptr && objects_model_connect(timeout, update) == 0;
+    Py_XDECREF(update);
+    Py_XDECREF(timeout);
+    Py_XDECREF(set_single_shot);
+    Py_XDECREF(set_interval);
+    Py_XDECREF(qtimer_type);
+    if (timer == nullptr || !timeout_connected || PyObject_SetAttrString(model, "_update_timer", timer) < 0)
+    {
+        Py_XDECREF(timer);
+        return nullptr;
+    }
+    Py_DECREF(timer);
+
+    PyObject* build_plate_number = PyLong_FromLong(-1);
+    if (build_plate_number == nullptr || PyObject_SetAttrString(model, "_build_plate_number", build_plate_number) < 0)
+    {
+        Py_XDECREF(build_plate_number);
+        return nullptr;
+    }
+    Py_DECREF(build_plate_number);
+
+    PyObject* model_module = PyImport_ImportModule("cura.UI.ObjectsModel");
+    PyObject* catalog = model_module != nullptr ? PyObject_GetAttrString(model_module, "catalog") : nullptr;
+    PyObject* group_name_template = catalog != nullptr ? PyObject_CallMethod(catalog, "i18nc", "ss", "@label", "Group #{group_nr}") : nullptr;
+    Py_XDECREF(catalog);
+    Py_XDECREF(model_module);
+    if (group_name_template == nullptr)
+    {
+        return nullptr;
+    }
+    const std::string template_text = as_string(group_name_template);
+    const std::size_t marker = template_text.find('#');
+    const std::string prefix_text = template_text.substr(0, marker == std::string::npos ? template_text.size() : marker);
+    PyObject* group_name_prefix = PyUnicode_FromString(prefix_text.c_str());
+    if (group_name_prefix == nullptr ||
+        PyObject_SetAttrString(model, "_group_name_template", group_name_template) < 0 ||
+        PyObject_SetAttrString(model, "_group_name_prefix", group_name_prefix) < 0)
+    {
+        Py_XDECREF(group_name_prefix);
+        Py_DECREF(group_name_template);
+        return nullptr;
+    }
+    Py_DECREF(group_name_prefix);
+    Py_DECREF(group_name_template);
+    Py_RETURN_NONE;
+}
+
+PyObject* objects_model_set_active_build_plate(PyObject*, PyObject* args)
+{
+    PyObject* model = nullptr;
+    long build_plate_number = 0;
+    if (!PyArg_ParseTuple(args, "Ol:objects_model_set_active_build_plate", &model, &build_plate_number))
+    {
+        return nullptr;
+    }
+
+    PyObject* current = PyObject_GetAttrString(model, "_build_plate_number");
+    if (current == nullptr)
+    {
+        return nullptr;
+    }
+    const int matches = object_equals_long(current, build_plate_number);
+    Py_DECREF(current);
+    if (matches < 0)
+    {
+        return nullptr;
+    }
+    if (matches == 0)
+    {
+        PyObject* value = PyLong_FromLong(build_plate_number);
+        if (value == nullptr || PyObject_SetAttrString(model, "_build_plate_number", value) < 0)
+        {
+            Py_XDECREF(value);
+            return nullptr;
+        }
+        Py_DECREF(value);
+        PyObject* update_result = PyObject_CallMethod(model, "_update", nullptr);
+        if (update_result == nullptr)
+        {
+            return nullptr;
+        }
+        Py_DECREF(update_result);
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* objects_model_get_nodes(PyObject*, PyObject* args)
+{
+    PyObject* model = nullptr;
+    if (!PyArg_ParseTuple(args, "O:objects_model_get_nodes", &model))
+    {
+        return nullptr;
+    }
+
+    PyObject* items = PyObject_GetAttrString(model, "items");
+    if (items == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* sequence = PySequence_Fast(items, "ObjectsModel items must be a sequence");
+    Py_DECREF(items);
+    if (sequence == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* result = PyList_New(0);
+    if (result == nullptr)
+    {
+        Py_DECREF(sequence);
+        return nullptr;
+    }
+
+    const Py_ssize_t size = PySequence_Fast_GET_SIZE(sequence);
+    for (Py_ssize_t index = 0; index < size; ++index)
+    {
+        PyObject* item = PySequence_Fast_GET_ITEM(sequence, index);
+        PyObject* node = get_item(item, "node");
+        if (node == nullptr || PyList_Append(result, node) != 0)
+        {
+            Py_DECREF(result);
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+    }
+
+    Py_DECREF(sequence);
+    return result;
+}
+
+PyObject* objects_model_on_scene_changed(PyObject*, PyObject* args)
+{
+    PyObject* model = nullptr;
+    PyObject* source = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:objects_model_on_scene_changed", &model, &source))
+    {
+        return nullptr;
+    }
+
+    PyObject* camera_type = import_attr("UM.Scene.Camera", "Camera");
+    const int is_camera = camera_type != nullptr ? PyObject_IsInstance(source, camera_type) : -1;
+    Py_XDECREF(camera_type);
+    if (is_camera < 0)
+    {
+        return nullptr;
+    }
+    if (is_camera == 0 && objects_model_schedule_update_impl(model) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* objects_model_schedule_update(PyObject*, PyObject* args)
+{
+    PyObject* model = nullptr;
+    if (!PyArg_ParseTuple(args, "O:objects_model_schedule_update", &model))
+    {
+        return nullptr;
+    }
+    if (objects_model_schedule_update_impl(model) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* objects_model_update(PyObject*, PyObject* args)
+{
+    PyObject* model = nullptr;
+    if (!PyArg_ParseTuple(args, "O:objects_model_update", &model))
+    {
+        return nullptr;
+    }
+
+    PyObject* application_class = import_attr("UM.Application", "Application");
+    PyObject* application = application_class != nullptr ? PyObject_CallMethod(application_class, "getInstance", nullptr) : nullptr;
+    PyObject* controller = application != nullptr ? PyObject_CallMethod(application, "getController", nullptr) : nullptr;
+    PyObject* scene = controller != nullptr ? PyObject_CallMethod(controller, "getScene", nullptr) : nullptr;
+    PyObject* root = scene != nullptr ? PyObject_CallMethod(scene, "getRoot", nullptr) : nullptr;
+    PyObject* preferences = application != nullptr ? PyObject_CallMethod(application, "getPreferences", nullptr) : nullptr;
+    PyObject* filter_current_build_plate_object = preferences != nullptr ? PyObject_CallMethod(preferences, "getValue", "s", "view/filter_current_build_plate") : nullptr;
+    PyObject* print_order_manager_class = import_attr("cura.PrintOrderManager", "PrintOrderManager");
+    PyObject* user_defined_print_order_object = print_order_manager_class != nullptr ? PyObject_CallMethod(print_order_manager_class, "isUserDefinedPrintOrderEnabled", nullptr) : nullptr;
+    PyObject* selection_class = import_attr("UM.Scene.Selection", "Selection");
+    PyObject* selection_checker = selection_class != nullptr ? PyObject_GetAttrString(selection_class, "isSelected") : nullptr;
+    PyObject* print_order_initializer = nullptr;
+    PyObject* group_name_prefix = PyObject_GetAttrString(model, "_group_name_prefix");
+    PyObject* build_plate_number = PyObject_GetAttrString(model, "_build_plate_number");
+    if (application == nullptr || controller == nullptr || scene == nullptr || root == nullptr || preferences == nullptr ||
+        filter_current_build_plate_object == nullptr || print_order_manager_class == nullptr || user_defined_print_order_object == nullptr ||
+        selection_checker == nullptr || group_name_prefix == nullptr || build_plate_number == nullptr)
+    {
+        Py_XDECREF(build_plate_number);
+        Py_XDECREF(group_name_prefix);
+        Py_XDECREF(selection_checker);
+        Py_XDECREF(selection_class);
+        Py_XDECREF(user_defined_print_order_object);
+        Py_XDECREF(print_order_manager_class);
+        Py_XDECREF(filter_current_build_plate_object);
+        Py_XDECREF(preferences);
+        Py_XDECREF(root);
+        Py_XDECREF(scene);
+        Py_XDECREF(controller);
+        Py_XDECREF(application);
+        Py_XDECREF(application_class);
+        return nullptr;
+    }
+
+    const int filter_current_build_plate = filter_current_build_plate_object == Py_True ? 1 : 0;
+    const int user_defined_print_order = as_bool(user_defined_print_order_object);
+    if (user_defined_print_order < 0)
+    {
+        Py_DECREF(build_plate_number);
+        Py_DECREF(group_name_prefix);
+        Py_DECREF(selection_checker);
+        Py_DECREF(selection_class);
+        Py_DECREF(user_defined_print_order_object);
+        Py_DECREF(print_order_manager_class);
+        Py_DECREF(filter_current_build_plate_object);
+        Py_DECREF(preferences);
+        Py_DECREF(root);
+        Py_DECREF(scene);
+        Py_DECREF(controller);
+        Py_DECREF(application);
+        Py_DECREF(application_class);
+        return nullptr;
+    }
+
+    print_order_initializer = user_defined_print_order == 1
+        ? PyObject_GetAttrString(print_order_manager_class, "initializePrintOrders")
+        : Py_NewRef(Py_None);
+    if (print_order_initializer == nullptr)
+    {
+        Py_DECREF(build_plate_number);
+        Py_DECREF(group_name_prefix);
+        Py_DECREF(selection_checker);
+        Py_DECREF(selection_class);
+        Py_DECREF(user_defined_print_order_object);
+        Py_DECREF(print_order_manager_class);
+        Py_DECREF(filter_current_build_plate_object);
+        Py_DECREF(preferences);
+        Py_DECREF(root);
+        Py_DECREF(scene);
+        Py_DECREF(controller);
+        Py_DECREF(application);
+        Py_DECREF(application_class);
+        return nullptr;
+    }
+
+    PyObject* scene_nodes = PyList_New(0);
+    if (scene_nodes == nullptr || objects_model_collect_scene_nodes_depth_first(root, scene_nodes) != 0)
+    {
+        Py_XDECREF(scene_nodes);
+        Py_DECREF(build_plate_number);
+        Py_DECREF(group_name_prefix);
+        Py_DECREF(print_order_initializer);
+        Py_DECREF(selection_checker);
+        Py_DECREF(selection_class);
+        Py_DECREF(user_defined_print_order_object);
+        Py_DECREF(print_order_manager_class);
+        Py_DECREF(filter_current_build_plate_object);
+        Py_DECREF(preferences);
+        Py_DECREF(root);
+        Py_DECREF(scene);
+        Py_DECREF(controller);
+        Py_DECREF(application);
+        Py_DECREF(application_class);
+        return nullptr;
+    }
+
+    PyObject* helper_args = PyTuple_Pack(7, scene_nodes, group_name_prefix, build_plate_number,
+        filter_current_build_plate ? Py_True : Py_False,
+        user_defined_print_order ? Py_True : Py_False,
+        selection_checker, print_order_initializer);
+    Py_DECREF(scene_nodes);
+    Py_DECREF(build_plate_number);
+    Py_DECREF(group_name_prefix);
+    Py_DECREF(print_order_initializer);
+    Py_DECREF(selection_checker);
+    Py_DECREF(selection_class);
+    Py_DECREF(user_defined_print_order_object);
+    Py_DECREF(print_order_manager_class);
+    Py_DECREF(filter_current_build_plate_object);
+    Py_DECREF(preferences);
+    Py_DECREF(root);
+    Py_DECREF(scene);
+    Py_DECREF(controller);
+    Py_DECREF(application);
+    Py_DECREF(application_class);
+    if (helper_args == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* items = build_objects_model_entries_from_nodes(nullptr, helper_args);
+    Py_DECREF(helper_args);
+    if (items == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* result = PyObject_CallMethod(model, "setItems", "O", items);
+    Py_DECREF(items);
+    if (result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(result);
+    Py_RETURN_NONE;
+}
+
 PyObject* build_objects_model_entries_from_nodes(PyObject*, PyObject* args)
 {
     PyObject* nodes = nullptr;

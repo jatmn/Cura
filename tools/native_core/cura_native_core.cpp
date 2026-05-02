@@ -90,6 +90,7 @@ PyObject* call_node_method(PyObject* node, const char* method);
 PyObject* call_node_decoration(PyObject* node, const char* decoration);
 PyObject* call_iterator_class(PyObject* iterator_class, PyObject* root);
 PyObject* sort_visibility_presets_fast(PyObject* sequence);
+PyObject* build_objects_model_entries_from_nodes(PyObject*, PyObject* args);
 PyObject* build_extruder_settings_cache(PyObject*, PyObject* args);
 PyObject* update_global_settings_for_start_gcode(PyObject*, PyObject* args);
 
