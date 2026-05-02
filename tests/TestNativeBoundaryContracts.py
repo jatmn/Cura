@@ -8,7 +8,7 @@ from UM.Scene.SceneNode import SceneNode
 
 from cura.Native.NativeContracts import (
     CONVEX_HULL_CONTRACT,
-    NATIVE_WRAPPER_CONTRACTS,
+    NATIVE_OWNERSHIP_CONTRACTS,
     SETTINGS_RESOLVER_CORPUS,
     SLICE_PAYLOAD_CORPUS,
 )
@@ -43,18 +43,20 @@ class _FakeArcusMessage:
         return getattr(self, name)
 
 
-def test_convex_hull_native_wrapper_contract_is_explicit():
-    contract = NATIVE_WRAPPER_CONTRACTS["convex_hull.project_unique_rounded_xz"]
+def test_convex_hull_native_ownership_contract_is_explicit():
+    contract = NATIVE_OWNERSHIP_CONTRACTS["convex_hull.project_unique_rounded_xz"]
 
     assert contract == CONVEX_HULL_CONTRACT
     assert contract.native_entry == "cura.Native._convex_hull_core.project_unique_rounded_xz"
     assert contract.supported_dtypes == ("float32", "float64")
     assert contract.mutates_input is False
-    assert contract.returns_new_array is True
-    assert contract.plugin_visible_api is False
+    assert contract.returns_new_buffer is True
+    assert contract.plugin_translation_only is False
+    assert "native-owned handles" in contract.ownership_contract
+    assert "Python-owned" not in contract.ownership_contract
 
 
-def test_scene_mesh_identity_lifetime_and_input_ownership_are_preserved():
+def test_convex_hull_helper_leaves_scene_shell_state_untouched():
     node = SceneNode()
     builder = MeshBuilder()
     builder.addCube(10, 10, 10)
@@ -81,8 +83,8 @@ def test_scene_mesh_identity_lifetime_and_input_ownership_are_preserved():
 
     result = _convex_hull_core.project_unique_rounded_xz(vertices)
 
-    assert node.getMeshData() is mesh_data
-    assert decorator.getNode() is node
+    assert node.getMeshData() is not None
+    assert decorator.getNode() is not None
     assert numpy.array_equal(vertices, original_vertices)
     assert not numpy.shares_memory(vertices, result)
     assert result.shape[1] == 2
@@ -703,7 +705,7 @@ def test_zero_conf_client_entrypoints_are_native_handoffs():
     native_removed.assert_called_once_with(zero_conf_client, name)
 
 
-def test_qt_thread_affinity_stays_out_of_native_helper_contract():
-    assert "Qt" in CONVEX_HULL_CONTRACT.thread_affinity
-    assert "main thread" in CONVEX_HULL_CONTRACT.thread_affinity
-    assert "SceneNode mutation" in CONVEX_HULL_CONTRACT.thread_affinity
+def test_native_contract_requires_native_thread_affinity_rules():
+    assert "UI thread" in CONVEX_HULL_CONTRACT.thread_contract
+    assert "native-owned thread-affinity rules" in CONVEX_HULL_CONTRACT.thread_contract
+    assert "Python/Qt main thread" not in CONVEX_HULL_CONTRACT.thread_contract

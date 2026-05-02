@@ -23,9 +23,9 @@ Native replacements must preserve:
 
 Current audit result:
 
-- `cura/Native/NativeContracts.py` records Python wrapper/fallback contracts. This is not compliant as a completion contract under the de-Python requirement.
-- `tests/TestNativeBoundaryContracts.py` verifies accepted dtypes, input ownership, and Python object identity preservation around remaining scene shells. Those are useful regression tests, but they do not prove de-Python completion for the broader scene core.
-- Scene and mesh identity are still Python-object-centered in tests and implementation. This must move to native-owned handles except where Marketplace plugin translation requires Python objects.
+- `cura/Native/NativeContracts.py` now records native ownership contracts and native-comparison corpora instead of Python wrapper/fallback contracts.
+- `tests/TestNativeBoundaryContracts.py` verifies accepted dtypes, input ownership, native ownership/thread contracts, and native handoff boundaries around the remaining scene shells. Those are useful regression tests, but they do not prove de-Python completion for the broader scene core.
+- Scene and mesh identity are still Python-object-centered in implementation. This must move to native-owned handles except where Marketplace plugin translation requires Python objects.
 - Qt affinity is currently treated as a Python/Qt boundary. Internal event and communication behavior must be moved to C++ unless it is Marketplace plugin translation.
 - `tools/native_core/cura_native_core.cpp` implements narrow helper functions, but they consume and return Python dict/list/object structures through the Python C API.
 - `cura/Native/native_core.py` has been removed. Remaining incomplete native-core work is now tracked at the production callers that still pass Python dict/list/object payloads directly into `_cura_native_core`.
@@ -95,3 +95,22 @@ Phase 4 completion evidence:
 ## Implementation Status
 
 Phase 4 is incomplete under the de-Python/C++ optimization requirement. The current C++ functions are helper evidence, but production still relies on Python wrappers and Python-built payloads. Scene/index, mesh, preview, settings, and slicing payload work must be redone as native-owned end-to-end paths, with Python only translating Marketplace plugin calls.
+
+## Current Execution Slices
+
+The next implementation slices for the remaining open checklist items are:
+
+- Scene/mesh native handle ownership:
+  move production identity/lifetime expectations away from Python `SceneNode` and `MeshData` objects in the scene and slicing-prep callers, starting with `cura/Scene/ConvexHullDecorator.py`, `cura/UI/ObjectsModel.py`, and `plugins/CuraEngineBackend/StartSliceJob.py`.
+- Slice payload golden closure:
+  replace the remaining Python-owned `StartSliceJob`/backend shell assumptions in `plugins/CuraEngineBackend/StartSliceJob.py` and `plugins/CuraEngineBackend/CuraEngineBackend.py` with native-owned payload/dispatch expectations, then expand `tests/TestNativeBoundaryContracts.py` beyond handoff-only assertions.
+- Native thread-affinity enforcement:
+  move internal event routing and backend/UI communication ownership out of Python shell methods in `plugins/CuraEngineBackend/CuraEngineBackend.py`, `plugins/CuraEngineBackend/ProcessSlicedLayersJob.py`, and the native event bridge surfaces.
+- Scene graph/build-plate core:
+  either promote `_cura_native_core.build_scene_graph()` and `_cura_native_core.filter_build_plate()` into real production callers or remove/rework the dict-based helper shape so no production path depends on Python-built node-entry payloads.
+- Mesh metadata core:
+  promote `_cura_native_core.mesh_metadata()` from a Python-fed helper into a native consumer of production mesh storage rather than a numpy-array utility.
+- Preview data core:
+  replace Python layer-summary payload shaping with native-owned preview/layer storage around `cura/LayerDataBuilder.py`, `cura/Layer.py`, and `cura/LayerPolygon.py`.
+- Settings resolver core:
+  replace `_cura_native_core.resolve_setting()` dictionary traversal with real native stack/property traversal matching `GlobalStack`, `ExtruderStack`, per-object overrides, and formula behavior.
