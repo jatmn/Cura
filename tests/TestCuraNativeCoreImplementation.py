@@ -1732,6 +1732,13 @@ def test_native_process_sliced_layers_job_builds_preview_data_in_native_code():
     class FakeMeshData:
         pass
 
+    class FakeLayerData:
+        last_kwargs = None
+
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            FakeLayerData.last_kwargs = kwargs
+
     class FakeLayerDataLayer:
         def __init__(self):
             self.polygons = []
@@ -1752,6 +1759,9 @@ def test_native_process_sliced_layers_job_builds_preview_data_in_native_code():
         def getLayer(self, number):
             return self.layers[number]
 
+        def getLayers(self):
+            return self.layers
+
         def setLayerHeight(self, number, height):
             self.layers[number].height = height
 
@@ -1760,23 +1770,33 @@ def test_native_process_sliced_layers_job_builds_preview_data_in_native_code():
 
         def build(self, material_color_map, line_type_brightness):
             self.build_args = (material_color_map, line_type_brightness)
-            return {"mesh": "layer", "colors": material_color_map, "brightness": line_type_brightness}
+            return _cura_native_core.build_layer_data(self, material_color_map, line_type_brightness)
 
     class FakeLayerPolygon:
         last_instance = None
 
         def __init__(self, extruder, line_types, points, line_widths, line_thicknesses, line_feedrates):
             self.extruder = extruder
-            self.line_types = line_types
-            self.points = points
-            self.line_widths = line_widths
-            self.line_thicknesses = line_thicknesses
-            self.line_feedrates = line_feedrates
+            self.types = line_types
+            self.data = points
+            self.lineWidths = line_widths
+            self.lineThicknesses = line_thicknesses
+            self.lineFeedrates = line_feedrates
             self.cache_built = False
+            self._colors = numpy.array(
+                [
+                    [0.2, 0.4, 0.6, 1.0],
+                    [0.7, 0.1, 0.3, 1.0],
+                ],
+                dtype = numpy.float32,
+            )
             FakeLayerPolygon.last_instance = self
 
         def buildCache(self):
             self.cache_built = True
+
+        def getColors(self):
+            return self._colors
 
     class FakeLayerDataDecorator:
         def __init__(self):
@@ -1822,7 +1842,7 @@ def test_native_process_sliced_layers_job_builds_preview_data_in_native_code():
         def __init__(self):
             self.extruder = 0
             self.line_type = b"\x01\x02"
-            self.points = numpy.array([1.0, 2.0, 3.0, 4.0], dtype = numpy.float32).tobytes()
+            self.points = numpy.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], dtype = numpy.float32).tobytes()
             self.point_type = 0
             self.line_width = numpy.array([0.4, 0.5], dtype = numpy.float32).tobytes()
             self.line_thickness = numpy.array([0.2, 0.3], dtype = numpy.float32).tobytes()
@@ -1860,6 +1880,7 @@ def test_native_process_sliced_layers_job_builds_preview_data_in_native_code():
             patch("cura.Scene.CuraSceneNode.CuraSceneNode", FakeNode), \
             patch("cura.Scene.BuildPlateDecorator.BuildPlateDecorator", FakeBuildPlateDecorator), \
             patch("cura.LayerDataBuilder.LayerDataBuilder", FakeLayerDataBuilder), \
+            patch("cura.LayerData.LayerData", FakeLayerData), \
             patch("cura.LayerPolygon.LayerPolygon", FakeLayerPolygon), \
             patch("cura.LayerDataDecorator.LayerDataDecorator", FakeLayerDataDecorator), \
             patch("cura.Settings.ExtruderManager.ExtruderManager.getInstance", return_value = FakeManager()), \
@@ -1879,14 +1900,15 @@ def test_native_process_sliced_layers_job_builds_preview_data_in_native_code():
     assert isinstance(FakeNode.last_instance.position, FakeVector)
     assert FakeNode.last_instance.position.x == -100.0
     assert FakeNode.last_instance.position.z == 100.0
-    assert isinstance(FakeLayerPolygon.last_instance.points, numpy.ndarray)
-    assert FakeLayerPolygon.last_instance.points.shape == (2, 3)
-    assert FakeLayerPolygon.last_instance.points.dtype == numpy.float32
+    assert isinstance(FakeLayerPolygon.last_instance.data, numpy.ndarray)
+    assert FakeLayerPolygon.last_instance.data.shape == (3, 3)
+    assert FakeLayerPolygon.last_instance.data.dtype == numpy.float32
     assert FakeLayerPolygon.last_instance.cache_built is True
-    material_color_map, brightness = FakeLayerDataBuilder.last_instance.build_args
-    assert material_color_map.shape == (1, 4)
-    assert brightness == 1.0
-    assert numpy.allclose(material_color_map[0], [0x11 / 255.0, 0x22 / 255.0, 0x33 / 255.0, 1.0])
+    layer_data_kwargs = FakeLayerData.last_kwargs
+    assert layer_data_kwargs is not None
+    assert numpy.allclose(layer_data_kwargs["attributes"]["colors"]["value"][0], [0x11 / 255.0, 0x22 / 255.0, 0x33 / 255.0, 1.0])
+    assert numpy.allclose(layer_data_kwargs["colors"][0], [0.2, 0.4, 0.6, 1.0])
+    assert numpy.allclose(layer_data_kwargs["vertices"], [[1.0, 0.2, -2.0], [3.0, 0.2, -4.0], [3.0, 0.2, -4.0], [5.0, 0.2, -6.0]])
 
 
 def test_native_process_sliced_layers_job_active_view_handler_is_native():
@@ -1937,6 +1959,69 @@ def test_native_process_sliced_layers_job_active_view_handler_is_native():
         _cura_native_core.process_sliced_layers_job_on_active_view_changed(hidden_job)
 
     hidden_job._progress_message.hide.assert_called_once_with()
+
+
+def test_native_build_layer_data_packs_preview_mesh_attributes():
+    class FakeLayerData:
+        last_kwargs = None
+
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            FakeLayerData.last_kwargs = kwargs
+
+    class FakePolygon:
+        def __init__(self):
+            self.extruder = 0
+            self.types = numpy.array([[1], [8]], dtype = numpy.int32)
+            self.data = numpy.array(
+                [
+                    [0.0, 0.2, 0.0],
+                    [1.0, 0.2, 0.0],
+                    [2.0, 0.2, 0.0],
+                ],
+                dtype = numpy.float32,
+            )
+            self.lineWidths = numpy.array([[0.4], [0.1]], dtype = numpy.float32)
+            self.lineThicknesses = numpy.array([[0.2], [0.0]], dtype = numpy.float32)
+            self.lineFeedrates = numpy.array([[30.0], [10.0]], dtype = numpy.float32)
+            self._colors = numpy.array(
+                [
+                    [0.8, 0.6, 0.4, 1.0],
+                    [0.1, 0.2, 0.3, 1.0],
+                ],
+                dtype = numpy.float32,
+            )
+
+        def getColors(self):
+            return self._colors
+
+    class FakeLayer:
+        def __init__(self):
+            self.polygons = [FakePolygon()]
+            self._element_count = 0
+
+    class FakeBuilder:
+        def __init__(self):
+            self._layers = {4: FakeLayer()}
+            self._element_counts = {}
+
+        def getLayers(self):
+            return self._layers
+
+    builder = FakeBuilder()
+    material_color_map = numpy.array([[0.9, 0.8, 0.7, 1.0]], dtype = numpy.float32)
+
+    with patch("cura.LayerData.LayerData", FakeLayerData):
+        result = _cura_native_core.build_layer_data(builder, material_color_map, 0.5)
+
+    assert isinstance(result, FakeLayerData)
+    assert builder._element_counts == {4: 4}
+    assert builder._layers[4]._element_count == 4
+    assert numpy.allclose(FakeLayerData.last_kwargs["vertices"], [[0.0, 0.2, 0.0], [1.0, 0.2, 0.0], [1.0, 0.2, 0.0], [2.0, 0.2, 0.0]])
+    assert numpy.allclose(FakeLayerData.last_kwargs["indices"], [0, 1, 2, 3])
+    assert numpy.allclose(FakeLayerData.last_kwargs["colors"][0], [0.4, 0.3, 0.2, 1.0])
+    assert numpy.allclose(FakeLayerData.last_kwargs["attributes"]["colors"]["value"][0], [0.9, 0.8, 0.7, 1.0])
+    assert numpy.allclose(FakeLayerData.last_kwargs["attributes"]["colors"]["value"][2], [0.05, 0.1, 0.15, 1.0])
 
 
 def test_native_backend_gcode_handlers_and_slice_uuid_update_native_state():

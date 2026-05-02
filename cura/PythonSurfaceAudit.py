@@ -66,11 +66,27 @@ PRODUCTION_PYTHON_SURFACES: Dict[str, PythonSurface] = {
     ),
     "preview_layer_data_builder": PythonSurface(
         path = "cura/LayerDataBuilder.py",
+        classification = "native_facade",
+        owner = "preview",
+        python_work = ("MeshBuilder shell", "layer registry shell"),
+        native_task = "",
+        completion_gate = "C++ owns LayerDataBuilder.build(), preview layer-data packing, element counts, and render-data attribute output"
+    ),
+    "preview_layer_mesh": PythonSurface(
+        path = "cura/Layer.py",
         classification = "migration_candidate",
         owner = "preview",
-        python_work = ("preview mesh building", "layer data aggregation", "layer render data construction"),
-        native_task = "native.preview_layer_data",
-        completion_gate = "C++ owns preview layer mesh construction, layer-data aggregation, and render-data output without Python builder classes"
+        python_work = ("per-layer mesh assembly", "jump mesh assembly", "layer polygon aggregation"),
+        native_task = "native.preview_layer_mesh",
+        completion_gate = "C++ owns per-layer preview mesh and jump-mesh construction without Python Layer builders"
+    ),
+    "preview_layer_polygon": PythonSurface(
+        path = "cura/LayerPolygon.py",
+        classification = "migration_candidate",
+        owner = "preview",
+        python_work = ("polygon line mesh expansion", "jump filtering", "line stats and normals"),
+        native_task = "native.preview_layer_polygon",
+        completion_gate = "C++ owns polygon line expansion, jump filtering, normals, and line statistics without Python LayerPolygon helpers"
     ),
     "setting_visibility_model": PythonSurface(
         path = "cura/Machines/Models/SettingVisibilityPresetsModel.py",

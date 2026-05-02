@@ -12,6 +12,7 @@ from cura.Native.NativeContracts import (
     SLICE_PAYLOAD_CORPUS,
 )
 from cura.Native import _convex_hull_core
+from cura import LayerDataBuilder as LayerDataBuilderModule
 from cura.Scene.ConvexHullDecorator import ConvexHullDecorator
 from plugins.CuraEngineBackend import CuraEngineBackend as CuraEngineBackendModule
 from plugins.CuraEngineBackend import ProcessSlicedLayersJob as ProcessSlicedLayersJobModule
@@ -319,6 +320,30 @@ def test_process_sliced_layers_job_is_a_native_handoff():
 
     native_run.assert_called_once_with(job)
     native_active_view.assert_called_once_with(job)
+
+
+def test_layer_data_builder_build_is_a_native_handoff():
+    builder = object.__new__(LayerDataBuilderModule.LayerDataBuilder)
+    builder._layers = {0: object()}
+    material_color_map = numpy.array([[0.1, 0.2, 0.3, 1.0]], dtype = numpy.float32)
+
+    with patch.object(LayerDataBuilderModule._cura_native_core, "build_layer_data", return_value = {"layer_data": True}) as native_build:
+        result = LayerDataBuilderModule.LayerDataBuilder.build(builder, material_color_map, 0.5)
+
+    assert result == {"layer_data": True}
+    native_build.assert_called_once_with(builder, material_color_map, 0.5)
+
+
+def test_layer_data_builder_build_measured_is_a_native_handoff():
+    builder = object.__new__(LayerDataBuilderModule.LayerDataBuilder)
+    builder._layers = {0: object()}
+    material_color_map = numpy.array([[0.1, 0.2, 0.3, 1.0]], dtype = numpy.float32)
+
+    with patch.object(LayerDataBuilderModule._cura_native_core, "build_layer_data", return_value = {"layer_data": True}) as native_build:
+        result = LayerDataBuilderModule.LayerDataBuilder._buildMeasured(builder, material_color_map, 0.5)
+
+    assert result == {"layer_data": True}
+    native_build.assert_called_once_with(builder, material_color_map, 0.5)
 
 
 def test_qt_thread_affinity_stays_out_of_native_helper_contract():
