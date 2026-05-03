@@ -84,7 +84,50 @@ struct NetworkDiscoveryState
     bool started = false;
 };
 
+struct NativeMeshState
+{
+    std::uint64_t handle = 0;
+    PyObject* mesh = nullptr;
+    PyObject* vertices = nullptr;
+    PyObject* indices = nullptr;
+    bool has_vertices = false;
+    Py_ssize_t vertex_count = 0;
+    std::array<double, 3> bounds_min = {0.0, 0.0, 0.0};
+    std::array<double, 3> bounds_max = {0.0, 0.0, 0.0};
+};
+
+struct NativeSceneNodeState
+{
+    std::uint64_t handle = 0;
+    PyObject* node = nullptr;
+    std::uint64_t parent_handle = 0;
+    std::vector<std::uint64_t> children;
+    bool has_build_plate = false;
+    bool has_invalid_build_plate = false;
+    long build_plate = 0;
+    bool visible = true;
+    bool is_sliceable = false;
+    bool is_group = false;
+    bool is_non_printing = false;
+    bool outside_build_area = false;
+    std::uint64_t mesh_handle = 0;
+};
+
+struct NativeSceneRegistryState
+{
+    std::uint64_t next_node_handle = 1;
+    std::uint64_t next_mesh_handle = 1;
+    std::map<PyObject*, std::uint64_t> node_handles;
+    std::map<PyObject*, std::uint64_t> mesh_handles;
+    std::map<std::uint64_t, NativeSceneNodeState> nodes;
+    std::map<std::uint64_t, NativeMeshState> meshes;
+    std::vector<std::uint64_t> traversal_handles;
+    std::vector<std::uint64_t> root_handles;
+    std::map<long, std::vector<std::uint64_t>> build_plates;
+};
+
 constexpr const char* NETWORK_DISCOVERY_STATE_CAPSULE = "cura.native.NetworkDiscoveryState";
+constexpr const char* SCENE_REGISTRY_STATE_CAPSULE = "cura.native.SceneRegistryState";
 
 PyObject* call_node_method(PyObject* node, const char* method);
 PyObject* call_node_decoration(PyObject* node, const char* decoration);

@@ -2,6 +2,8 @@ PyMethodDef methods[] = {
     {"mesh_metadata", mesh_metadata, METH_VARARGS, "Return native mesh metadata for a vertex array."},
     {"build_scene_graph", build_scene_graph, METH_VARARGS, "Build native scene hierarchy and build-plate indexes."},
     {"filter_build_plate", filter_build_plate, METH_VARARGS, "Filter visible node ids for a build plate."},
+    {"scene_node_handle", scene_node_handle, METH_VARARGS, "Return the stable native handle for a scene node."},
+    {"scene_mesh_handle", scene_mesh_handle, METH_VARARGS, "Return the stable native handle for a node mesh."},
     {"summarize_preview_layers", summarize_preview_layers, METH_VARARGS, "Summarize preview layer data."},
     {"resolve_setting", resolve_setting, METH_VARARGS, "Resolve a setting from fixed Cura stack precedence."},
     {"build_backend_plugin_payload", build_backend_plugin_payload, METH_VARARGS, "Build sorted CuraEngine backend plugin payloads."},

@@ -948,10 +948,28 @@ PyObject* objects_model_update(PyObject*, PyObject* args)
         return nullptr;
     }
 
-    PyObject* scene_nodes = PyList_New(0);
-    if (scene_nodes == nullptr || objects_model_collect_scene_nodes_depth_first(root, scene_nodes) != 0)
+    NativeSceneRegistryState* scene_registry = nullptr;
+    if (sync_scene_registry(scene, &scene_registry, 0) != 0)
     {
-        Py_XDECREF(scene_nodes);
+        Py_DECREF(build_plate_number);
+        Py_DECREF(group_name_prefix);
+        Py_DECREF(print_order_initializer);
+        Py_DECREF(selection_checker);
+        Py_DECREF(selection_class);
+        Py_DECREF(user_defined_print_order_object);
+        Py_DECREF(print_order_manager_class);
+        Py_DECREF(filter_current_build_plate_object);
+        Py_DECREF(preferences);
+        Py_DECREF(root);
+        Py_DECREF(scene);
+        Py_DECREF(controller);
+        Py_DECREF(application);
+        Py_DECREF(application_class);
+        return nullptr;
+    }
+    PyObject* scene_nodes = build_node_list_from_handles(scene_registry, scene_registry->traversal_handles);
+    if (scene_nodes == nullptr)
+    {
         Py_DECREF(build_plate_number);
         Py_DECREF(group_name_prefix);
         Py_DECREF(print_order_initializer);

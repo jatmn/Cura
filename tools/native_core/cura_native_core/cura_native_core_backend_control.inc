@@ -26,57 +26,25 @@ PyObject* get_scene_depth_first_iterator(PyObject* scene)
 
 PyObject* build_num_objects_per_plate(PyObject* scene)
 {
-    PyObject* iterator = get_scene_depth_first_iterator(scene);
-    if (iterator == nullptr)
+    NativeSceneRegistryState* scene_registry = nullptr;
+    if (sync_scene_registry(scene, &scene_registry, 0) != 0)
     {
         return nullptr;
     }
 
     std::map<long, long> counts;
-    PyObject* node = nullptr;
-    while ((node = PyIter_Next(iterator)) != nullptr)
+    for (const std::uint64_t handle : scene_registry->traversal_handles)
     {
-        PyObject* is_sliceable = call_node_decoration(node, "isSliceable");
-        const int sliceable = is_sliceable != nullptr ? PyObject_IsTrue(is_sliceable) : -1;
-        Py_XDECREF(is_sliceable);
-        if (sliceable < 0)
+        auto node_entry = scene_registry->nodes.find(handle);
+        if (node_entry == scene_registry->nodes.end())
         {
-            Py_DECREF(node);
-            Py_DECREF(iterator);
-            return nullptr;
-        }
-        if (!sliceable)
-        {
-            Py_DECREF(node);
             continue;
         }
-
-        PyObject* build_plate_number = call_node_decoration(node, "getBuildPlateNumber");
-        if (build_plate_number == nullptr)
+        if (!node_entry->second.is_sliceable || !node_entry->second.has_build_plate)
         {
-            Py_DECREF(node);
-            Py_DECREF(iterator);
-            return nullptr;
+            continue;
         }
-        if (build_plate_number != Py_None)
-        {
-            const long build_plate = PyLong_AsLong(build_plate_number);
-            if (PyErr_Occurred())
-            {
-                Py_DECREF(build_plate_number);
-                Py_DECREF(node);
-                Py_DECREF(iterator);
-                return nullptr;
-            }
-            counts[build_plate] += 1;
-        }
-        Py_DECREF(build_plate_number);
-        Py_DECREF(node);
-    }
-    Py_DECREF(iterator);
-    if (PyErr_Occurred())
-    {
-        return nullptr;
+        counts[node_entry->second.build_plate] += 1;
     }
 
     PyObject* result = PyDict_New();

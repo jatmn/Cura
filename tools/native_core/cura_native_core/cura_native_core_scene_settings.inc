@@ -1,5 +1,767 @@
 PyObject* get_scene_depth_first_iterator(PyObject* scene);
 
+void destroy_native_mesh_state(NativeMeshState& state)
+{
+    Py_XDECREF(state.indices);
+    Py_XDECREF(state.vertices);
+    Py_XDECREF(state.mesh);
+    state.indices = nullptr;
+    state.vertices = nullptr;
+    state.mesh = nullptr;
+}
+
+NativeMeshState retain_native_mesh_state(const NativeMeshState& state)
+{
+    NativeMeshState retained = state;
+    Py_XINCREF(retained.mesh);
+    Py_XINCREF(retained.vertices);
+    Py_XINCREF(retained.indices);
+    return retained;
+}
+
+void destroy_native_scene_node_state(NativeSceneNodeState& state)
+{
+    Py_XDECREF(state.node);
+    state.node = nullptr;
+}
+
+void destroy_scene_registry_state(NativeSceneRegistryState* state)
+{
+    if (state == nullptr)
+    {
+        return;
+    }
+    for (auto& entry : state->nodes)
+    {
+        destroy_native_scene_node_state(entry.second);
+    }
+    for (auto& entry : state->meshes)
+    {
+        destroy_native_mesh_state(entry.second);
+    }
+    delete state;
+}
+
+void destroy_temporary_scene_registry_entries(std::map<std::uint64_t, NativeSceneNodeState>& nodes,
+                                              std::map<std::uint64_t, NativeMeshState>& meshes)
+{
+    for (auto& entry : nodes)
+    {
+        destroy_native_scene_node_state(entry.second);
+    }
+    nodes.clear();
+    for (auto& entry : meshes)
+    {
+        destroy_native_mesh_state(entry.second);
+    }
+    meshes.clear();
+}
+
+void clear_scene_registry_mesh_states(NativeSceneRegistryState* state)
+{
+    if (state == nullptr)
+    {
+        return;
+    }
+    for (auto& entry : state->meshes)
+    {
+        destroy_native_mesh_state(entry.second);
+    }
+    state->meshes.clear();
+}
+
+void destroy_scene_registry_capsule(PyObject* capsule)
+{
+    void* pointer = PyCapsule_GetPointer(capsule, SCENE_REGISTRY_STATE_CAPSULE);
+    if (pointer == nullptr)
+    {
+        PyErr_Clear();
+        return;
+    }
+    destroy_scene_registry_state(static_cast<NativeSceneRegistryState*>(pointer));
+}
+
+NativeSceneRegistryState* get_scene_registry_state(PyObject* capsule)
+{
+    return static_cast<NativeSceneRegistryState*>(PyCapsule_GetPointer(capsule, SCENE_REGISTRY_STATE_CAPSULE));
+}
+
+constexpr int SCENE_REGISTRY_SYNC_MESH_METADATA = 1 << 1;
+
+std::uint64_t get_or_create_native_handle(std::map<PyObject*, std::uint64_t>& handles, std::uint64_t& next_handle, PyObject* object)
+{
+    auto existing = handles.find(object);
+    if (existing != handles.end())
+    {
+        return existing->second;
+    }
+    const std::uint64_t handle = next_handle++;
+    handles.emplace(object, handle);
+    return handle;
+}
+
+int optional_object_bool_attr(PyObject* object, const char* attr_name, int default_value)
+{
+    if (!PyObject_HasAttrString(object, attr_name))
+    {
+        return default_value;
+    }
+    PyObject* value = PyObject_GetAttrString(object, attr_name);
+    if (value == nullptr)
+    {
+        return -1;
+    }
+    const int result = as_bool(value);
+    Py_DECREF(value);
+    return result;
+}
+
+int optional_node_visible(PyObject* node)
+{
+    if (!PyObject_HasAttrString(node, "isVisible"))
+    {
+        return 1;
+    }
+    PyObject* visible = PyObject_CallMethod(node, "isVisible", nullptr);
+    if (visible == nullptr)
+    {
+        return -1;
+    }
+    const int result = as_bool(visible);
+    Py_DECREF(visible);
+    return result;
+}
+
+int optional_node_outside_build_area(PyObject* node)
+{
+    if (!PyObject_HasAttrString(node, "_outside_buildarea"))
+    {
+        return 0;
+    }
+    PyObject* outside = PyObject_GetAttrString(node, "_outside_buildarea");
+    if (outside == nullptr)
+    {
+        return -1;
+    }
+    const int result = as_bool(outside);
+    Py_DECREF(outside);
+    return result;
+}
+
+int optional_node_decoration_bool(PyObject* node, const char* decoration, int default_value)
+{
+    PyObject* value = call_node_decoration(node, decoration);
+    if (value == nullptr)
+    {
+        return -1;
+    }
+    if (value == Py_None)
+    {
+        Py_DECREF(value);
+        return default_value;
+    }
+    const int result = as_bool(value);
+    Py_DECREF(value);
+    if (result < 0)
+    {
+        return -1;
+    }
+    return result;
+}
+
+int set_optional_native_handle_attr(PyObject* object, const char* attr_name, std::uint64_t handle)
+{
+    PyObject* value = PyLong_FromUnsignedLongLong(handle);
+    if (value == nullptr)
+    {
+        return -1;
+    }
+    const int result = PyObject_SetAttrString(object, attr_name, value);
+    Py_DECREF(value);
+    if (result < 0)
+    {
+        PyErr_Clear();
+        return 0;
+    }
+    return 0;
+}
+
+int get_optional_native_handle_attr(PyObject* object, const char* attr_name, std::uint64_t& handle)
+{
+    handle = 0;
+    if (!PyObject_HasAttrString(object, attr_name))
+    {
+        return 0;
+    }
+    PyObject* value = PyObject_GetAttrString(object, attr_name);
+    if (value == nullptr)
+    {
+        PyErr_Clear();
+        return 0;
+    }
+    const unsigned long long parsed = PyLong_AsUnsignedLongLong(value);
+    Py_DECREF(value);
+    if (PyErr_Occurred())
+    {
+        PyErr_Clear();
+        return 0;
+    }
+    if (parsed == 0)
+    {
+        return 0;
+    }
+    handle = static_cast<std::uint64_t>(parsed);
+    return 1;
+}
+
+int populate_native_mesh_state(PyObject* mesh, std::uint64_t handle, NativeMeshState& state)
+{
+    state.handle = handle;
+    Py_INCREF(mesh);
+    state.mesh = mesh;
+    PyObject* vertices = PyObject_CallMethod(mesh, "getVertices", nullptr);
+    if (vertices == nullptr)
+    {
+        destroy_native_mesh_state(state);
+        return -1;
+    }
+    state.vertices = vertices;
+
+    if (vertices == Py_None)
+    {
+        state.has_vertices = false;
+        return 0;
+    }
+
+    PyArrayObject* input = reinterpret_cast<PyArrayObject*>(PyArray_FROM_OTF(vertices, NPY_DOUBLE, NPY_ARRAY_IN_ARRAY));
+    if (input == nullptr)
+    {
+        destroy_native_mesh_state(state);
+        return -1;
+    }
+    if (PyArray_NDIM(input) != 2 || PyArray_DIM(input, 1) < 3)
+    {
+        Py_DECREF(input);
+        PyErr_SetString(PyExc_ValueError, "vertices must be a two-dimensional array with at least three columns");
+        destroy_native_mesh_state(state);
+        return -1;
+    }
+
+    const npy_intp rows = PyArray_DIM(input, 0);
+    const npy_intp columns = PyArray_DIM(input, 1);
+    const auto* data = static_cast<const double*>(PyArray_DATA(input));
+    double min_values[3] = {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+    double max_values[3] = {-std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+    for (npy_intp row = 0; row < rows; ++row)
+    {
+        for (npy_intp column = 0; column < 3; ++column)
+        {
+            const double value = data[row * columns + column];
+            min_values[column] = std::min(min_values[column], value);
+            max_values[column] = std::max(max_values[column], value);
+        }
+    }
+    if (rows == 0)
+    {
+        min_values[0] = min_values[1] = min_values[2] = 0.0;
+        max_values[0] = max_values[1] = max_values[2] = 0.0;
+    }
+
+    Py_DECREF(input);
+    state.has_vertices = true;
+    state.vertex_count = rows;
+    state.bounds_min = {min_values[0], min_values[1], min_values[2]};
+    state.bounds_max = {max_values[0], max_values[1], max_values[2]};
+    return 0;
+}
+
+NativeSceneRegistryState* ensure_scene_registry_for_scene(PyObject* scene)
+{
+    if (PyObject_HasAttrString(scene, "_native_scene_registry"))
+    {
+        PyObject* capsule = PyObject_GetAttrString(scene, "_native_scene_registry");
+        if (capsule != nullptr)
+        {
+            NativeSceneRegistryState* state = get_scene_registry_state(capsule);
+            Py_DECREF(capsule);
+            if (state != nullptr)
+            {
+                return state;
+            }
+            PyErr_Clear();
+        }
+        else
+        {
+            PyErr_Clear();
+        }
+    }
+
+    NativeSceneRegistryState* state = new NativeSceneRegistryState();
+    PyObject* capsule = PyCapsule_New(state, SCENE_REGISTRY_STATE_CAPSULE, destroy_scene_registry_capsule);
+    if (capsule == nullptr)
+    {
+        destroy_scene_registry_state(state);
+        return nullptr;
+    }
+    if (PyObject_SetAttrString(scene, "_native_scene_registry", capsule) == 0)
+    {
+        Py_DECREF(capsule);
+        return state;
+    }
+    Py_DECREF(capsule);
+    return nullptr;
+}
+
+int sync_scene_registry(PyObject* scene, NativeSceneRegistryState** state_output, int sync_flags = 0)
+{
+    (void)sync_flags;
+    NativeSceneRegistryState* state = ensure_scene_registry_for_scene(scene);
+    if (state == nullptr)
+    {
+        return -1;
+    }
+
+    PyObject* scene_root = PyObject_CallMethod(scene, "getRoot", nullptr);
+    if (scene_root == nullptr)
+    {
+        return -1;
+    }
+    PyObject* iterator = get_scene_depth_first_iterator(scene);
+    if (iterator == nullptr)
+    {
+        Py_DECREF(scene_root);
+        return -1;
+    }
+
+    std::map<PyObject*, std::uint64_t> seen_node_handles;
+    std::map<std::uint64_t, NativeSceneNodeState> new_nodes;
+    std::map<std::uint64_t, NativeMeshState> new_meshes;
+    std::map<std::uint64_t, std::vector<std::uint64_t>> child_links;
+    std::vector<std::uint64_t> traversal_handles;
+    std::vector<std::uint64_t> root_handles;
+    std::map<long, std::vector<std::uint64_t>> build_plates;
+
+    PyObject* node = nullptr;
+    while ((node = PyIter_Next(iterator)) != nullptr)
+    {
+        const int is_scene_root = PyObject_RichCompareBool(node, scene_root, Py_EQ);
+        if (is_scene_root < 0)
+        {
+            destroy_temporary_scene_registry_entries(new_nodes, new_meshes);
+            Py_DECREF(node);
+            Py_DECREF(iterator);
+            Py_DECREF(scene_root);
+            return -1;
+        }
+        if (is_scene_root == 1)
+        {
+            const int is_scene_root_sliceable = optional_node_decoration_bool(node, "isSliceable", 0);
+            if (is_scene_root_sliceable < 0)
+            {
+                destroy_temporary_scene_registry_entries(new_nodes, new_meshes);
+                Py_DECREF(node);
+                Py_DECREF(iterator);
+                Py_DECREF(scene_root);
+                return -1;
+            }
+            const int is_scene_root_group = optional_node_decoration_bool(node, "isGroup", 0);
+            if (is_scene_root_group < 0)
+            {
+                destroy_temporary_scene_registry_entries(new_nodes, new_meshes);
+                Py_DECREF(node);
+                Py_DECREF(iterator);
+                Py_DECREF(scene_root);
+                return -1;
+            }
+            if (is_scene_root_sliceable != 1 && is_scene_root_group != 1)
+            {
+                Py_DECREF(node);
+                continue;
+            }
+        }
+
+        const std::uint64_t node_handle = get_or_create_native_handle(state->node_handles, state->next_node_handle, node);
+        seen_node_handles.emplace(node, node_handle);
+        set_optional_native_handle_attr(node, "_native_node_handle", node_handle);
+
+        NativeSceneNodeState node_state;
+        node_state.handle = node_handle;
+        Py_INCREF(node);
+        node_state.node = node;
+
+        PyObject* parent = PyObject_HasAttrString(node, "getParent") ? call_node_method(node, "getParent") : Py_NewRef(Py_None);
+        if (parent == nullptr)
+        {
+            destroy_native_scene_node_state(node_state);
+            destroy_temporary_scene_registry_entries(new_nodes, new_meshes);
+            Py_DECREF(node);
+            Py_DECREF(iterator);
+            Py_DECREF(scene_root);
+            return -1;
+        }
+        const int parent_is_scene_root = parent != Py_None ? PyObject_RichCompareBool(parent, scene_root, Py_EQ) : 0;
+        if (parent_is_scene_root < 0)
+        {
+            Py_DECREF(parent);
+            destroy_native_scene_node_state(node_state);
+            destroy_temporary_scene_registry_entries(new_nodes, new_meshes);
+            Py_DECREF(node);
+            Py_DECREF(iterator);
+            Py_DECREF(scene_root);
+            return -1;
+        }
+        if (parent != Py_None && parent_is_scene_root == 0)
+        {
+            node_state.parent_handle = get_or_create_native_handle(state->node_handles, state->next_node_handle, parent);
+            child_links[node_state.parent_handle].push_back(node_handle);
+        }
+        else
+        {
+            root_handles.push_back(node_handle);
+        }
+        Py_DECREF(parent);
+
+        PyObject* build_plate = call_node_decoration(node, "getBuildPlateNumber");
+        if (build_plate == nullptr)
+        {
+            destroy_native_scene_node_state(node_state);
+            destroy_temporary_scene_registry_entries(new_nodes, new_meshes);
+            Py_DECREF(node);
+            Py_DECREF(iterator);
+            Py_DECREF(scene_root);
+            return -1;
+        }
+        if (build_plate != Py_None)
+        {
+            const long parsed_build_plate = PyLong_AsLong(build_plate);
+            if (PyErr_Occurred())
+            {
+                PyErr_Clear();
+                node_state.has_invalid_build_plate = true;
+                Py_DECREF(build_plate);
+            }
+            else
+            {
+                node_state.build_plate = parsed_build_plate;
+                node_state.has_build_plate = true;
+                build_plates[node_state.build_plate].push_back(node_handle);
+                Py_DECREF(build_plate);
+            }
+        }
+        else
+        {
+            Py_DECREF(build_plate);
+        }
+
+        const int is_sliceable_value = optional_node_decoration_bool(node, "isSliceable", 0);
+        if (is_sliceable_value < 0)
+        {
+            destroy_native_scene_node_state(node_state);
+            destroy_temporary_scene_registry_entries(new_nodes, new_meshes);
+            Py_DECREF(node);
+            Py_DECREF(iterator);
+            Py_DECREF(scene_root);
+            return -1;
+        }
+        const int is_group_value = optional_node_decoration_bool(node, "isGroup", 0);
+        if (is_group_value < 0)
+        {
+            destroy_native_scene_node_state(node_state);
+            destroy_temporary_scene_registry_entries(new_nodes, new_meshes);
+            Py_DECREF(node);
+            Py_DECREF(iterator);
+            Py_DECREF(scene_root);
+            return -1;
+        }
+        const int is_non_printing_value = optional_node_decoration_bool(node, "isNonPrintingMesh", 0);
+        if (is_non_printing_value < 0)
+        {
+            destroy_native_scene_node_state(node_state);
+            destroy_temporary_scene_registry_entries(new_nodes, new_meshes);
+            Py_DECREF(node);
+            Py_DECREF(iterator);
+            Py_DECREF(scene_root);
+            return -1;
+        }
+        node_state.is_sliceable = is_sliceable_value == 1;
+        node_state.is_group = is_group_value == 1;
+        node_state.is_non_printing = is_non_printing_value == 1;
+
+        const int outside_build_area = optional_node_outside_build_area(node);
+        if (outside_build_area < 0)
+        {
+            destroy_native_scene_node_state(node_state);
+            destroy_temporary_scene_registry_entries(new_nodes, new_meshes);
+            Py_DECREF(node);
+            Py_DECREF(iterator);
+            Py_DECREF(scene_root);
+            return -1;
+        }
+        node_state.outside_build_area = outside_build_area == 1;
+
+        traversal_handles.push_back(node_handle);
+        new_nodes[node_handle] = node_state;
+        Py_DECREF(node);
+    }
+    Py_DECREF(iterator);
+    Py_DECREF(scene_root);
+    if (PyErr_Occurred())
+    {
+        destroy_temporary_scene_registry_entries(new_nodes, new_meshes);
+        return -1;
+    }
+
+    for (auto& entry : child_links)
+    {
+        auto node_entry = new_nodes.find(entry.first);
+        if (node_entry != new_nodes.end())
+        {
+            node_entry->second.children = entry.second;
+        }
+    }
+
+    for (auto& entry : state->nodes)
+    {
+        destroy_native_scene_node_state(entry.second);
+    }
+
+    state->nodes = std::move(new_nodes);
+    state->traversal_handles = std::move(traversal_handles);
+    state->root_handles = std::move(root_handles);
+    state->build_plates = std::move(build_plates);
+    state->node_handles = std::move(seen_node_handles);
+    state->mesh_handles.clear();
+    clear_scene_registry_mesh_states(state);
+
+    *state_output = state;
+    return 0;
+}
+
+PyObject* build_handle_list(const std::vector<std::uint64_t>& handles)
+{
+    PyObject* result = PyList_New(0);
+    if (result == nullptr)
+    {
+        return nullptr;
+    }
+    for (const std::uint64_t handle : handles)
+    {
+        PyObject* value = PyLong_FromUnsignedLongLong(handle);
+        if (value == nullptr || PyList_Append(result, value) < 0)
+        {
+            Py_XDECREF(value);
+            Py_DECREF(result);
+            return nullptr;
+        }
+        Py_DECREF(value);
+    }
+    return result;
+}
+
+PyObject* build_node_list_from_handles(NativeSceneRegistryState* state, const std::vector<std::uint64_t>& handles)
+{
+    PyObject* result = PyList_New(0);
+    if (result == nullptr)
+    {
+        return nullptr;
+    }
+    for (const std::uint64_t handle : handles)
+    {
+        auto node_entry = state->nodes.find(handle);
+        if (node_entry == state->nodes.end() || node_entry->second.node == nullptr)
+        {
+            continue;
+        }
+        if (PyList_Append(result, node_entry->second.node) < 0)
+        {
+            Py_DECREF(result);
+            return nullptr;
+        }
+    }
+    return result;
+}
+
+NativeSceneNodeState* find_scene_node_state(NativeSceneRegistryState* state, PyObject* node)
+{
+    auto handle = state->node_handles.find(node);
+    if (handle == state->node_handles.end())
+    {
+        return nullptr;
+    }
+    auto node_entry = state->nodes.find(handle->second);
+    if (node_entry == state->nodes.end())
+    {
+        return nullptr;
+    }
+    return &node_entry->second;
+}
+
+const NativeMeshState* find_native_mesh_state(NativeSceneRegistryState* state, std::uint64_t mesh_handle)
+{
+    if (mesh_handle == 0)
+    {
+        return nullptr;
+    }
+    auto mesh_entry = state->meshes.find(mesh_handle);
+    if (mesh_entry == state->meshes.end())
+    {
+        return nullptr;
+    }
+    return &mesh_entry->second;
+}
+
+int ensure_scene_node_mesh_handle(NativeSceneRegistryState* state, NativeSceneNodeState& node_state);
+
+int ensure_native_mesh_state(NativeSceneRegistryState* state, NativeSceneNodeState& node_state)
+{
+    if (ensure_scene_node_mesh_handle(state, node_state) != 0)
+    {
+        return -1;
+    }
+    if (node_state.mesh_handle == 0)
+    {
+        return 0;
+    }
+
+    const NativeMeshState* existing = find_native_mesh_state(state, node_state.mesh_handle);
+    if (existing != nullptr)
+    {
+        return 1;
+    }
+    if (node_state.node == nullptr || !PyObject_HasAttrString(node_state.node, "getMeshData"))
+    {
+        return 0;
+    }
+
+    PyObject* mesh = call_node_method(node_state.node, "getMeshData");
+    if (mesh == nullptr)
+    {
+        return -1;
+    }
+    if (mesh == Py_None)
+    {
+        Py_DECREF(mesh);
+        node_state.mesh_handle = 0;
+        return 0;
+    }
+
+    const int has_mesh = as_bool(mesh);
+    if (has_mesh < 0)
+    {
+        Py_DECREF(mesh);
+        return -1;
+    }
+    if (!has_mesh)
+    {
+        Py_DECREF(mesh);
+        node_state.mesh_handle = 0;
+        return 0;
+    }
+
+    NativeMeshState mesh_state;
+    if (populate_native_mesh_state(mesh, node_state.mesh_handle, mesh_state) != 0)
+    {
+        Py_DECREF(mesh);
+        return -1;
+    }
+    Py_DECREF(mesh);
+    state->meshes[node_state.mesh_handle] = std::move(mesh_state);
+    return 1;
+}
+
+int node_state_has_printable_mesh(NativeSceneRegistryState* state, NativeSceneNodeState& node_state)
+{
+    const int has_mesh_state = ensure_native_mesh_state(state, node_state);
+    if (has_mesh_state <= 0)
+    {
+        return has_mesh_state;
+    }
+    const NativeMeshState* mesh_state = find_native_mesh_state(state, node_state.mesh_handle);
+    return mesh_state != nullptr && mesh_state->has_vertices ? 1 : 0;
+}
+
+int ensure_scene_node_mesh_handle(NativeSceneRegistryState* state, NativeSceneNodeState& node_state)
+{
+    node_state.mesh_handle = 0;
+    if (node_state.node == nullptr || !PyObject_HasAttrString(node_state.node, "getMeshData"))
+    {
+        return 0;
+    }
+
+    PyObject* mesh = call_node_method(node_state.node, "getMeshData");
+    if (mesh == nullptr)
+    {
+        return -1;
+    }
+    if (mesh != Py_None)
+    {
+        const int has_mesh = as_bool(mesh);
+        if (has_mesh < 0)
+        {
+            Py_DECREF(mesh);
+            return -1;
+        }
+        if (has_mesh)
+        {
+            std::uint64_t mesh_handle = 0;
+            if (get_optional_native_handle_attr(mesh, "_native_mesh_handle", mesh_handle) == 1)
+            {
+                state->mesh_handles[mesh] = mesh_handle;
+                state->next_mesh_handle = std::max(state->next_mesh_handle, mesh_handle + 1);
+            }
+            else
+            {
+                mesh_handle = get_or_create_native_handle(state->mesh_handles, state->next_mesh_handle, mesh);
+            }
+            set_optional_native_handle_attr(mesh, "_native_mesh_handle", mesh_handle);
+            node_state.mesh_handle = mesh_handle;
+        }
+    }
+    Py_DECREF(mesh);
+    return 0;
+}
+
+int append_registry_descendant_mesh_nodes(NativeSceneRegistryState* state, const NativeSceneNodeState& node_state, PyObject* group)
+{
+    for (const std::uint64_t child_handle : node_state.children)
+    {
+        auto child_entry = state->nodes.find(child_handle);
+        if (child_entry == state->nodes.end())
+        {
+            continue;
+        }
+        NativeSceneNodeState& child_state = child_entry->second;
+        const int child_has_printable_mesh = node_state_has_printable_mesh(state, child_state);
+        if (child_has_printable_mesh < 0)
+        {
+            return -1;
+        }
+        if (child_has_printable_mesh && child_state.node != nullptr &&
+            PyList_Append(group, child_state.node) < 0)
+        {
+            return -1;
+        }
+        if (append_registry_descendant_mesh_nodes(state, child_state, group) != 0)
+        {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+int node_state_matches_build_plate(const NativeSceneNodeState& state, long build_plate, bool none_matches)
+{
+    if (state.has_build_plate)
+    {
+        return state.build_plate == build_plate ? 1 : 0;
+    }
+    if (state.has_invalid_build_plate)
+    {
+        return 0;
+    }
+    return none_matches ? 1 : 0;
+}
+
 PyObject* parsed_cache_invalidate(PyObject*, PyObject* args)
 {
     const char* cache_dir = nullptr;
@@ -30,19 +792,72 @@ PyObject* parsed_cache_invalidate(PyObject*, PyObject* args)
 
 PyObject* mesh_metadata(PyObject*, PyObject* args)
 {
-    PyObject* vertices = nullptr;
-    if (!PyArg_ParseTuple(args, "O:mesh_metadata", &vertices))
+    PyObject* source = nullptr;
+    if (!PyArg_ParseTuple(args, "O:mesh_metadata", &source))
     {
         return nullptr;
     }
 
-    PyArrayObject* input = reinterpret_cast<PyArrayObject*>(PyArray_FROM_OTF(vertices, NPY_DOUBLE, NPY_ARRAY_IN_ARRAY));
+    NativeMeshState mesh_state;
+    bool use_native_mesh_state = false;
+    if (PyObject_HasAttrString(source, "getMeshData"))
+    {
+        PyObject* mesh = call_node_method(source, "getMeshData");
+        if (mesh == nullptr)
+        {
+            return nullptr;
+        }
+        if (mesh != Py_None && as_bool(mesh) == 1)
+        {
+            use_native_mesh_state = true;
+            if (populate_native_mesh_state(mesh, 0, mesh_state) != 0)
+            {
+                Py_DECREF(mesh);
+                return nullptr;
+            }
+        }
+        Py_DECREF(mesh);
+    }
+    else if (PyObject_HasAttrString(source, "getVertices"))
+    {
+        use_native_mesh_state = populate_native_mesh_state(source, 0, mesh_state) == 0;
+        if (!use_native_mesh_state)
+        {
+            return nullptr;
+        }
+    }
+
+    PyObject* result = PyDict_New();
+    if (result == nullptr)
+    {
+        destroy_native_mesh_state(mesh_state);
+        return nullptr;
+    }
+
+    if (use_native_mesh_state)
+    {
+        PyObject* vertex_count = PyLong_FromSsize_t(mesh_state.vertex_count);
+        PyObject* bounds_min = Py_BuildValue("[ddd]", mesh_state.bounds_min[0], mesh_state.bounds_min[1], mesh_state.bounds_min[2]);
+        PyObject* bounds_max = Py_BuildValue("[ddd]", mesh_state.bounds_max[0], mesh_state.bounds_max[1], mesh_state.bounds_max[2]);
+        PyDict_SetItemString(result, "vertex_count", vertex_count);
+        PyDict_SetItemString(result, "bounds_min", bounds_min);
+        PyDict_SetItemString(result, "bounds_max", bounds_max);
+        Py_DECREF(vertex_count);
+        Py_DECREF(bounds_min);
+        Py_DECREF(bounds_max);
+        destroy_native_mesh_state(mesh_state);
+        return result;
+    }
+
+    PyArrayObject* input = reinterpret_cast<PyArrayObject*>(PyArray_FROM_OTF(source, NPY_DOUBLE, NPY_ARRAY_IN_ARRAY));
     if (input == nullptr)
     {
+        Py_DECREF(result);
         return nullptr;
     }
     if (PyArray_NDIM(input) != 2 || PyArray_DIM(input, 1) < 3)
     {
+        Py_DECREF(result);
         Py_DECREF(input);
         PyErr_SetString(PyExc_ValueError, "vertices must be a two-dimensional array with at least three columns");
         return nullptr;
@@ -68,7 +883,6 @@ PyObject* mesh_metadata(PyObject*, PyObject* args)
         max_values[0] = max_values[1] = max_values[2] = 0.0;
     }
 
-    PyObject* result = PyDict_New();
     PyObject* vertex_count = PyLong_FromSsize_t(rows);
     PyObject* bounds_min = Py_BuildValue("[ddd]", min_values[0], min_values[1], min_values[2]);
     PyObject* bounds_max = Py_BuildValue("[ddd]", max_values[0], max_values[1], max_values[2]);
@@ -89,107 +903,61 @@ PyObject* build_scene_graph(PyObject*, PyObject* args)
     {
         return nullptr;
     }
-    PyObject* scene_root = PyObject_CallMethod(scene, "getRoot", nullptr);
-    if (scene_root == nullptr)
+    NativeSceneRegistryState* state = nullptr;
+    if (sync_scene_registry(scene, &state, 0) != 0)
     {
-        return nullptr;
-    }
-    PyObject* iterator = get_scene_depth_first_iterator(scene);
-    if (iterator == nullptr)
-    {
-        Py_DECREF(scene_root);
         return nullptr;
     }
     PyObject* children = PyDict_New();
-    PyObject* roots = PyList_New(0);
+    PyObject* roots = build_handle_list(state->root_handles);
     PyObject* build_plates = PyDict_New();
-    Py_ssize_t node_count = 0;
-    PyObject* node = nullptr;
-    auto cleanup_and_fail = [&](PyObject* current_node, PyObject* parent, PyObject* build_plate_number) -> PyObject* {
-        Py_XDECREF(build_plate_number);
-        Py_XDECREF(parent);
-        Py_XDECREF(current_node);
-        Py_DECREF(iterator);
-        Py_DECREF(scene_root);
-        Py_DECREF(children);
-        Py_DECREF(roots);
-        Py_DECREF(build_plates);
-        return nullptr;
-    };
-    while ((node = PyIter_Next(iterator)) != nullptr)
-    {
-        const int is_scene_root = PyObject_RichCompareBool(node, scene_root, Py_EQ);
-        if (is_scene_root < 0)
-        {
-            return cleanup_and_fail(node, nullptr, nullptr);
-        }
-        if (is_scene_root == 1)
-        {
-            Py_DECREF(node);
-            continue;
-        }
-
-        PyObject* node_id = node;
-        PyObject* parent = call_node_method(node, "getParent");
-        if (parent == nullptr)
-        {
-            return cleanup_and_fail(node, parent, nullptr);
-        }
-        node_count++;
-        PyObject* build_plate_number = call_node_decoration(node, "getBuildPlateNumber");
-        if (build_plate_number == nullptr)
-        {
-            return cleanup_and_fail(node, parent, nullptr);
-        }
-        const int parent_is_scene_root = parent != Py_None ? PyObject_RichCompareBool(parent, scene_root, Py_EQ) : 0;
-        if (parent_is_scene_root < 0)
-        {
-            return cleanup_and_fail(node, parent, build_plate_number);
-        }
-        if (parent == Py_None || parent_is_scene_root == 1)
-        {
-            PyList_Append(roots, node_id);
-        }
-        else
-        {
-            PyObject* child_list = PyDict_GetItem(children, parent);
-            if (child_list == nullptr)
-            {
-                child_list = PyList_New(0);
-                PyDict_SetItem(children, parent, child_list);
-                Py_DECREF(child_list);
-            }
-            PyList_Append(child_list, node_id);
-        }
-        if (build_plate_number != nullptr && build_plate_number != Py_None)
-        {
-            const long bp = PyLong_AsLong(build_plate_number);
-            if (!PyErr_Occurred())
-            {
-                PyObject* bp_key = PyLong_FromLong(bp);
-                PyObject* plate_list = PyDict_GetItem(build_plates, bp_key);
-                if (plate_list == nullptr)
-                {
-                    plate_list = PyList_New(0);
-                    PyDict_SetItem(build_plates, bp_key, plate_list);
-                    Py_DECREF(plate_list);
-                }
-                PyList_Append(plate_list, node_id);
-                Py_DECREF(bp_key);
-            }
-        }
-        Py_XDECREF(parent);
-        Py_XDECREF(build_plate_number);
-        Py_DECREF(node);
-    }
-    if (PyErr_Occurred())
-    {
-        return cleanup_and_fail(nullptr, nullptr, nullptr);
-    }
-    Py_DECREF(iterator);
-    Py_DECREF(scene_root);
     PyObject* result = PyDict_New();
-    PyObject* node_count_py = PyLong_FromSsize_t(node_count);
+    PyObject* node_count_py = PyLong_FromSsize_t(static_cast<Py_ssize_t>(state->traversal_handles.size()));
+    if (children == nullptr || roots == nullptr || build_plates == nullptr || result == nullptr || node_count_py == nullptr)
+    {
+        Py_XDECREF(node_count_py);
+        Py_XDECREF(result);
+        Py_XDECREF(build_plates);
+        Py_XDECREF(roots);
+        Py_XDECREF(children);
+        return nullptr;
+    }
+    for (const auto& entry : state->nodes)
+    {
+        PyObject* key = PyLong_FromUnsignedLongLong(entry.first);
+        PyObject* value = build_handle_list(entry.second.children);
+        if (key == nullptr || value == nullptr || PyDict_SetItem(children, key, value) < 0)
+        {
+            Py_XDECREF(value);
+            Py_XDECREF(key);
+            Py_DECREF(node_count_py);
+            Py_DECREF(result);
+            Py_DECREF(build_plates);
+            Py_DECREF(roots);
+            Py_DECREF(children);
+            return nullptr;
+        }
+        Py_DECREF(value);
+        Py_DECREF(key);
+    }
+    for (const auto& entry : state->build_plates)
+    {
+        PyObject* key = PyLong_FromLong(entry.first);
+        PyObject* value = build_handle_list(entry.second);
+        if (key == nullptr || value == nullptr || PyDict_SetItem(build_plates, key, value) < 0)
+        {
+            Py_XDECREF(value);
+            Py_XDECREF(key);
+            Py_DECREF(node_count_py);
+            Py_DECREF(result);
+            Py_DECREF(build_plates);
+            Py_DECREF(roots);
+            Py_DECREF(children);
+            return nullptr;
+        }
+        Py_DECREF(value);
+        Py_DECREF(key);
+    }
     PyDict_SetItemString(result, "node_count", node_count_py);
     PyDict_SetItemString(result, "root_ids", roots);
     PyDict_SetItemString(result, "children", children);
@@ -209,72 +977,86 @@ PyObject* filter_build_plate(PyObject*, PyObject* args)
     {
         return nullptr;
     }
-    PyObject* iterator = get_scene_depth_first_iterator(scene);
-    if (iterator == nullptr)
+    NativeSceneRegistryState* state = nullptr;
+    if (sync_scene_registry(scene, &state, 0) != 0)
     {
         return nullptr;
     }
-    PyObject* result = PyList_New(0);
-    if (result == nullptr)
+    auto matches = state->build_plates.find(plate);
+    if (matches == state->build_plates.end())
     {
-        Py_DECREF(iterator);
-        return nullptr;
+        return PyList_New(0);
     }
-    PyObject* node = nullptr;
-    while ((node = PyIter_Next(iterator)) != nullptr)
+    std::vector<std::uint64_t> visible_handles;
+    for (const std::uint64_t handle : matches->second)
     {
-        PyObject* build_plate_number = call_node_decoration(node, "getBuildPlateNumber");
-        if (build_plate_number == nullptr)
+        auto node_entry = state->nodes.find(handle);
+        if (node_entry == state->nodes.end() || node_entry->second.node == nullptr)
         {
-            Py_DECREF(node);
-            Py_DECREF(result);
-            Py_DECREF(iterator);
+            continue;
+        }
+        const int visible = optional_node_visible(node_entry->second.node);
+        if (visible < 0)
+        {
             return nullptr;
         }
-        if (build_plate_number != Py_None)
+        if (visible == 1)
         {
-            const long node_plate = PyLong_AsLong(build_plate_number);
-            if (PyErr_Occurred())
-            {
-                Py_DECREF(build_plate_number);
-                Py_DECREF(node);
-                Py_DECREF(result);
-                Py_DECREF(iterator);
-                return nullptr;
-            }
-            if (node_plate == plate)
-            {
-                PyObject* is_visible = call_node_method(node, "isVisible");
-                if (is_visible == nullptr)
-                {
-                    Py_DECREF(build_plate_number);
-                    Py_DECREF(node);
-                    Py_DECREF(result);
-                    Py_DECREF(iterator);
-                    return nullptr;
-                }
-                const int visible = PyObject_IsTrue(is_visible);
-                Py_DECREF(is_visible);
-                if (visible < 0)
-                {
-                    Py_DECREF(build_plate_number);
-                    Py_DECREF(node);
-                    Py_DECREF(result);
-                    Py_DECREF(iterator);
-                    return nullptr;
-                }
-                if (visible)
-                {
-                    // Use the Python object as its own identifier
-                    PyList_Append(result, node);
-                }
-            }
+            visible_handles.push_back(handle);
         }
-        Py_DECREF(build_plate_number);
-        Py_DECREF(node);
     }
-    Py_DECREF(iterator);
-    return result;
+    return build_handle_list(visible_handles);
+}
+
+PyObject* scene_node_handle(PyObject*, PyObject* args)
+{
+    PyObject* scene = nullptr;
+    PyObject* node = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:scene_node_handle", &scene, &node))
+    {
+        return nullptr;
+    }
+    NativeSceneRegistryState* state = nullptr;
+    if (sync_scene_registry(scene, &state, 0) != 0)
+    {
+        return nullptr;
+    }
+    auto handle = state->node_handles.find(node);
+    if (handle == state->node_handles.end())
+    {
+        Py_RETURN_NONE;
+    }
+    return PyLong_FromUnsignedLongLong(handle->second);
+}
+
+PyObject* scene_mesh_handle(PyObject*, PyObject* args)
+{
+    PyObject* scene = nullptr;
+    PyObject* node = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:scene_mesh_handle", &scene, &node))
+    {
+        return nullptr;
+    }
+    NativeSceneRegistryState* state = nullptr;
+    if (sync_scene_registry(scene, &state, 0) != 0)
+    {
+        return nullptr;
+    }
+    auto handle = state->node_handles.find(node);
+    if (handle == state->node_handles.end())
+    {
+        Py_RETURN_NONE;
+    }
+    auto node_entry = state->nodes.find(handle->second);
+    if (node_entry == state->nodes.end() || ensure_scene_node_mesh_handle(state, node_entry->second) != 0)
+    {
+        return nullptr;
+    }
+    if (node_entry->second.mesh_handle == 0)
+    {
+        Py_RETURN_NONE;
+    }
+    return PyLong_FromUnsignedLongLong(node_entry->second.mesh_handle);
 }
 
 PyObject* summarize_preview_layers(PyObject*, PyObject* args)
@@ -329,6 +1111,620 @@ PyObject* summarize_preview_layers(PyObject*, PyObject* args)
     return Py_BuildValue("{s:n,s:n}", "layer_count", size, "segment_count", segment_count);
 }
 
+int rounded_long_from_object(PyObject* object, long& result);
+
+PyObject* get_stack_containers_sequence(PyObject* stack)
+{
+    PyObject* containers = PyObject_GetAttrString(stack, "_containers");
+    if (containers == nullptr)
+    {
+        PyErr_Clear();
+        return nullptr;
+    }
+    PyObject* sequence = PySequence_Fast(containers, "stack containers must be a sequence");
+    Py_DECREF(containers);
+    return sequence;
+}
+
+int stack_container_has_property(PyObject* container, PyObject* key, const char* property)
+{
+    PyObject* has_property = PyObject_CallMethod(container, "hasProperty", "Os", key, property);
+    if (has_property == nullptr)
+    {
+        return -1;
+    }
+    const int result = PyObject_IsTrue(has_property);
+    Py_DECREF(has_property);
+    return result;
+}
+
+PyObject* stack_container_get_property(PyObject* container, PyObject* key, const char* property)
+{
+    return PyObject_CallMethod(container, "getProperty", "Os", key, property);
+}
+
+int stack_is_instance_of(PyObject* stack, const char* module_name, const char* class_name)
+{
+    PyObject* type = import_attr(module_name, class_name);
+    if (type == nullptr)
+    {
+        PyErr_Clear();
+        return 0;
+    }
+    const int result = PyObject_IsInstance(stack, type);
+    Py_DECREF(type);
+    return result;
+}
+
+int stack_is_global_stack(PyObject* stack)
+{
+    return PyObject_HasAttrString(stack, "_extruders") ? 1 : 0;
+}
+
+int stack_is_per_object_stack(PyObject* stack);
+
+int stack_is_extruder_stack(PyObject* stack)
+{
+    return !stack_is_global_stack(stack) && !stack_is_per_object_stack(stack) && PyObject_HasAttrString(stack, "_next_stack") ? 1 : 0;
+}
+
+int stack_is_per_object_stack(PyObject* stack)
+{
+    const int result = stack_is_instance_of(stack, "cura.Settings.PerObjectContainerStack", "PerObjectContainerStack");
+    return result < 0 ? 0 : result;
+}
+
+int stack_container_value_is_user_override(PyObject* container, PyObject* key)
+{
+    const int has_value = stack_container_has_property(container, key, "value");
+    if (has_value <= 0)
+    {
+        return has_value;
+    }
+
+    PyObject* state = stack_container_get_property(container, key, "state");
+    PyObject* instance_state = state != nullptr ? import_attr("UM.Settings.SettingInstance", "InstanceState") : nullptr;
+    PyObject* user_state = instance_state != nullptr ? PyObject_GetAttrString(instance_state, "User") : nullptr;
+    Py_XDECREF(instance_state);
+    if (state == nullptr || user_state == nullptr)
+    {
+        Py_XDECREF(state);
+        Py_XDECREF(user_state);
+        return -1;
+    }
+    const int result = PyObject_RichCompareBool(state, user_state, Py_EQ);
+    Py_DECREF(state);
+    Py_DECREF(user_state);
+    return result;
+}
+
+PyObject* raw_lookup_stack_property(PyObject* stack, PyObject* key, const char* property, int skip_non_user_top_value = 0, int include_definition = 1)
+{
+    PyObject* sequence = get_stack_containers_sequence(stack);
+    if (sequence == nullptr)
+    {
+        if (PyObject_HasAttrString(stack, "getProperty"))
+        {
+            return PyObject_CallMethod(stack, "getProperty", "Os", key, property);
+        }
+        Py_RETURN_NONE;
+    }
+
+    const Py_ssize_t size = PySequence_Fast_GET_SIZE(sequence);
+    for (Py_ssize_t index = 0; index < size; ++index)
+    {
+        if (!include_definition && index == size - 1)
+        {
+            break;
+        }
+
+        PyObject* container = PySequence_Fast_GET_ITEM(sequence, index);
+        if (container == nullptr)
+        {
+            continue;
+        }
+
+        if (skip_non_user_top_value && index == 0 && std::strcmp(property, "value") == 0)
+        {
+            const int is_user_override = stack_container_value_is_user_override(container, key);
+            if (is_user_override < 0)
+            {
+                Py_DECREF(sequence);
+                return nullptr;
+            }
+            if (!is_user_override)
+            {
+                continue;
+            }
+        }
+
+        const int has_property = stack_container_has_property(container, key, property);
+        if (has_property < 0)
+        {
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        if (!has_property)
+        {
+            continue;
+        }
+
+        PyObject* value = stack_container_get_property(container, key, property);
+        Py_DECREF(sequence);
+        return value;
+    }
+
+    Py_DECREF(sequence);
+    Py_RETURN_NONE;
+}
+
+int value_needs_python_fallback(PyObject* stack, PyObject* key, PyObject* value)
+{
+    if (value == nullptr)
+    {
+        return -1;
+    }
+    if (value == Py_None || !PyUnicode_Check(value))
+    {
+        return 0;
+    }
+
+    int text_like_definition = 0;
+    if (PyObject_HasAttrString(stack, "getSettingDefinition"))
+    {
+        PyObject* definition = PyObject_CallMethod(stack, "getSettingDefinition", "O", key);
+        PyObject* definition_type = definition != nullptr ? PyObject_GetAttrString(definition, "type") : nullptr;
+        Py_XDECREF(definition);
+        if (definition_type != nullptr)
+        {
+            const char* type_name = PyUnicode_Check(definition_type) ? PyUnicode_AsUTF8(definition_type) : nullptr;
+            if (type_name != nullptr)
+            {
+                text_like_definition = std::strcmp(type_name, "str") == 0 || std::strcmp(type_name, "enum") == 0;
+            }
+            else
+            {
+                PyErr_Clear();
+            }
+        }
+        else
+        {
+            PyErr_Clear();
+        }
+        Py_XDECREF(definition_type);
+    }
+
+    int fallback_needed = text_like_definition ? 0 : 1;
+    if (!fallback_needed)
+    {
+        Py_ssize_t size = 0;
+        const char* value_text = PyUnicode_AsUTF8AndSize(value, &size);
+        if (value_text == nullptr)
+        {
+            PyErr_Clear();
+            fallback_needed = 1;
+        }
+        else
+        {
+            for (Py_ssize_t index = 0; index < size; ++index)
+            {
+                const unsigned char character = static_cast<unsigned char>(value_text[index]);
+                if (std::isspace(character) || value_text[index] == '(' || value_text[index] == ')' ||
+                    value_text[index] == '[' || value_text[index] == ']' || value_text[index] == '{' ||
+                    value_text[index] == '}' || value_text[index] == '+' || value_text[index] == '-' ||
+                    value_text[index] == '*' || value_text[index] == '/' || value_text[index] == '%' ||
+                    value_text[index] == '<' || value_text[index] == '>' || value_text[index] == '=' ||
+                    value_text[index] == '!' || value_text[index] == '&' || value_text[index] == '|' ||
+                    value_text[index] == ',' || value_text[index] == ':' || value_text[index] == '?' ||
+                    value_text[index] == '\'' || value_text[index] == '"')
+                {
+                    fallback_needed = 1;
+                    break;
+                }
+            }
+        }
+    }
+
+    return fallback_needed;
+}
+
+PyObject* raw_non_definition_value(PyObject* stack, PyObject* key, int skip_non_user_top_value = 0)
+{
+    PyObject* sequence = get_stack_containers_sequence(stack);
+    if (sequence == nullptr)
+    {
+        PyErr_Clear();
+        Py_RETURN_NONE;
+    }
+
+    const Py_ssize_t size = PySequence_Fast_GET_SIZE(sequence);
+    for (Py_ssize_t index = 0; index + 1 < size; ++index)
+    {
+        PyObject* container = PySequence_Fast_GET_ITEM(sequence, index);
+        if (container == nullptr)
+        {
+            continue;
+        }
+
+        if (skip_non_user_top_value && index == 0)
+        {
+            const int is_user_override = stack_container_value_is_user_override(container, key);
+            if (is_user_override < 0)
+            {
+                Py_DECREF(sequence);
+                return nullptr;
+            }
+            if (is_user_override)
+            {
+                const int has_value = stack_container_has_property(container, key, "value");
+                if (has_value < 0)
+                {
+                    Py_DECREF(sequence);
+                    return nullptr;
+                }
+                if (has_value)
+                {
+                    PyObject* value = stack_container_get_property(container, key, "value");
+                    Py_DECREF(sequence);
+                    return value;
+                }
+            }
+            continue;
+        }
+
+        const int has_value = stack_container_has_property(container, key, "value");
+        if (has_value < 0)
+        {
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        if (has_value)
+        {
+            PyObject* value = stack_container_get_property(container, key, "value");
+            Py_DECREF(sequence);
+            return value;
+        }
+    }
+
+    Py_DECREF(sequence);
+    Py_RETURN_NONE;
+}
+
+int stack_value_needs_python_fallback(PyObject* stack, PyObject* key, int skip_non_user_top_value = 0)
+{
+    PyObject* instance_value = raw_non_definition_value(stack, key, skip_non_user_top_value);
+    if (instance_value == nullptr)
+    {
+        return -1;
+    }
+    if (instance_value != Py_None)
+    {
+        const int fallback_needed = value_needs_python_fallback(stack, key, instance_value);
+        Py_DECREF(instance_value);
+        return fallback_needed;
+    }
+    Py_DECREF(instance_value);
+
+    PyObject* resolve = raw_lookup_stack_property(stack, key, "resolve", 0, 1);
+    if (resolve == nullptr)
+    {
+        return -1;
+    }
+    const int result = resolve == Py_None ? 0 : PyObject_IsTrue(resolve);
+    Py_DECREF(resolve);
+    if (result != 0)
+    {
+        return result;
+    }
+
+    PyObject* definition_value = raw_lookup_stack_property(stack, key, "value", skip_non_user_top_value, 1);
+    if (definition_value == nullptr)
+    {
+        return -1;
+    }
+    const int fallback_needed = value_needs_python_fallback(stack, key, definition_value);
+    Py_DECREF(definition_value);
+    return fallback_needed;
+}
+
+PyObject* get_global_extruder_stack(PyObject* global_stack, long position)
+{
+    if (!PyObject_HasAttrString(global_stack, "_extruders"))
+    {
+        Py_RETURN_NONE;
+    }
+
+    PyObject* extruders = PyObject_GetAttrString(global_stack, "_extruders");
+    PyObject* key = extruders != nullptr ? PyUnicode_FromFormat("%ld", position) : nullptr;
+    PyObject* value = key != nullptr && PyDict_Check(extruders) ? PyDict_GetItemWithError(extruders, key) : nullptr;
+    if (key == nullptr || (value == nullptr && PyErr_Occurred()))
+    {
+        Py_XDECREF(key);
+        Py_XDECREF(extruders);
+        return nullptr;
+    }
+    if (value != nullptr)
+    {
+        Py_INCREF(value);
+    }
+    Py_XDECREF(key);
+    Py_XDECREF(extruders);
+    if (value != nullptr)
+    {
+        return value;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* get_extruder_stack_next_stack(PyObject* extruder_stack)
+{
+    if (PyObject_HasAttrString(extruder_stack, "_next_stack"))
+    {
+        PyObject* next_stack = PyObject_GetAttrString(extruder_stack, "_next_stack");
+        if (next_stack != nullptr)
+        {
+            return next_stack;
+        }
+        PyErr_Clear();
+    }
+    return PyObject_CallMethod(extruder_stack, "getNextStack", nullptr);
+}
+
+PyObject* lookup_limit_to_extruder_property(PyObject* stack, PyObject* key)
+{
+    PyObject* limit = raw_lookup_stack_property(stack, key, "limit_to_extruder");
+    if (limit == nullptr || limit == Py_None)
+    {
+        return limit;
+    }
+
+    long parsed = 0;
+    if (rounded_long_from_object(limit, parsed) == 0)
+    {
+        return limit;
+    }
+    PyErr_Clear();
+
+    if (!PyUnicode_Check(limit) || !PyObject_HasAttrString(stack, "getProperty"))
+    {
+        return limit;
+    }
+
+    Py_DECREF(limit);
+    return PyObject_CallMethod(stack, "getProperty", "Os", key, "limit_to_extruder");
+}
+
+long raw_limit_to_extruder_value(PyObject* stack, PyObject* key, int* has_limit)
+{
+    *has_limit = 0;
+    PyObject* limit = lookup_limit_to_extruder_property(stack, key);
+    if (limit == nullptr)
+    {
+        return 0;
+    }
+    if (limit == Py_None)
+    {
+        Py_DECREF(limit);
+        return 0;
+    }
+    long value = 0;
+    const int rounded = rounded_long_from_object(limit, value);
+    Py_DECREF(limit);
+    if (rounded < 0)
+    {
+        return 0;
+    }
+    *has_limit = 1;
+    return value;
+}
+
+PyObject* native_resolve_stack_property(PyObject* stack, PyObject* key, const char* property, int allow_python_fallback = 1,
+                                        int depth = 0, int has_original_limit_to_extruder = 0,
+                                        long original_limit_to_extruder = -1)
+{
+    if (depth > 16)
+    {
+        PyErr_SetString(PyExc_RecursionError, "native settings resolver exceeded stack routing depth");
+        return nullptr;
+    }
+    if (stack == nullptr || stack == Py_None)
+    {
+        Py_RETURN_NONE;
+    }
+    if (!PyObject_HasAttrString(stack, "_containers"))
+    {
+        if (PyObject_HasAttrString(stack, "getProperty"))
+        {
+            return PyObject_CallMethod(stack, "getProperty", "Os", key, property);
+        }
+        Py_RETURN_NONE;
+    }
+
+    const int is_global_stack = stack_is_global_stack(stack);
+    const int is_per_object_stack = !is_global_stack && stack_is_per_object_stack(stack);
+    const int is_extruder_stack = !is_global_stack && !is_per_object_stack && stack_is_extruder_stack(stack);
+    const bool property_is_value = std::strcmp(property, "value") == 0;
+    const int skip_non_user_top_value = is_per_object_stack && property_is_value ? 1 : 0;
+
+    if (is_extruder_stack)
+    {
+        PyObject* settable = raw_lookup_stack_property(stack, key, "settable_per_extruder");
+        if (settable == nullptr)
+        {
+            return nullptr;
+        }
+        const int is_settable = settable == Py_None ? 0 : as_bool(settable);
+        Py_DECREF(settable);
+        if (is_settable < 0)
+        {
+            return nullptr;
+        }
+        if (!is_settable)
+        {
+            PyObject* next_stack = get_extruder_stack_next_stack(stack);
+            if (next_stack == nullptr)
+            {
+                return nullptr;
+            }
+            PyObject* result = native_resolve_stack_property(next_stack, key, property, allow_python_fallback, depth + 1,
+                                                             has_original_limit_to_extruder,
+                                                             original_limit_to_extruder);
+            Py_DECREF(next_stack);
+            return result;
+        }
+
+        int has_limit = 0;
+        const long limit = raw_limit_to_extruder_value(stack, key, &has_limit);
+        if (has_limit && limit >= 0)
+        {
+            PyObject* position_value = PyObject_CallMethod(stack, "getMetaDataEntry", "ss", "position", "-1");
+            PyObject* position_number = position_value != nullptr ? PyNumber_Long(position_value) : nullptr;
+            const long position = position_number != nullptr ? PyLong_AsLong(position_number) : -1;
+            Py_XDECREF(position_value);
+            Py_XDECREF(position_number);
+            if (PyErr_Occurred())
+            {
+                return nullptr;
+            }
+            if (position != limit)
+            {
+                PyObject* next_stack = get_extruder_stack_next_stack(stack);
+                if (next_stack == nullptr)
+                {
+                    return nullptr;
+                }
+                PyObject* target_stack = next_stack != Py_None ? get_global_extruder_stack(next_stack, limit) : Py_NewRef(Py_None);
+                Py_DECREF(next_stack);
+                if (target_stack == nullptr)
+                {
+                    return nullptr;
+                }
+                if (target_stack == Py_None)
+                {
+                    Py_DECREF(target_stack);
+                }
+                else
+                {
+                    PyObject* result = native_resolve_stack_property(target_stack, key, property, allow_python_fallback, depth + 1,
+                                                                     has_original_limit_to_extruder,
+                                                                     original_limit_to_extruder);
+                    Py_DECREF(target_stack);
+                    return result;
+                }
+            }
+        }
+    }
+    else if (is_global_stack)
+    {
+        int has_limit = 0;
+        const long limit = raw_limit_to_extruder_value(stack, key, &has_limit);
+        if (has_limit && limit >= 0)
+        {
+            PyObject* settable = raw_lookup_stack_property(stack, key, "settable_per_extruder");
+            if (settable == nullptr)
+            {
+                return nullptr;
+            }
+            const int is_settable = settable == Py_None ? 0 : as_bool(settable);
+            Py_DECREF(settable);
+            if (is_settable < 0)
+            {
+                return nullptr;
+            }
+            if (is_settable)
+            {
+                PyObject* target_stack = get_global_extruder_stack(stack, limit);
+                if (target_stack == nullptr)
+                {
+                    return nullptr;
+                }
+                if (target_stack == Py_None)
+                {
+                    Py_DECREF(target_stack);
+                }
+                else
+                {
+                    PyObject* result = native_resolve_stack_property(target_stack, key, property, allow_python_fallback, depth + 1,
+                                                                     has_original_limit_to_extruder,
+                                                                     original_limit_to_extruder);
+                    Py_DECREF(target_stack);
+                    return result;
+                }
+            }
+        }
+    }
+    else if (is_per_object_stack)
+    {
+        int has_limit = 0;
+        const long limit = raw_limit_to_extruder_value(stack, key, &has_limit);
+        long effective_limit = limit;
+        if (has_limit && limit == -1 && has_original_limit_to_extruder)
+        {
+            effective_limit = original_limit_to_extruder;
+        }
+        if (has_limit && effective_limit >= 0)
+        {
+            PyObject* settable = raw_lookup_stack_property(stack, key, "settable_per_extruder");
+            if (settable == nullptr)
+            {
+                return nullptr;
+            }
+            const int is_settable = settable == Py_None ? 0 : as_bool(settable);
+            Py_DECREF(settable);
+            if (is_settable < 0)
+            {
+                return nullptr;
+            }
+            if (is_settable)
+            {
+                PyObject* application_type = import_attr("UM.Application", "Application");
+                PyObject* application = application_type != nullptr ? PyObject_CallMethod(application_type, "getInstance", nullptr) : nullptr;
+                PyObject* global_stack = application != nullptr ? PyObject_CallMethod(application, "getGlobalContainerStack", nullptr) : nullptr;
+                Py_XDECREF(application_type);
+                Py_XDECREF(application);
+                if (global_stack == nullptr)
+                {
+                    return nullptr;
+                }
+                PyObject* target_stack = get_global_extruder_stack(global_stack, effective_limit);
+                Py_DECREF(global_stack);
+                if (target_stack == nullptr)
+                {
+                    return nullptr;
+                }
+                const int route_has_original_limit = 1;
+                const long route_original_limit = has_original_limit_to_extruder ? original_limit_to_extruder : effective_limit;
+                if (target_stack == Py_None)
+                {
+                    Py_DECREF(target_stack);
+                }
+                else
+                {
+                    PyObject* result = native_resolve_stack_property(target_stack, key, property, allow_python_fallback, depth + 1,
+                                                                     route_has_original_limit, route_original_limit);
+                    Py_DECREF(target_stack);
+                    return result;
+                }
+            }
+        }
+    }
+
+    if (property_is_value && allow_python_fallback)
+    {
+        const int needs_python_fallback = stack_value_needs_python_fallback(stack, key, skip_non_user_top_value);
+        if (needs_python_fallback < 0)
+        {
+            return nullptr;
+        }
+        if (needs_python_fallback)
+        {
+            return PyObject_CallMethod(stack, "getProperty", "Os", key, property);
+        }
+    }
+
+    return raw_lookup_stack_property(stack, key, property, skip_non_user_top_value);
+}
+
 PyObject* resolve_setting(PyObject*, PyObject* args)
 {
     PyObject* stacks = nullptr;
@@ -338,6 +1734,19 @@ PyObject* resolve_setting(PyObject*, PyObject* args)
     {
         return nullptr;
     }
+
+    if (PyObject_HasAttrString(stacks, "_containers"))
+    {
+        PyObject* key_object = PyUnicode_FromString(key);
+        if (key_object == nullptr)
+        {
+            return nullptr;
+        }
+        PyObject* result = native_resolve_stack_property(stacks, key_object, property);
+        Py_DECREF(key_object);
+        return result;
+    }
+
     PyObject* sequence = PySequence_Fast(stacks, "stacks must be a sequence");
     if (sequence == nullptr)
     {
@@ -642,7 +2051,7 @@ PyObject* append_global_inherits_stack_message(PyObject*, PyObject* args)
     for (Py_ssize_t index = 0; index < count; ++index)
     {
         PyObject* key = PySequence_Fast_GET_ITEM(key_sequence, index);
-        PyObject* limit = PyObject_CallMethod(stack, "getProperty", "Os", key, "limit_to_extruder");
+        PyObject* limit = lookup_limit_to_extruder_property(stack, key);
         if (limit == nullptr)
         {
             Py_DECREF(key_sequence);
@@ -1308,7 +2717,7 @@ PyObject* append_per_object_settings_message(PyObject*, PyObject* args)
     }
     while ((key = PyIter_Next(changed_iterator)) != nullptr)
     {
-        PyObject* limit = PyObject_CallMethod(stack, "getProperty", "Os", key, "limit_to_extruder");
+        PyObject* limit = lookup_limit_to_extruder_property(stack, key);
         long extruder = 0;
         const int rounded = limit != nullptr ? rounded_long_from_object(limit, extruder) : -1;
         Py_XDECREF(limit);
@@ -1320,7 +2729,8 @@ PyObject* append_per_object_settings_message(PyObject*, PyObject* args)
             Py_DECREF(stack);
             return nullptr;
         }
-        PyObject* value = PyObject_CallMethod(stack, "getProperty", "Os", key, "value");
+        const int has_original_limit = rounded == 0 && extruder >= 0 ? 1 : 0;
+        PyObject* value = native_resolve_stack_property(stack, key, "value", 1, 0, has_original_limit, extruder);
         if (value == nullptr)
         {
             Py_DECREF(key);
@@ -1783,6 +3193,26 @@ PyObject* build_slice_object_groups(PyObject*, PyObject* args)
         return nullptr;
     }
 
+    NativeSceneRegistryState* scene_registry = nullptr;
+    bool have_scene_registry = false;
+    if (PyObject_HasAttrString(root, "_scene"))
+    {
+        PyObject* scene = PyObject_GetAttrString(root, "_scene");
+        if (scene != nullptr)
+        {
+            have_scene_registry = sync_scene_registry(scene, &scene_registry, SCENE_REGISTRY_SYNC_MESH_METADATA) == 0;
+            if (!have_scene_registry)
+            {
+                PyErr_Clear();
+            }
+            Py_DECREF(scene);
+        }
+        else
+        {
+            PyErr_Clear();
+        }
+    }
+
     PyObject* object_groups = PyList_New(0);
     if (object_groups == nullptr)
     {
@@ -1797,52 +3227,91 @@ PyObject* build_slice_object_groups(PyObject*, PyObject* args)
             Py_DECREF(object_groups);
             return nullptr;
         }
-        PyObject* depth_iterator = call_iterator_class(depth_first_iterator_class, root);
-        if (depth_iterator == nullptr)
+        if (have_scene_registry)
         {
-            Py_DECREF(modifier_mesh_nodes);
-            Py_DECREF(object_groups);
-            return nullptr;
+            for (const std::uint64_t handle : scene_registry->traversal_handles)
+            {
+                auto node_entry = scene_registry->nodes.find(handle);
+                if (node_entry == scene_registry->nodes.end())
+                {
+                    continue;
+                }
+                const NativeSceneNodeState& node_state = node_entry->second;
+                if (!node_state.is_non_printing)
+                {
+                    continue;
+                }
+                const int matches_build_plate = node_state_matches_build_plate(node_state, build_plate, false);
+                if (matches_build_plate < 0)
+                {
+                    Py_DECREF(modifier_mesh_nodes);
+                    Py_DECREF(object_groups);
+                    return nullptr;
+                }
+                if (matches_build_plate && node_state.node != nullptr &&
+                    PyList_Append(modifier_mesh_nodes, node_state.node) < 0)
+                {
+                    Py_DECREF(modifier_mesh_nodes);
+                    Py_DECREF(object_groups);
+                    return nullptr;
+                }
+            }
+            if (PyErr_Occurred())
+            {
+                Py_DECREF(modifier_mesh_nodes);
+                Py_DECREF(object_groups);
+                return nullptr;
+            }
         }
-        PyObject* node = nullptr;
-        while ((node = PyIter_Next(depth_iterator)) != nullptr)
+        else
         {
-            PyObject* non_printing = call_node_decoration(node, "isNonPrintingMesh");
-            if (non_printing == nullptr)
+            PyObject* depth_iterator = call_iterator_class(depth_first_iterator_class, root);
+            if (depth_iterator == nullptr)
             {
-                Py_DECREF(node);
-                Py_DECREF(depth_iterator);
                 Py_DECREF(modifier_mesh_nodes);
                 Py_DECREF(object_groups);
                 return nullptr;
             }
-            const int non_printing_value = as_bool(non_printing);
-            Py_DECREF(non_printing);
-            const int plate_matches = non_printing_value >= 0 ? node_build_plate_matches(node, build_plate, false) : -1;
-            if (non_printing_value < 0 || plate_matches < 0)
+            PyObject* modifier_node = nullptr;
+            while ((modifier_node = PyIter_Next(depth_iterator)) != nullptr)
             {
-                Py_DECREF(node);
-                Py_DECREF(depth_iterator);
+                PyObject* non_printing = call_node_decoration(modifier_node, "isNonPrintingMesh");
+                if (non_printing == nullptr)
+                {
+                    Py_DECREF(modifier_node);
+                    Py_DECREF(depth_iterator);
+                    Py_DECREF(modifier_mesh_nodes);
+                    Py_DECREF(object_groups);
+                    return nullptr;
+                }
+                const int non_printing_value = as_bool(non_printing);
+                Py_DECREF(non_printing);
+                const int plate_matches = non_printing_value >= 0 ? node_build_plate_matches(modifier_node, build_plate, false) : -1;
+                if (non_printing_value < 0 || plate_matches < 0)
+                {
+                    Py_DECREF(modifier_node);
+                    Py_DECREF(depth_iterator);
+                    Py_DECREF(modifier_mesh_nodes);
+                    Py_DECREF(object_groups);
+                    return nullptr;
+                }
+                if (non_printing_value && plate_matches && PyList_Append(modifier_mesh_nodes, modifier_node) < 0)
+                {
+                    Py_DECREF(modifier_node);
+                    Py_DECREF(depth_iterator);
+                    Py_DECREF(modifier_mesh_nodes);
+                    Py_DECREF(object_groups);
+                    return nullptr;
+                }
+                Py_DECREF(modifier_node);
+            }
+            Py_DECREF(depth_iterator);
+            if (PyErr_Occurred())
+            {
                 Py_DECREF(modifier_mesh_nodes);
                 Py_DECREF(object_groups);
                 return nullptr;
             }
-            if (non_printing_value && plate_matches && PyList_Append(modifier_mesh_nodes, node) < 0)
-            {
-                Py_DECREF(node);
-                Py_DECREF(depth_iterator);
-                Py_DECREF(modifier_mesh_nodes);
-                Py_DECREF(object_groups);
-                return nullptr;
-            }
-            Py_DECREF(node);
-        }
-        Py_DECREF(depth_iterator);
-        if (PyErr_Occurred())
-        {
-            Py_DECREF(modifier_mesh_nodes);
-            Py_DECREF(object_groups);
-            return nullptr;
         }
 
         PyObject* one_iterator = call_iterator_class(one_at_a_time_iterator_class, root);
@@ -1852,9 +3321,13 @@ PyObject* build_slice_object_groups(PyObject*, PyObject* args)
             Py_DECREF(object_groups);
             return nullptr;
         }
+        PyObject* node = nullptr;
         while ((node = PyIter_Next(one_iterator)) != nullptr)
         {
-            const int plate_matches = node_build_plate_matches(node, build_plate, true);
+            NativeSceneNodeState* node_state = have_scene_registry ? find_scene_node_state(scene_registry, node) : nullptr;
+            const int plate_matches = have_scene_registry
+                ? (node_state != nullptr ? node_state_matches_build_plate(*node_state, build_plate, true) : -1)
+                : node_build_plate_matches(node, build_plate, true);
             if (plate_matches < 0)
             {
                 Py_DECREF(node);
@@ -1870,12 +3343,8 @@ PyObject* build_slice_object_groups(PyObject*, PyObject* args)
             }
 
             PyObject* group = PyList_New(0);
-            PyObject* children = group != nullptr ? call_node_method(node, "getAllChildren") : nullptr;
-            PyObject* children_sequence = children != nullptr ? PySequence_Fast(children, "children must be a sequence") : nullptr;
-            Py_XDECREF(children);
-            if (group == nullptr || children_sequence == nullptr)
+            if (group == nullptr)
             {
-                Py_XDECREF(group);
                 Py_DECREF(node);
                 Py_DECREF(one_iterator);
                 Py_DECREF(modifier_mesh_nodes);
@@ -1883,12 +3352,10 @@ PyObject* build_slice_object_groups(PyObject*, PyObject* args)
                 return nullptr;
             }
 
-            const Py_ssize_t child_count = PySequence_Fast_GET_SIZE(children_sequence);
-            for (Py_ssize_t child_index = 0; child_index < child_count; ++child_index)
+            if (have_scene_registry)
             {
-                if (append_node_if_mesh(group, PySequence_Fast_GET_ITEM(children_sequence, child_index)) < 0)
+                if (append_registry_descendant_mesh_nodes(scene_registry, *node_state, group) != 0)
                 {
-                    Py_DECREF(children_sequence);
                     Py_DECREF(group);
                     Py_DECREF(node);
                     Py_DECREF(one_iterator);
@@ -1897,8 +3364,38 @@ PyObject* build_slice_object_groups(PyObject*, PyObject* args)
                     return nullptr;
                 }
             }
-            Py_DECREF(children_sequence);
-            if (append_node_if_mesh(group, node) < 0)
+            else
+            {
+                PyObject* children = call_node_method(node, "getAllChildren");
+                PyObject* children_sequence = children != nullptr ? PySequence_Fast(children, "children must be a sequence") : nullptr;
+                Py_XDECREF(children);
+                if (children_sequence == nullptr)
+                {
+                    Py_DECREF(group);
+                    Py_DECREF(node);
+                    Py_DECREF(one_iterator);
+                    Py_DECREF(modifier_mesh_nodes);
+                    Py_DECREF(object_groups);
+                    return nullptr;
+                }
+                const Py_ssize_t child_count = PySequence_Fast_GET_SIZE(children_sequence);
+                for (Py_ssize_t child_index = 0; child_index < child_count; ++child_index)
+                {
+                    if (append_node_if_mesh(group, PySequence_Fast_GET_ITEM(children_sequence, child_index)) < 0)
+                    {
+                        Py_DECREF(children_sequence);
+                        Py_DECREF(group);
+                        Py_DECREF(node);
+                        Py_DECREF(one_iterator);
+                        Py_DECREF(modifier_mesh_nodes);
+                        Py_DECREF(object_groups);
+                        return nullptr;
+                    }
+                }
+                Py_DECREF(children_sequence);
+            }
+            const int append_self = have_scene_registry ? node_state_has_printable_mesh(scene_registry, *node_state) : append_node_if_mesh(group, node);
+            if (append_self < 0 || (have_scene_registry && append_self && PyList_Append(group, node) < 0))
             {
                 Py_DECREF(group);
                 Py_DECREF(node);
@@ -1937,71 +3434,84 @@ PyObject* build_slice_object_groups(PyObject*, PyObject* args)
     }
 
     PyObject* group = PyList_New(0);
-    PyObject* depth_iterator = group != nullptr ? call_iterator_class(depth_first_iterator_class, root) : nullptr;
-    if (group == nullptr || depth_iterator == nullptr)
+    if (group == nullptr)
     {
-        Py_XDECREF(group);
         Py_DECREF(object_groups);
         return nullptr;
     }
 
     int has_printing_mesh = 0;
-    PyObject* node = nullptr;
-    while ((node = PyIter_Next(depth_iterator)) != nullptr)
+    if (have_scene_registry)
     {
-        PyObject* is_sliceable = call_node_decoration(node, "isSliceable");
-        const int is_sliceable_value = is_sliceable != nullptr ? as_bool(is_sliceable) : -1;
-        Py_XDECREF(is_sliceable);
-        if (is_sliceable_value < 0)
+        for (const std::uint64_t handle : scene_registry->traversal_handles)
         {
-            Py_DECREF(node);
-            Py_DECREF(depth_iterator);
+            auto node_entry = scene_registry->nodes.find(handle);
+            if (node_entry == scene_registry->nodes.end())
+            {
+                continue;
+            }
+            NativeSceneNodeState& node_state = node_entry->second;
+            const int matches_build_plate = node_state_matches_build_plate(node_state, build_plate, false);
+            if (matches_build_plate < 0)
+            {
+                Py_DECREF(group);
+                Py_DECREF(object_groups);
+                return nullptr;
+            }
+            if (!node_state.is_sliceable || !matches_build_plate)
+            {
+                continue;
+            }
+            const int has_printable_mesh = node_state_has_printable_mesh(scene_registry, node_state);
+            if (has_printable_mesh < 0)
+            {
+                Py_DECREF(group);
+                Py_DECREF(object_groups);
+                return nullptr;
+            }
+            if (!has_printable_mesh)
+            {
+                continue;
+            }
+            if (node_state.outside_build_area && !node_state.is_non_printing)
+            {
+                continue;
+            }
+            if (node_state.node != nullptr && PyList_Append(group, node_state.node) < 0)
+            {
+                Py_DECREF(group);
+                Py_DECREF(object_groups);
+                return nullptr;
+            }
+            if (!node_state.is_non_printing)
+            {
+                has_printing_mesh = 1;
+            }
+        }
+        if (PyErr_Occurred())
+        {
             Py_DECREF(group);
             Py_DECREF(object_groups);
             return nullptr;
         }
-        if (!is_sliceable_value)
+    }
+    else
+    {
+        PyObject* depth_iterator = call_iterator_class(depth_first_iterator_class, root);
+        if (depth_iterator == nullptr)
         {
-            Py_DECREF(node);
-            continue;
-        }
-        const int has_vertices = node_has_mesh_vertices(node);
-        if (has_vertices < 0)
-        {
-            Py_DECREF(node);
-            Py_DECREF(depth_iterator);
             Py_DECREF(group);
             Py_DECREF(object_groups);
             return nullptr;
-        }
-        if (!has_vertices)
-        {
-            Py_DECREF(node);
-            continue;
         }
 
-        PyObject* non_printing = call_node_decoration(node, "isNonPrintingMesh");
-        const int non_printing_value = non_printing != nullptr ? as_bool(non_printing) : -1;
-        Py_XDECREF(non_printing);
-        const int plate_matches = non_printing_value >= 0 ? node_build_plate_matches(node, build_plate, false) : -1;
-        if (non_printing_value < 0 || plate_matches < 0)
+        PyObject* node = nullptr;
+        while ((node = PyIter_Next(depth_iterator)) != nullptr)
         {
-            Py_DECREF(node);
-            Py_DECREF(depth_iterator);
-            Py_DECREF(group);
-            Py_DECREF(object_groups);
-            return nullptr;
-        }
-        if (!plate_matches)
-        {
-            Py_DECREF(node);
-            continue;
-        }
-
-        PyObject* outside = PyObject_GetAttrString(node, "_outside_buildarea");
-        if (outside == nullptr)
-        {
-            if (!PyErr_ExceptionMatches(PyExc_AttributeError))
+            PyObject* is_sliceable = call_node_decoration(node, "isSliceable");
+            const int is_sliceable_value = is_sliceable != nullptr ? as_bool(is_sliceable) : -1;
+            Py_XDECREF(is_sliceable);
+            if (is_sliceable_value < 0)
             {
                 Py_DECREF(node);
                 Py_DECREF(depth_iterator);
@@ -2009,45 +3519,95 @@ PyObject* build_slice_object_groups(PyObject*, PyObject* args)
                 Py_DECREF(object_groups);
                 return nullptr;
             }
-            PyErr_Clear();
-            outside = PyBool_FromLong(0);
-        }
-        const int outside_value = outside != nullptr ? as_bool(outside) : -1;
-        Py_XDECREF(outside);
-        if (outside_value < 0)
-        {
-            Py_DECREF(node);
-            Py_DECREF(depth_iterator);
-            Py_DECREF(group);
-            Py_DECREF(object_groups);
-            return nullptr;
-        }
-        if (outside_value && !non_printing_value)
-        {
-            Py_DECREF(node);
-            continue;
-        }
+            if (!is_sliceable_value)
+            {
+                Py_DECREF(node);
+                continue;
+            }
+            const int has_vertices = node_has_mesh_vertices(node);
+            if (has_vertices < 0)
+            {
+                Py_DECREF(node);
+                Py_DECREF(depth_iterator);
+                Py_DECREF(group);
+                Py_DECREF(object_groups);
+                return nullptr;
+            }
+            if (!has_vertices)
+            {
+                Py_DECREF(node);
+                continue;
+            }
 
-        if (PyList_Append(group, node) < 0)
-        {
+            PyObject* non_printing = call_node_decoration(node, "isNonPrintingMesh");
+            const int non_printing_value = non_printing != nullptr ? as_bool(non_printing) : -1;
+            Py_XDECREF(non_printing);
+            const int plate_matches = non_printing_value >= 0 ? node_build_plate_matches(node, build_plate, false) : -1;
+            if (non_printing_value < 0 || plate_matches < 0)
+            {
+                Py_DECREF(node);
+                Py_DECREF(depth_iterator);
+                Py_DECREF(group);
+                Py_DECREF(object_groups);
+                return nullptr;
+            }
+            if (!plate_matches)
+            {
+                Py_DECREF(node);
+                continue;
+            }
+
+            PyObject* outside = PyObject_GetAttrString(node, "_outside_buildarea");
+            if (outside == nullptr)
+            {
+                if (!PyErr_ExceptionMatches(PyExc_AttributeError))
+                {
+                    Py_DECREF(node);
+                    Py_DECREF(depth_iterator);
+                    Py_DECREF(group);
+                    Py_DECREF(object_groups);
+                    return nullptr;
+                }
+                PyErr_Clear();
+                outside = PyBool_FromLong(0);
+            }
+            const int outside_value = outside != nullptr ? as_bool(outside) : -1;
+            Py_XDECREF(outside);
+            if (outside_value < 0)
+            {
+                Py_DECREF(node);
+                Py_DECREF(depth_iterator);
+                Py_DECREF(group);
+                Py_DECREF(object_groups);
+                return nullptr;
+            }
+            if (outside_value && !non_printing_value)
+            {
+                Py_DECREF(node);
+                continue;
+            }
+
+            if (PyList_Append(group, node) < 0)
+            {
+                Py_DECREF(node);
+                Py_DECREF(depth_iterator);
+                Py_DECREF(group);
+                Py_DECREF(object_groups);
+                return nullptr;
+            }
+            if (!non_printing_value)
+            {
+                has_printing_mesh = 1;
+            }
             Py_DECREF(node);
-            Py_DECREF(depth_iterator);
+        }
+        Py_DECREF(depth_iterator);
+        if (PyErr_Occurred())
+        {
             Py_DECREF(group);
             Py_DECREF(object_groups);
             return nullptr;
         }
-        if (!non_printing_value)
-        {
-            has_printing_mesh = 1;
-        }
-        Py_DECREF(node);
-    }
-    Py_DECREF(depth_iterator);
-    if (PyErr_Occurred())
-    {
-        Py_DECREF(group);
-        Py_DECREF(object_groups);
-        return nullptr;
     }
     if (has_printing_mesh && PyList_GET_SIZE(group) > 0 && PyList_Append(object_groups, group) < 0)
     {
@@ -2056,6 +3616,11 @@ PyObject* build_slice_object_groups(PyObject*, PyObject* args)
         return nullptr;
     }
     Py_DECREF(group);
+    if (PyErr_Occurred())
+    {
+        Py_DECREF(object_groups);
+        return nullptr;
+    }
     return object_groups;
 }
 
@@ -2847,7 +4412,7 @@ PyObject* build_replacement_tokens(PyObject*, PyObject* args)
     for (Py_ssize_t index = 0; index < key_count; ++index)
     {
         PyObject* key = PySequence_Fast_GET_ITEM(keys_sequence, index);
-        PyObject* value = PyObject_CallMethod(stack, "getProperty", "Os", key, "value");
+        PyObject* value = native_resolve_stack_property(stack, key, "value");
         if (value == nullptr || PyDict_SetItem(result, key, value) < 0)
         {
             Py_XDECREF(value);
@@ -2957,7 +4522,9 @@ PyObject* build_extruder_settings_cache(PyObject*, PyObject* args)
     for (Py_ssize_t index = 0; index < count; ++index)
     {
         PyObject* extruder_stack = PySequence_Fast_GET_ITEM(sequence, index);
-        PyObject* extruder_nr = PyObject_CallMethod(extruder_stack, "getProperty", "ss", "extruder_nr", "value");
+        PyObject* extruder_key = PyUnicode_FromString("extruder_nr");
+        PyObject* extruder_nr = extruder_key != nullptr ? raw_lookup_stack_property(extruder_stack, extruder_key, "value") : nullptr;
+        Py_XDECREF(extruder_key);
         PyObject* key = extruder_nr != nullptr ? PyObject_Str(extruder_nr) : nullptr;
         PyObject* tokens = key != nullptr ? build_replacement_tokens_for_stack(extruder_stack, initial_extruder_nr) : nullptr;
         Py_XDECREF(extruder_nr);

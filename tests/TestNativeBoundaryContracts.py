@@ -9,6 +9,7 @@ from UM.Scene.SceneNode import SceneNode
 from cura.Native.NativeContracts import (
     CONVEX_HULL_CONTRACT,
     NATIVE_OWNERSHIP_CONTRACTS,
+    SCENE_REGISTRY_CONTRACT,
     SETTINGS_RESOLVER_CORPUS,
     SLICE_PAYLOAD_CORPUS,
 )
@@ -88,6 +89,18 @@ def test_convex_hull_helper_leaves_scene_shell_state_untouched():
     assert numpy.array_equal(vertices, original_vertices)
     assert not numpy.shares_memory(vertices, result)
     assert result.shape[1] == 2
+
+
+def test_scene_registry_native_ownership_contract_is_explicit():
+    contract = NATIVE_OWNERSHIP_CONTRACTS["scene.registry.handles"]
+
+    assert contract == SCENE_REGISTRY_CONTRACT
+    assert contract.plugin_translation_only is False
+    assert contract.mutates_input is False
+    assert contract.returns_new_buffer is False
+    assert "stable native node handles" in contract.output_contract
+    assert "C++ owns stable scene and mesh identity" in contract.ownership_contract
+    assert "compatibility shells" in contract.ownership_contract
 
 
 def test_settings_resolver_comparison_corpus_names_python_golden_surfaces():

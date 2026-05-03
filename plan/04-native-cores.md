@@ -24,10 +24,10 @@ Native replacements must preserve:
 Current audit result:
 
 - `cura/Native/NativeContracts.py` now records native ownership contracts and native-comparison corpora instead of Python wrapper/fallback contracts.
-- `tests/TestNativeBoundaryContracts.py` verifies accepted dtypes, input ownership, native ownership/thread contracts, and native handoff boundaries around the remaining scene shells. Those are useful regression tests, but they do not prove de-Python completion for the broader scene core.
-- Scene and mesh identity are still Python-object-centered in implementation. This must move to native-owned handles except where Marketplace plugin translation requires Python objects.
+- `tests/TestNativeBoundaryContracts.py` verifies accepted dtypes, input ownership, native ownership/thread contracts, and native handoff boundaries around the remaining scene shells. `tests/TestCuraNativeCoreImplementation.py` now also verifies stable native scene-node/mesh handles and handle-based scene/build-plate indexes.
+- Scene and mesh identity are now native-handle-centered in implementation for the production scene registry path. Python `SceneNode` and `MeshData` objects remain compatibility shells, but the native contract is now expressed in stable node/mesh handles and native registry state instead of Python object identity.
 - Qt affinity is currently treated as a Python/Qt boundary. Internal event and communication behavior must be moved to C++ unless it is Marketplace plugin translation.
-- `tools/native_core/cura_native_core.cpp` implements narrow helper functions, but they consume and return Python dict/list/object structures through the Python C API.
+- `tools/native_core/cura_native_core.cpp` now owns a native scene registry for hierarchy/build-plate indexing and mesh metadata caching. Remaining incomplete work is no longer the scene/index ownership slice itself; it is the later settings/thread/preview slices and the remaining wrapper-contract boundaries.
 - `cura/Native/native_core.py` has been removed. Remaining incomplete native-core work is now tracked at the production callers that still pass Python dict/list/object payloads directly into `_cura_native_core`.
 
 ## Native Settings Resolver
@@ -54,7 +54,8 @@ Current corpus evidence and gap:
 
 - `cura/Native/NativeContracts.py` defines `SETTINGS_RESOLVER_CORPUS` with Python surfaces that any native settings resolver must compare against: `GlobalStack`, `ExtruderStack`, `PerObjectContainerStack`, and `CuraFormulaFunctions`.
 - `tests/TestNativeBoundaryContracts.py` locks the corpus id, Python surfaces, parity inputs, and existing settings test files.
-- Required rework: move real stack traversal, formula evaluation inputs, fallback behavior, metadata access, and settings payload emission to C++ instead of passing simplified Python dictionaries through `_cura_native_core.resolve_setting`.
+- Current progress: `_cura_native_core.resolve_setting` now accepts real stack-shaped objects and walks `_containers` natively for direct precedence, `limit_to_extruder`, and per-object user-override cases; `build_replacement_tokens()`, `append_per_object_settings_message()`, and `check_stack_for_errors()` now use the same native resolver for those straightforward paths.
+- Required rework: finish moving formula evaluation inputs, full fallback behavior, metadata access, and the remaining settings payload emission to C++ so the production resolver no longer depends on Python-owned stack semantics for non-trivial cases.
 
 ## Native Slicing Job Builder
 
@@ -101,7 +102,7 @@ Phase 4 is incomplete under the de-Python/C++ optimization requirement. The curr
 Phase 4 must now execute in dependency order instead of treating the remaining items as an unordered backlog. Scene ownership is the foundation; if thread ownership or payload cleanup lands first, the branch just creates another layer of native helpers around Python-owned production state.
 
 1. Scene ownership core:
-   move production identity and lifetime away from Python `SceneNode` and `MeshData` objects by introducing native-owned handles and registries for the real scene path. Start at `cura/Scene/ConvexHullDecorator.py`, `cura/UI/ObjectsModel.py`, `plugins/CuraEngineBackend/StartSliceJob.py`, and the `_cura_native_core.build_scene_graph()`, `_cura_native_core.filter_build_plate()`, and `_cura_native_core.mesh_metadata()` entrypoints so production callers stop building Python dict/list payloads for scene, build-plate, and mesh work.
+   completed for the current scene/index slice: `_cura_native_core` now maintains native-owned scene-node/mesh handles, scene-graph/build-plate indexes, cached mesh metadata, native `build_scene_graph()`/`filter_build_plate()` surfaces, and the `ObjectsModel`/build-plate count production inputs without Python-built dict/list payloads.
 2. Settings resolver core:
    replace `_cura_native_core.resolve_setting()` dictionary traversal with real native stack/property traversal matching `GlobalStack`, `ExtruderStack`, per-object overrides, and formula behavior. This must consume production stack state directly instead of simplified Python dictionaries.
 3. Slice payload closure:

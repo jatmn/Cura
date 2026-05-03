@@ -43,9 +43,24 @@ CONVEX_HULL_CONTRACT = NativeOwnershipContract(
     supported_dtypes = ("float32", "float64")
 )
 
+SCENE_REGISTRY_CONTRACT = NativeOwnershipContract(
+    contract_id = "scene.registry.handles",
+    phase1_metric = "scene.objects_model.update",
+    native_entry = "cura.Native._cura_native_core.build_scene_graph / scene_node_handle / scene_mesh_handle",
+    input_contract = "production Scene plus live SceneNode and MeshData objects",
+    output_contract = "stable native node handles, stable native mesh handles, native build-plate indexes, and cached mesh metadata",
+    ownership_contract = "C++ owns stable scene and mesh identity through native handle registries. Python SceneNode and MeshData objects remain compatibility shells, not the production identity source.",
+    thread_contract = "Registry sync executes on the caller thread; any Qt scene mutation or signal delivery around the sync must still obey native-owned thread-affinity rules.",
+    plugin_translation_only = False,
+    mutates_input = False,
+    returns_new_buffer = False,
+    supported_dtypes = ()
+)
+
 
 NATIVE_OWNERSHIP_CONTRACTS: Dict[str, NativeOwnershipContract] = {
-    CONVEX_HULL_CONTRACT.contract_id: CONVEX_HULL_CONTRACT
+    CONVEX_HULL_CONTRACT.contract_id: CONVEX_HULL_CONTRACT,
+    SCENE_REGISTRY_CONTRACT.contract_id: SCENE_REGISTRY_CONTRACT,
 }
 
 SETTINGS_RESOLVER_CORPUS = NativeComparisonCorpus(
