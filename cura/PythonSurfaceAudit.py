@@ -20,9 +20,9 @@ PRODUCTION_PYTHON_SURFACES: Dict[str, PythonSurface] = {
         path = "cura/Machines/ContainerTree.py",
         classification = "migration_candidate",
         owner = "loading",
-        python_work = ("compatibility signal wiring",),
+        python_work = ("compatibility signal wiring", "QualityChangesGroup QObject bridge"),
         native_task = "native.container_tree",
-        completion_gate = "C++ owns active-printer-first lookup, unused-node laziness, machine/variant/material/quality tree loading for runtime callers, membership/startup behavior, and material-change traversal without Python tree walks; the remaining Python work is compatibility signal wiring"
+        completion_gate = "C++ owns active-printer-first lookup, lazy machine caching, native metadata snapshot queries, machine/variant/material/quality tree loading for runtime callers, membership/startup behavior, material-change traversal without Python tree walks, and quality-changes group construction without importing Python QualityChangesGroup; the remaining Python work is compatibility signal wiring only"
     ),
     "um3_network_discovery": PythonSurface(
         path = "plugins/UM3NetworkPrinting/src/UM3OutputDevicePlugin.py",

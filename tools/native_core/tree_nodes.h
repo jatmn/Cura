@@ -15,6 +15,7 @@ class QualityNode;
 class IntentNode;
 class MaterialNode;
 class VariantNode;
+class MachineNodeMap;
 
 // Lazy-loaded node base
 class NodeBase {
@@ -124,6 +125,53 @@ private:
     std::vector<MetadataMap> intents_metadata_;
 };
 
+class QualityGroup {
+public:
+    std::string name;
+    pybind11::object node_for_global;
+    pybind11::dict nodes_for_extruders;
+    std::string quality_type;
+    bool is_available = false;
+    bool is_experimental = false;
+
+    QualityGroup();
+    std::string getName() const;
+    pybind11::set getAllKeys() const;
+    pybind11::list getAllNodes() const;
+    void setGlobalNode(pybind11::object node);
+    void setExtruderNode(int position, pybind11::object node);
+};
+
+// Native replacement for Python QualityChangesGroup — avoids importing cura.Machines.QualityChangesGroup
+class QualityChangesNode {
+public:
+    std::string name;
+    std::string quality_type;
+    std::string intent_category;
+    bool is_available = false;
+    pybind11::dict metadata_for_global;      // Dict[str, Any]
+    pybind11::dict metadata_per_extruder;   // Dict[int, Dict[str, Any]]
+
+    QualityChangesNode() = default;
+    explicit QualityChangesNode(const std::string& n, const std::string& qt, const std::string& ic);
+};
+
+class MachineNodeMap {
+public:
+    MachineNodeMap() = default;
+    explicit MachineNodeMap(ContainerTree* owner);
+
+    void setOwner(ContainerTree* owner);
+    bool contains(const std::string& definition_id) const;
+    pybind11::object getItem(const std::string& definition_id);
+    pybind11::object get(const std::string& definition_id, pybind11::object default_value = pybind11::none());
+    bool isLoaded(const std::string& definition_id) const;
+    void clear();
+
+private:
+    ContainerTree* owner_ = nullptr;
+};
+
 // The container tree singleton — owns all machine nodes
 class ContainerTree {
 public:
@@ -134,15 +182,20 @@ public:
     // Lazy machine node lookup — mirrors Python _MachineNodeMap.__getitem__
     MachineNode* getMachineNode(const std::string& definition_id);
     MachineNode* cloneMachineNode(const std::string& definition_id);
+    pybind11::object getClonedMachineNode(const std::string& definition_id);
 
     bool containsMachineDefinition(const std::string& definition_id) const;
     bool isMachineCached(const std::string& definition_id) const;
+    bool isClonedMachineCached(const std::string& definition_id) const;
+    pybind11::list loadedMachineValues() const;
+    MachineNodeMap& machineNodeMap();
 
     // Active-printer-first quality groups — mirrors Python getCurrentQualityGroups()
     pybind11::dict getCurrentQualityGroups();
     pybind11::list getCurrentQualityChangesGroups();
 
     // Called from Python signal handler when container removed/changed
+    void onContainerAdded(const std::string& container_id);
     void onContainerRemoved(const std::string& container_id);
     void onContainerMetaDataChanged(const std::string& container_id);
 
@@ -158,10 +211,12 @@ private:
     pybind11::object getActiveGlobalStack() const;
 
     std::unordered_map<std::string, std::unique_ptr<MachineNode>> machines_;
+    std::unordered_map<std::string, pybind11::object> cloned_machines_;
+    MachineNodeMap machine_node_map_;
     ContainerRegistryWrapper registry_;
 };
 
-void emitMaterialChangedForLoadedMachines(pybind11::object machines_mapping,
+void emitMaterialChangedForLoadedMachines(pybind11::object machines_source,
                                           pybind11::object emitter,
                                           pybind11::object container);
 

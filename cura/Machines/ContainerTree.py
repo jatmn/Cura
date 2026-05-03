@@ -8,12 +8,11 @@ from cura.Native import _container_registry
 from cura.Settings.GlobalStack import GlobalStack  # To listen only to global stacks being added.
 
 from typing import Dict, List, Optional, TYPE_CHECKING, Any
-import time
 
 if TYPE_CHECKING:
     from cura.Machines.MachineNode import MachineNode
-    from cura.Machines.QualityGroup import QualityGroup
     from cura.Machines.QualityChangesGroup import QualityChangesGroup
+    from cura.Machines.QualityGroup import QualityGroup
     from UM.Settings.ContainerStack import ContainerStack
 else:
     MachineNode = Any  # Legacy runtime export for tests patching this module symbol.
@@ -40,7 +39,8 @@ class ContainerTree:
     def __init__(self) -> None:
         self._native_tree = _container_registry.ContainerTree.instance()
         self._native_tree.invalidateAll()
-        self.machines = self._MachineNodeMap(self)  # Mapping from definition ID to machine nodes with lazy loading.
+        self.machines = self._native_tree.machines  # Native mapping from definition ID to machine nodes with lazy loading.
+        self._quality_changes_group_cache = {}  # type: Dict[Any, Any]
         self.materialsChanged = Signal()  # Emitted when any of the material nodes in the tree got changed.
         container_registry = ContainerRegistry.getInstance()
         container_registry.containerAdded.connect(self._onContainerAdded)
@@ -66,7 +66,7 @@ class ContainerTree:
         """Get the quality changes groups available for the currently activated printer.
 
         This contains all quality changes groups, enabled or disabled. To check whether the quality changes group can
-        be activated, test for the ``QualityChangesGroup.is_available`` property.
+        be activated, test for the ``is_available`` property.
 
         :return: A list of all quality changes groups.
         """
@@ -74,7 +74,48 @@ class ContainerTree:
         global_stack = cura.CuraApplication.CuraApplication.getInstance().getGlobalContainerStack()
         if global_stack is None:
             return []
-        return self._native_tree.getCurrentQualityChangesGroups()
+        return [self._bridgeNativeQualityChangesGroup(group) for group in self._native_tree.getCurrentQualityChangesGroups()]
+
+    def _bridgeNativeQualityChangesGroup(self, native_group: Any) -> "QualityChangesGroup":
+        """Convert native quality changes metadata into the QObject shape used by QML."""
+
+        from cura.Machines.QualityChangesGroup import QualityChangesGroup
+
+        cache_key = self._qualityChangesGroupCacheKey(native_group)
+        quality_changes_group = self._quality_changes_group_cache.get(cache_key)
+        if quality_changes_group is None:
+            quality_changes_group = QualityChangesGroup(
+                native_group.name,
+                quality_type = native_group.quality_type,
+                intent_category = native_group.intent_category,
+                parent = cura.CuraApplication.CuraApplication.getInstance()
+            )
+            self._quality_changes_group_cache[cache_key] = quality_changes_group
+        else:
+            quality_changes_group.name = native_group.name
+            quality_changes_group.quality_type = native_group.quality_type
+            quality_changes_group.intent_category = native_group.intent_category
+
+        quality_changes_group.is_available = native_group.is_available
+        quality_changes_group.metadata_for_global = native_group.metadata_for_global
+        quality_changes_group.metadata_per_extruder = native_group.metadata_per_extruder
+        return quality_changes_group
+
+    def _qualityChangesGroupCacheKey(self, native_group: Any) -> Any:
+        global_id = native_group.metadata_for_global.get("id") if native_group.metadata_for_global else None
+        extruder_ids = tuple(sorted((int(position), metadata.get("id")) for position, metadata in native_group.metadata_per_extruder.items()))
+        return global_id, extruder_ids
+
+    def _evictBridgedQualityChangesGroups(self, container_id: str) -> None:
+        keys_to_remove = [
+            cache_key
+            for cache_key in self._quality_changes_group_cache
+            if container_id == cache_key[0] or any(extruder_id == container_id for _, extruder_id in cache_key[1])
+        ]
+        for cache_key in keys_to_remove:
+            quality_changes_group = self._quality_changes_group_cache.pop(cache_key)
+            if quality_changes_group.parent() is not None:
+                quality_changes_group.setParent(None)
 
     def _onStartupFinished(self) -> None:
         """Ran after completely starting up the application."""
@@ -82,90 +123,19 @@ class ContainerTree:
 
     def _invalidateCaches(self) -> None:
         self._native_tree.invalidateAll()
-        self.machines.clear()
 
     def _notifyMaterialChanged(self, container) -> None:
-        _container_registry.emitMaterialChangedForLoadedMachines(self.machines._machines, self.materialsChanged.emit, container)
+        _container_registry.emitMaterialChangedForLoadedMachines(self._native_tree, self.materialsChanged.emit, container)
 
     def _onContainerAdded(self, container) -> None:
         self._notifyMaterialChanged(container)
-        self._invalidateCaches()
+        self._native_tree.onContainerAdded(container.getId())
 
     def _onContainerRemoved(self, container) -> None:
         self._notifyMaterialChanged(container)
+        self._evictBridgedQualityChangesGroups(container.getId())
         self._native_tree.onContainerRemoved(container.getId())
-        self.machines.clear()
 
     def _onContainerMetaDataChanged(self, container, **kwargs) -> None:
         self._notifyMaterialChanged(container)
         self._native_tree.onContainerMetaDataChanged(container.getId())
-        self.machines.clear()
-
-    class _MachineNodeMap:
-        """Dictionary-like object that contains the machines.
-
-        This handles the lazy loading of MachineNodes.
-        """
-
-        def __init__(self, owner: "ContainerTree") -> None:
-            self._owner = owner
-            self._machines = {}  # type: Dict[str, Any]
-
-        def __contains__(self, definition_id: str) -> bool:
-            """Returns whether a printer with a certain definition ID exists.
-
-            This is regardless of whether or not the printer is loaded yet.
-
-            :param definition_id: The definition to look for.
-
-            :return: Whether or not a printer definition exists with that name.
-            """
-
-            return self._owner._native_tree.containsMachineDefinition(definition_id)
-
-        def __getitem__(self, definition_id: str) -> "MachineNode":
-            """Returns a machine node for the specified definition ID.
-
-            If the machine node wasn't loaded yet, this will load it lazily.
-
-            :param definition_id: The definition to look for.
-
-            :return: A machine node for that definition.
-            """
-
-            if definition_id not in self._machines:
-                start_time = time.time()
-                self._machines[definition_id] = self._owner._native_tree.cloneMachineNode(definition_id)
-                Logger.log("d", "Adding container tree for {definition_id} took {duration} seconds.".format(definition_id = definition_id, duration = time.time() - start_time))
-            return self._machines[definition_id]
-
-        def get(self, definition_id: str, default: Optional["MachineNode"] = None) -> Optional["MachineNode"]:
-            """Gets a machine node for the specified definition ID, with default.
-
-            The default is returned if there is no definition with the specified ID. If the machine node wasn't
-            loaded yet, this will load it lazily.
-
-            :param definition_id: The definition to look for.
-            :param default: The machine node to return if there is no machine with that definition (can be ``None``
-            optionally or if not provided).
-
-            :return: A machine node for that definition, or the default if there is no definition with the provided
-            definition_id.
-            """
-
-            if definition_id not in self:
-                return default
-            return self[definition_id]
-
-        def is_loaded(self, definition_id: str) -> bool:
-            """Returns whether we've already cached this definition's node.
-
-            :param definition_id: The definition that we may have cached.
-
-            :return: ``True`` if it's cached.
-            """
-
-            return self._owner._native_tree.isMachineCached(definition_id)
-
-        def clear(self) -> None:
-            self._machines.clear()

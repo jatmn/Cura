@@ -83,14 +83,16 @@ def test_createMachine(application, container_registry, definition_container, gl
     machine_node.preferredGlobalQuality = MagicMock(return_value = quality_node)
     quality_node.container = quality_container
 
-    # Patch out the creation of MachineNodes since that isn't under test (and would require quite a bit of extra setup)
-    with patch("cura.Machines.ContainerTree.MachineNode", MagicMock(return_value = machine_node)):
+    container_tree = MagicMock()
+    container_tree.machines = {definition_container.getId(): machine_node}
+
+    with patch("cura.Settings.CuraStackBuilder.ContainerTree.getInstance", MagicMock(return_value = container_tree)):
         with patch("cura.CuraApplication.CuraApplication.getInstance", MagicMock(return_value=application)):
             machine = CuraStackBuilder.createMachine("Whatever", "Test Definition")
 
-            assert machine.quality == quality_container
-            assert machine.definition == definition_container
-            assert machine.variant == global_variant
+    assert machine.quality == quality_container
+    assert machine.definition == definition_container
+    assert machine.variant == global_variant
 
 
 def test_createExtruderStack(application, definition_container, global_variant, material_instance_container,

@@ -42,11 +42,23 @@ public:
         const std::string& brand = "",
         const std::string& guid = "") const;
 
+    const MetadataMap* metadataForId(const std::string& id) const;
+    pybind11::dict liveMetadataDictForId(const std::string& id) const;
+    void onContainerAdded(const std::string& id);
+    void onContainerRemoved(const std::string& id);
+    void onContainerMetaDataChanged(const std::string& id);
     void invalidateCache();
 
 private:
+    void cacheMetadata(const MetadataMap& metadata) const;
+    void refreshRegistry() const;
+    void ensureMetadataLoaded() const;
+    void upsertMetadataForId(const std::string& id) const;
+
     mutable pybind11::object registry_;
-    mutable std::unordered_map<std::string, pybind11::object> metadata_cache_;
+    mutable std::unordered_map<std::string, MetadataMap> metadata_cache_;
+    mutable std::vector<std::string> metadata_order_;
+    mutable bool metadata_loaded_ = false;
 };
 
 // Forward declarations for tree node classes

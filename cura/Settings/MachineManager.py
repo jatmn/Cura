@@ -29,6 +29,7 @@ from UM.Util import parseBool
 from cura.Machines.ContainerNode import ContainerNode
 from cura.Machines.ContainerTree import ContainerTree
 from cura.Machines.Models.IntentCategoryModel import IntentCategoryModel
+from cura.Machines.Models.MachineModelUtils import fetchLayerHeight
 
 from cura.PrinterOutput.PrinterOutputDevice import PrinterOutputDevice, ConnectionType
 from cura.PrinterOutput.Models.PrinterConfigurationModel import PrinterConfigurationModel
@@ -53,7 +54,6 @@ if TYPE_CHECKING:
 
     from cura.CuraApplication import CuraApplication
     from cura.Machines.MaterialNode import MaterialNode
-    from cura.Machines.QualityChangesGroup import QualityChangesGroup
     from cura.Machines.QualityGroup import QualityGroup
     from cura.Machines.VariantNode import VariantNode
 
@@ -618,7 +618,7 @@ class MachineManager(QObject):
         global_stack = self._application.getGlobalContainerStack()
         if not global_stack:
             return ""
-        return global_stack.quality.getMetaDataEntry("quality_type")
+        return self._getActiveQualityType(global_stack)
 
     @pyqtProperty(bool, notify = activeQualityGroupChanged)
     def isActiveQualitySupported(self) -> bool:
@@ -1175,14 +1175,14 @@ class MachineManager(QObject):
         self.activeQualityChangesGroupChanged.emit()
         self._updateIntentWithQuality()
 
-    def _fixQualityChangesGroupToNotSupported(self, quality_changes_group: "QualityChangesGroup") -> None:
+    def _fixQualityChangesGroupToNotSupported(self, quality_changes_group: "Any") -> None:
         metadatas = [quality_changes_group.metadata_for_global] + list(quality_changes_group.metadata_per_extruder.values())
         for metadata in metadatas:
             metadata["quality_type"] = "not_supported"  # This actually changes the metadata of the container since they are stored by reference!
         quality_changes_group.quality_type = "not_supported"
         quality_changes_group.intent_category = "default"
 
-    def _setQualityChangesGroup(self, quality_changes_group: "QualityChangesGroup") -> None:
+    def _setQualityChangesGroup(self, quality_changes_group: "Any") -> None:
         if self._global_container_stack is None:
             return  # Can't change that.
         quality_type = quality_changes_group.quality_type
@@ -1281,7 +1281,7 @@ class MachineManager(QObject):
         if global_stack is None:
             return
         Logger.log("d", "Updating quality/quality_changes due to material change")
-        current_quality_type = global_stack.quality.getMetaDataEntry("quality_type")
+        current_quality_type = self._getActiveQualityType(global_stack)
         candidate_quality_groups = ContainerTree.getInstance().getCurrentQualityGroups()
         available_quality_types = {qt for qt, g in candidate_quality_groups.items() if g.is_available}
 
@@ -1656,12 +1656,24 @@ class MachineManager(QObject):
         if global_stack is None:
             return ActiveQuality()
 
+        quality_group = self.activeQualityGroup()
+        profile_name = global_stack.quality.getName()
+        if global_stack.quality == empty_quality_container and quality_group is not None:
+            profile_name = quality_group.getName()
+
+        layer_height = None
+        if self.isActiveQualitySupported:
+            if global_stack.quality != empty_quality_container:
+                layer_height = float("{:.2f}".format(self.activeQualityLayerHeight))
+            elif quality_group is not None:
+                layer_height = float("{:.2f}".format(fetchLayerHeight(quality_group)))
+
         return ActiveQuality(
-            profile = global_stack.quality.getName(),
+            profile = profile_name,
             intent_category = self.activeIntentCategory,
             intent_name = IntentCategoryModel.translation(self.activeIntentCategory, "name", self.activeIntentCategory.title()),
             custom_profile = self.activeQualityOrQualityChangesName if global_stack.qualityChanges is not empty_quality_changes_container else None,
-            layer_height = float("{:.2f}".format(self.activeQualityLayerHeight)) if self.isActiveQualitySupported else None,
+            layer_height = layer_height,
             is_experimental = self.isActiveQualityExperimental and self.isActiveQualitySupported
         )
 
@@ -1717,6 +1729,28 @@ class MachineManager(QObject):
         for extruder in global_stack.extruderList:
             extruder.intent = empty_intent_container
 
+    def _getActiveQualityType(self, global_stack: "GlobalStack") -> str:
+        global_quality_type = global_stack.quality.getMetaDataEntry("quality_type")
+        if global_stack.quality != empty_quality_container:
+            return global_quality_type
+
+        extruder_quality_types = set()
+        for extruder in global_stack.extruderList:
+            if not extruder.isEnabled or extruder.quality == empty_quality_container:
+                continue
+
+            quality_type = extruder.quality.getMetaDataEntry("quality_type")
+            if not quality_type:
+                continue
+
+            extruder_quality_types.add(quality_type)
+            if len(extruder_quality_types) > 1:
+                return global_quality_type
+
+        if len(extruder_quality_types) == 1:
+            return next(iter(extruder_quality_types))
+        return global_quality_type
+
     def activeQualityGroup(self) -> Optional["QualityGroup"]:
         """Get the currently activated quality group.
 
@@ -1726,9 +1760,13 @@ class MachineManager(QObject):
         """
 
         global_stack = self._application.getGlobalContainerStack()
-        if not global_stack or global_stack.quality == empty_quality_container:
+        if not global_stack:
             return None
-        return ContainerTree.getInstance().getCurrentQualityGroups().get(self.activeQualityType)
+
+        active_quality_type = self._getActiveQualityType(global_stack)
+        if global_stack.quality == empty_quality_container and active_quality_type == global_stack.quality.getMetaDataEntry("quality_type"):
+            return None
+        return ContainerTree.getInstance().getCurrentQualityGroups().get(active_quality_type)
 
     @pyqtProperty(str, notify = activeQualityGroupChanged)
     def activeQualityGroupName(self) -> str:
@@ -1742,7 +1780,7 @@ class MachineManager(QObject):
         return quality_group.getName()
 
     @pyqtSlot(QObject)
-    def setQualityChangesGroup(self, quality_changes_group: "QualityChangesGroup", no_dialog: bool = False) -> None:
+    def setQualityChangesGroup(self, quality_changes_group: "Any", no_dialog: bool = False) -> None:
         self.blurSettings.emit()
         with postponeSignals(*self._getContainerChangedSignals(), compress = CompressTechnique.CompressPerParameterValue):
             self._setQualityChangesGroup(quality_changes_group)
@@ -1761,7 +1799,7 @@ class MachineManager(QObject):
                 stack.userChanges.clear()
 
     @pyqtProperty(QObject, fset = setQualityChangesGroup, notify = activeQualityChangesGroupChanged)
-    def activeQualityChangesGroup(self) -> Optional["QualityChangesGroup"]:
+    def activeQualityChangesGroup(self) -> Optional["Any"]:
         global_stack = self._application.getGlobalContainerStack()
         if global_stack is None or global_stack.qualityChanges == empty_quality_changes_container:
             return None
@@ -1787,6 +1825,9 @@ class MachineManager(QObject):
             return empty_quality_container.getName()
         if global_container_stack.qualityChanges != empty_quality_changes_container:
             return global_container_stack.qualityChanges.getName()
+        quality_group = self.activeQualityGroup()
+        if global_container_stack.quality == empty_quality_container and quality_group is not None:
+            return quality_group.getName()
         return global_container_stack.quality.getName()
 
     @pyqtProperty(bool, notify = activeQualityGroupChanged)
@@ -1794,7 +1835,8 @@ class MachineManager(QObject):
         global_container_stack = self._application.getGlobalContainerStack()
         return global_container_stack is not None\
                and global_container_stack.quality == empty_quality_container \
-               and global_container_stack.qualityChanges == empty_quality_changes_container
+               and global_container_stack.qualityChanges == empty_quality_changes_container \
+               and self.activeQualityGroup() is None
 
     @pyqtProperty(bool, notify = activeQualityGroupChanged)
     def isActiveQualityCustom(self) -> bool:

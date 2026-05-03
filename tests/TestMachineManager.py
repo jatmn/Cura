@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch, PropertyMock
 import pytest
 
 from cura.Settings.MachineManager import MachineManager
+from cura.Settings.cura_empty_instance_containers import empty_quality_changes_container, empty_quality_container
 
 
 def createMockedStack(stack_id: str, name: str):
@@ -142,6 +143,38 @@ def test_globalVariantName(machine_manager, application):
     assert machine_manager.globalVariantName == "zomg"
 
 
+def test_active_quality_group_uses_enabled_extruders_when_global_quality_is_empty(machine_manager, application):
+    global_stack = application.getGlobalContainerStack()
+    quality_group = MagicMock()
+    quality_group.getName = MagicMock(return_value = "Draft")
+    quality_group.is_available = True
+    quality_group.is_experimental = False
+
+    extruder = MagicMock()
+    extruder.isEnabled = True
+    extruder.quality = MagicMock(getMetaDataEntry = MagicMock(return_value = "draft"))
+
+    global_stack.quality = empty_quality_container
+    global_stack.qualityChanges = empty_quality_changes_container
+    global_stack.getIntentCategory = MagicMock(return_value = "default")
+    global_stack.getRawProperty = MagicMock(return_value = 0.28)
+    global_stack.extruderList = [extruder]
+
+    container_tree = MagicMock()
+    container_tree.getCurrentQualityGroups = MagicMock(return_value = {"draft": quality_group})
+
+    with patch("cura.Settings.MachineManager.ContainerTree.getInstance", MagicMock(return_value = container_tree)):
+        with patch("cura.Settings.MachineManager.fetchLayerHeight", MagicMock(return_value = 0.12)):
+            active_quality = machine_manager.activeQualityDisplayNameMap()
+            assert machine_manager.activeQualityType == "draft"
+            assert machine_manager.activeQualityGroup() is quality_group
+            assert machine_manager.activeQualityOrQualityChangesName == "Draft"
+            assert active_quality.layer_height == 0.12
+            assert machine_manager.activeQualityDisplayNameMainStringParts == ["Draft"]
+            assert machine_manager.activeQualityDisplayNameTailStringParts == ["0.12mm"]
+            assert not machine_manager.hasNotSupportedQuality
+
+
 def test_resetSettingForAllExtruders(machine_manager):
     global_stack = machine_manager.activeMachine
     extruder_1 = createMockedExtruder("extruder_1")
@@ -160,7 +193,10 @@ def test_setUnknownActiveMachine(machine_manager):
     machine_action_manager = MagicMock()
     machine_manager.getMachineActionManager = MagicMock(return_value = machine_action_manager)
 
-    machine_manager.setActiveMachine("UnknownMachine")
+    registry = MagicMock()
+    registry.findContainerStacks = MagicMock(return_value = [])
+    with patch("cura.Settings.CuraContainerRegistry.CuraContainerRegistry.getInstance", MagicMock(return_value = registry)):
+        machine_manager.setActiveMachine("UnknownMachine")
     # The machine isn't known to us, so this should not happen!
     machine_action_manager.addDefaultMachineActions.assert_not_called()
 

@@ -21,7 +21,6 @@ catalog = i18nCatalog("cura")
 
 if TYPE_CHECKING:
     from UM.Settings.Interfaces import ContainerInterface
-    from cura.Machines.QualityChangesGroup import QualityChangesGroup
     from cura.Settings.ExtruderStack import ExtruderStack
     from cura.Settings.GlobalStack import GlobalStack
 
@@ -74,7 +73,7 @@ class QualityManagementModel(ListModel):
         self._update_timer.start()
 
     @pyqtSlot(QObject)
-    def removeQualityChangesGroup(self, quality_changes_group: "QualityChangesGroup") -> None:
+    def removeQualityChangesGroup(self, quality_changes_group: "Any") -> None:
         """Deletes a custom profile. It will be gone forever.
 
         :param quality_changes_group: The quality changes group representing the profile to delete.
@@ -97,7 +96,7 @@ class QualityManagementModel(ListModel):
                 extruder_stack.qualityChanges = empty_quality_changes_container
 
     @pyqtSlot(QObject, str, result = str)
-    def renameQualityChangesGroup(self, quality_changes_group: "QualityChangesGroup", new_name: str) -> str:
+    def renameQualityChangesGroup(self, quality_changes_group: "Any", new_name: str) -> str:
         """Rename a custom profile.
 
         Because the names must be unique, the new name may not actually become the name that was given. The actual

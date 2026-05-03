@@ -67,17 +67,14 @@ py::dict ordered_node_dict(NodeMap& nodes, const std::vector<std::string>& order
     return result;
 }
 
+py::dict metadata_map_to_dict(const MetadataMap& metadata);
+
 py::dict container_metadata_for_id(const std::string& container_id)
 {
-    py::object ContainerRegistry = py::module_::import("UM.Settings.ContainerRegistry").attr("ContainerRegistry");
-    py::object registry = ContainerRegistry.attr("getInstance")();
-    if (!registry.is_none())
+    const MetadataMap* metadata = ContainerTree::instance().registry().metadataForId(container_id);
+    if (metadata != nullptr)
     {
-        py::list metadata_list = registry.attr("findContainersMetadata")(py::arg("id") = container_id);
-        if (py::len(metadata_list) > 0 && py::isinstance<py::dict>(metadata_list[0]))
-        {
-            return py::reinterpret_borrow<py::dict>(metadata_list[0]);
-        }
+        return metadata_map_to_dict(*metadata);
     }
     return py::dict();
 }
@@ -400,15 +397,51 @@ void registerTreeNodes(py::module_& m)
         .def("getMetadata", &cura::native::IntentNode::getMetadata)
         .def("getMetaDataEntry", &cura::native::IntentNode::getMetaDataEntry, py::arg("key"), py::arg("default") = py::none());
 
+    py::class_<cura::native::QualityGroup>(m, "QualityGroup")
+        .def(py::init<>())
+        .def_readwrite("name", &cura::native::QualityGroup::name)
+        .def_readwrite("node_for_global", &cura::native::QualityGroup::node_for_global)
+        .def_readwrite("nodes_for_extruders", &cura::native::QualityGroup::nodes_for_extruders)
+        .def_readwrite("quality_type", &cura::native::QualityGroup::quality_type)
+        .def_readwrite("is_available", &cura::native::QualityGroup::is_available)
+        .def_readwrite("is_experimental", &cura::native::QualityGroup::is_experimental)
+        .def("getName", &cura::native::QualityGroup::getName)
+        .def("getAllKeys", &cura::native::QualityGroup::getAllKeys)
+        .def("getAllNodes", &cura::native::QualityGroup::getAllNodes)
+        .def("setGlobalNode", &cura::native::QualityGroup::setGlobalNode)
+        .def("setExtruderNode", &cura::native::QualityGroup::setExtruderNode);
+
+    // Native replacement for Python QualityChangesGroup
+    py::class_<cura::native::QualityChangesNode>(m, "QualityChangesNode")
+        .def(py::init<>())
+        .def(py::init<const std::string&, const std::string&, const std::string&>(),
+             py::arg("name"), py::arg("quality_type"), py::arg("intent_category"))
+        .def_readwrite("name", &cura::native::QualityChangesNode::name)
+        .def_readwrite("quality_type", &cura::native::QualityChangesNode::quality_type)
+        .def_readwrite("intent_category", &cura::native::QualityChangesNode::intent_category)
+        .def_readwrite("is_available", &cura::native::QualityChangesNode::is_available)
+        .def_readwrite("metadata_for_global", &cura::native::QualityChangesNode::metadata_for_global)
+        .def_readwrite("metadata_per_extruder", &cura::native::QualityChangesNode::metadata_per_extruder);
+
+    py::class_<cura::native::MachineNodeMap>(m, "MachineNodeMap")
+        .def("__contains__", &cura::native::MachineNodeMap::contains)
+        .def("__getitem__", &cura::native::MachineNodeMap::getItem)
+        .def("get", &cura::native::MachineNodeMap::get, py::arg("definition_id"), py::arg("default") = py::none())
+        .def("is_loaded", &cura::native::MachineNodeMap::isLoaded)
+        .def("clear", &cura::native::MachineNodeMap::clear);
+
     // Expose ContainerTree
     py::class_<cura::native::ContainerTree>(m, "ContainerTree")
         .def_static("instance", &cura::native::ContainerTree::instance, py::return_value_policy::reference)
+        .def_property_readonly("machines", &cura::native::ContainerTree::machineNodeMap, py::return_value_policy::reference_internal)
         .def("getMachineNode", &cura::native::ContainerTree::getMachineNode, py::return_value_policy::reference_internal)
         .def("cloneMachineNode", &cura::native::ContainerTree::cloneMachineNode, py::return_value_policy::take_ownership)
         .def("containsMachineDefinition", &cura::native::ContainerTree::containsMachineDefinition)
         .def("isMachineCached", &cura::native::ContainerTree::isMachineCached)
+        .def("loadedMachineValues", &cura::native::ContainerTree::loadedMachineValues)
         .def("getCurrentQualityGroups", &cura::native::ContainerTree::getCurrentQualityGroups)
         .def("getCurrentQualityChangesGroups", &cura::native::ContainerTree::getCurrentQualityChangesGroups)
+        .def("onContainerAdded", &cura::native::ContainerTree::onContainerAdded)
         .def("onContainerRemoved", &cura::native::ContainerTree::onContainerRemoved)
         .def("onContainerMetaDataChanged", &cura::native::ContainerTree::onContainerMetaDataChanged)
         .def("invalidateAll", &cura::native::ContainerTree::invalidateAll);
@@ -636,7 +669,135 @@ bool metadata_entry_bool(py::object metadata_owner, const char* key, bool fallba
     return py::cast<bool>(value);
 }
 
-void emitMaterialChangedForLoadedMachines(py::object machines_mapping, py::object emitter, py::object container)
+QualityGroup::QualityGroup()
+    : node_for_global(py::none())
+    , nodes_for_extruders(py::dict())
+{
+}
+
+std::string QualityGroup::getName() const
+{
+    return name;
+}
+
+py::set QualityGroup::getAllKeys() const
+{
+    py::set result;
+    py::list all_nodes = getAllNodes();
+    for (py::handle node_handle : all_nodes)
+    {
+        py::object node = py::reinterpret_borrow<py::object>(node_handle);
+        py::object container = node.attr("container");
+        if (container.is_none())
+        {
+            continue;
+        }
+        for (py::handle key : container.attr("getAllKeys")())
+        {
+            result.add(py::reinterpret_borrow<py::object>(key));
+        }
+    }
+    return result;
+}
+
+py::list QualityGroup::getAllNodes() const
+{
+    py::list result;
+    if (!node_for_global.is_none())
+    {
+        result.append(node_for_global);
+    }
+    for (auto entry : nodes_for_extruders)
+    {
+        result.append(py::reinterpret_borrow<py::object>(entry.second));
+    }
+    return result;
+}
+
+void QualityGroup::setGlobalNode(py::object node)
+{
+    node_for_global = node;
+    if (node.is_none())
+    {
+        return;
+    }
+    is_experimental = is_experimental || metadata_entry_bool(node, "is_experimental", false);
+}
+
+void QualityGroup::setExtruderNode(int position, py::object node)
+{
+    nodes_for_extruders[py::int_(position)] = node;
+    if (node.is_none())
+    {
+        return;
+    }
+    is_experimental = is_experimental || metadata_entry_bool(node, "is_experimental", false);
+}
+
+// ===================== QualityChangesNode =====================
+
+QualityChangesNode::QualityChangesNode(const std::string& n, const std::string& qt, const std::string& ic)
+    : name(n)
+    , quality_type(qt)
+    , intent_category(ic)
+    , is_available(false)
+    , metadata_for_global(py::dict())
+    , metadata_per_extruder(py::dict())
+{
+}
+
+MachineNodeMap::MachineNodeMap(ContainerTree* owner)
+    : owner_(owner)
+{
+}
+
+void MachineNodeMap::setOwner(ContainerTree* owner)
+{
+    owner_ = owner;
+}
+
+bool MachineNodeMap::contains(const std::string& definition_id) const
+{
+    return owner_ != nullptr && owner_->containsMachineDefinition(definition_id);
+}
+
+py::object MachineNodeMap::getItem(const std::string& definition_id)
+{
+    if (owner_ == nullptr)
+    {
+        throw py::key_error(definition_id);
+    }
+    py::object machine_node = owner_->getClonedMachineNode(definition_id);
+    if (machine_node.is_none())
+    {
+        throw py::key_error(definition_id);
+    }
+    return py::reinterpret_borrow<py::object>(machine_node);
+}
+
+py::object MachineNodeMap::get(const std::string& definition_id, py::object default_value)
+{
+    if (!contains(definition_id))
+    {
+        return default_value;
+    }
+    return getItem(definition_id);
+}
+
+bool MachineNodeMap::isLoaded(const std::string& definition_id) const
+{
+    return owner_ != nullptr && owner_->isClonedMachineCached(definition_id);
+}
+
+void MachineNodeMap::clear()
+{
+    if (owner_ != nullptr)
+    {
+        owner_->invalidateAll();
+    }
+}
+
+void emitMaterialChangedForLoadedMachines(py::object machines_source, py::object emitter, py::object container)
 {
     py::gil_scoped_acquire gil;
 
@@ -663,7 +824,7 @@ void emitMaterialChangedForLoadedMachines(py::object machines_mapping, py::objec
     const std::string material_variant_name = safe_metadata_entry_string(container, "variant_name");
     const std::string base_file = safe_metadata_entry_string(container, "base_file");
     py::object simple_namespace = py::module_::import("types").attr("SimpleNamespace");
-    py::object machine_values = machines_mapping.attr("values")();
+    py::object machine_values = machines_source.attr("loadedMachineValues")();
 
     for (py::handle machine_handle : machine_values)
     {
@@ -1456,6 +1617,7 @@ void MaterialNode::loadAllQualities(ContainerRegistryWrapper& registry)
 // ===================== ContainerTree =====================
 
 ContainerTree::ContainerTree()
+    : machine_node_map_(this)
 {
 }
 
@@ -1481,6 +1643,27 @@ bool ContainerTree::containsMachineDefinition(const std::string& definition_id) 
 bool ContainerTree::isMachineCached(const std::string& definition_id) const
 {
     return machines_.find(definition_id) != machines_.end();
+}
+
+bool ContainerTree::isClonedMachineCached(const std::string& definition_id) const
+{
+    return cloned_machines_.find(definition_id) != cloned_machines_.end();
+}
+
+py::list ContainerTree::loadedMachineValues() const
+{
+    py::list values;
+    for (const auto& [definition_id, machine_node] : cloned_machines_)
+    {
+        (void) definition_id;
+        values.append(machine_node);
+    }
+    return values;
+}
+
+MachineNodeMap& ContainerTree::machineNodeMap()
+{
+    return machine_node_map_;
 }
 
 MachineNode* ContainerTree::getMachineNode(const std::string& definition_id)
@@ -1557,6 +1740,25 @@ MachineNode* ContainerTree::cloneMachineNode(const std::string& definition_id)
     return machine_node->clone().release();
 }
 
+py::object ContainerTree::getClonedMachineNode(const std::string& definition_id)
+{
+    auto it = cloned_machines_.find(definition_id);
+    if (it != cloned_machines_.end())
+    {
+        return py::reinterpret_borrow<py::object>(it->second);
+    }
+
+    std::unique_ptr<MachineNode> cloned_machine(cloneMachineNode(definition_id));
+    if (!cloned_machine)
+    {
+        return py::none();
+    }
+
+    py::object clone_object = py::cast(cloned_machine.release(), py::return_value_policy::take_ownership);
+    cloned_machines_[definition_id] = clone_object;
+    return py::reinterpret_borrow<py::object>(cloned_machines_[definition_id]);
+}
+
 pybind11::dict ContainerTree::getCurrentQualityGroups()
 {
     py::gil_scoped_acquire gil;
@@ -1577,6 +1779,10 @@ pybind11::dict ContainerTree::getCurrentQualityGroups()
     MachineNode* machine_node = getMachineNode(machine_definition_id);
     sync_runtime_machine_overrides(machine_node, global_stack);
     machine_node->loadAll(registry_);
+    const bool has_only_empty_global_quality =
+        machine_node->global_qualities.size() == 1 &&
+        machine_node->global_qualities.find("not_supported") != machine_node->global_qualities.end() &&
+        machine_node->global_qualities.at("not_supported")->container_id == "empty_quality";
 
     std::vector<std::unordered_map<std::string, QualityNode*>> qualities_per_extruder(py::len(extruder_list));
     std::vector<bool> extruder_enabled(py::len(extruder_list), true);
@@ -1636,6 +1842,35 @@ pybind11::dict ContainerTree::getCurrentQualityGroups()
             use_global_qualities = true;
         }
 
+        if (!use_global_qualities && has_only_empty_global_quality)
+        {
+            // Keep this decision aligned with MaterialNode::loadAllQualities(), which applies the
+            // full material fallback cascade before settling on empty_quality.
+            material_node->loadAllQualities(registry_);
+
+            bool has_real_material_quality = false;
+            for (const auto& quality_id : material_node->quality_order)
+            {
+                auto quality_node_it = material_node->qualities.find(quality_id);
+                if (quality_node_it == material_node->qualities.end())
+                {
+                    continue;
+                }
+
+                QualityNode* quality_node = quality_node_it->second.get();
+                if (quality_node->quality_type != "not_supported")
+                {
+                    has_real_material_quality = true;
+                    break;
+                }
+            }
+
+            if (!has_real_material_quality)
+            {
+                use_global_qualities = true;
+            }
+        }
+
         if (use_global_qualities)
         {
             for (auto& [quality_type, qnode] : machine_node->global_qualities)
@@ -1644,32 +1879,136 @@ pybind11::dict ContainerTree::getCurrentQualityGroups()
         }
 
         material_node->loadAllQualities(registry_);
-        for (auto& [quality_id, qnode] : material_node->qualities)
+        for (const auto& quality_id : material_node->quality_order)
         {
-            qualities_per_extruder[extruder_index][qnode->quality_type] = qnode.get();
+            auto quality_node_it = material_node->qualities.find(quality_id);
+            if (quality_node_it == material_node->qualities.end())
+            {
+                continue;
+            }
+            QualityNode* qnode = quality_node_it->second.get();
+            if (qualities_per_extruder[extruder_index].find(qnode->quality_type) == qualities_per_extruder[extruder_index].end())
+            {
+                qualities_per_extruder[extruder_index][qnode->quality_type] = qnode;
+            }
         }
     }
 
-    py::object QualityGroup = py::module_::import("cura.Machines.QualityGroup").attr("QualityGroup");
+    bool has_real_extruder_quality_type = false;
+    for (py::ssize_t extruder_index = 0; extruder_index < static_cast<py::ssize_t>(qualities_per_extruder.size()); ++extruder_index)
+    {
+        for (const auto& [quality_type, quality_node] : qualities_per_extruder[extruder_index])
+        {
+            (void) quality_node;
+            if (quality_type != "not_supported")
+            {
+                has_real_extruder_quality_type = true;
+                break;
+            }
+        }
+        if (has_real_extruder_quality_type)
+        {
+            break;
+        }
+    }
+
+    const bool use_material_quality_fallback_groups = has_only_empty_global_quality && has_real_extruder_quality_type;
     py::dict result;
     std::unordered_set<std::string> available_quality_types;
 
-    for (const auto& [quality_type, global_quality_node] : machine_node->global_qualities)
+    if (!use_material_quality_fallback_groups)
     {
-        py::object name = global_quality_node->getMetaDataEntry("name", py::str("Unnamed profile"));
-        py::object quality_group = QualityGroup(name, quality_type);
-        quality_group.attr("setGlobalNode")(py::cast(global_quality_node->clone().release(), py::return_value_policy::take_ownership));
-        available_quality_types.insert(quality_type);
+        for (const auto& [quality_type, global_quality_node] : machine_node->global_qualities)
+        {
+            py::object name = global_quality_node->getMetaDataEntry("name", py::str("Unnamed profile"));
+            auto quality_group = std::make_unique<QualityGroup>();
+            quality_group->name = py::cast<std::string>(name);
+            quality_group->quality_type = quality_type;
+            quality_group->setGlobalNode(py::cast(global_quality_node->clone().release(), py::return_value_policy::take_ownership));
+            available_quality_types.insert(quality_type);
+
+            for (py::ssize_t extruder_index = 0; extruder_index < static_cast<py::ssize_t>(qualities_per_extruder.size()); ++extruder_index)
+            {
+                auto quality_it = qualities_per_extruder[extruder_index].find(quality_type);
+                if (quality_it != qualities_per_extruder[extruder_index].end())
+                {
+                    quality_group->setExtruderNode(static_cast<int>(extruder_index), py::cast(quality_it->second->clone().release(), py::return_value_policy::take_ownership));
+                }
+            }
+            result[py::str(quality_type)] = py::cast(quality_group.release(), py::return_value_policy::take_ownership);
+        }
+    }
+    else
+    {
+        QualityNode* fallback_global_node = nullptr;
+        auto fallback_global_it = machine_node->global_qualities.find("not_supported");
+        if (fallback_global_it != machine_node->global_qualities.end())
+        {
+            fallback_global_node = fallback_global_it->second.get();
+        }
+
+        std::vector<std::string> quality_type_order;
+        std::unordered_set<std::string> emitted_quality_types;
+        auto remember_quality_type = [&quality_type_order, &emitted_quality_types](const std::string& quality_type) {
+            if (emitted_quality_types.insert(quality_type).second)
+            {
+                quality_type_order.push_back(quality_type);
+            }
+        };
 
         for (py::ssize_t extruder_index = 0; extruder_index < static_cast<py::ssize_t>(qualities_per_extruder.size()); ++extruder_index)
         {
-            auto quality_it = qualities_per_extruder[extruder_index].find(quality_type);
-            if (quality_it != qualities_per_extruder[extruder_index].end())
+            for (const auto& [quality_type, quality_node] : qualities_per_extruder[extruder_index])
             {
-                quality_group.attr("setExtruderNode")(extruder_index, py::cast(quality_it->second->clone().release(), py::return_value_policy::take_ownership));
+                (void) quality_node;
+                if (quality_type == "not_supported")
+                {
+                    continue;
+                }
+                remember_quality_type(quality_type);
             }
         }
-        result[py::str(quality_type)] = quality_group;
+
+        available_quality_types = std::unordered_set<std::string>(quality_type_order.begin(), quality_type_order.end());
+
+        for (const auto& quality_type : quality_type_order)
+        {
+            QualityNode* representative_node = nullptr;
+            for (py::ssize_t extruder_index = 0; extruder_index < static_cast<py::ssize_t>(qualities_per_extruder.size()); ++extruder_index)
+            {
+                auto quality_it = qualities_per_extruder[extruder_index].find(quality_type);
+                if (quality_it == qualities_per_extruder[extruder_index].end())
+                {
+                    continue;
+                }
+                representative_node = quality_it->second;
+                break;
+            }
+
+            if (representative_node == nullptr)
+            {
+                continue;
+            }
+
+            py::object name = representative_node->getMetaDataEntry("name", py::str("Unnamed profile"));
+            auto quality_group = std::make_unique<QualityGroup>();
+            quality_group->name = py::cast<std::string>(name);
+            quality_group->quality_type = quality_type;
+            if (fallback_global_node != nullptr)
+            {
+                quality_group->setGlobalNode(py::cast(fallback_global_node->clone().release(), py::return_value_policy::take_ownership));
+            }
+
+            for (py::ssize_t extruder_index = 0; extruder_index < static_cast<py::ssize_t>(qualities_per_extruder.size()); ++extruder_index)
+            {
+                auto quality_it = qualities_per_extruder[extruder_index].find(quality_type);
+                if (quality_it != qualities_per_extruder[extruder_index].end())
+                {
+                    quality_group->setExtruderNode(static_cast<int>(extruder_index), py::cast(quality_it->second->clone().release(), py::return_value_policy::take_ownership));
+                }
+            }
+            result[py::str(quality_type)] = py::cast(quality_group.release(), py::return_value_policy::take_ownership);
+        }
     }
 
     for (py::ssize_t extruder_index = 0; extruder_index < static_cast<py::ssize_t>(qualities_per_extruder.size()); ++extruder_index)
@@ -1691,7 +2030,8 @@ pybind11::dict ContainerTree::getCurrentQualityGroups()
     {
         if (result.contains(quality_type.c_str()))
         {
-            result[py::str(quality_type)].attr("is_available") = true;
+            py::object quality_group = py::reinterpret_borrow<py::object>(result[py::str(quality_type)]);
+            py::cast<QualityGroup*>(quality_group)->is_available = true;
         }
     }
 
@@ -1716,12 +2056,10 @@ pybind11::list ContainerTree::getCurrentQualityChangesGroups()
     py::dict quality_groups = getCurrentQualityGroups();
     auto machine_quality_changes = registry_.findContainersMetadataByTypeAndDefinition("quality_changes", machine_node->quality_definition);
 
-    py::object CuraApplication = py::module_::import("cura.CuraApplication").attr("CuraApplication");
-    py::object application = CuraApplication.attr("getInstance")();
-    py::object QualityChangesGroup = py::module_::import("cura.Machines.QualityChangesGroup").attr("QualityChangesGroup");
-
+    // Use py::dict to store owned py::object references (pybind11 reference counting keeps them alive)
     py::dict groups_by_name;
     py::list ordered_groups;
+
     for (const auto& quality_changes : machine_quality_changes)
     {
         std::string name = metadata_string(quality_changes, "name");
@@ -1731,70 +2069,99 @@ pybind11::list ContainerTree::getCurrentQualityChangesGroups()
         py::object group;
         if (!groups_by_name.contains(py::str(name)))
         {
-            group = QualityChangesGroup(
-                py::str(name),
-                py::str(metadata_string(quality_changes, "quality_type")),
-                py::str(metadata_string(quality_changes, "intent_category", "default")),
-                application);
+            // Create native QualityChangesNode wrapped in py::object
+            group = py::cast(
+                new QualityChangesNode(
+                    name,
+                    metadata_string(quality_changes, "quality_type"),
+                    metadata_string(quality_changes, "intent_category", "default")),
+                py::return_value_policy::take_ownership);
             groups_by_name[py::str(name)] = group;
             ordered_groups.append(group);
         }
         else
         {
             group = groups_by_name[py::str(name)];
-            if (py::cast<std::string>(group.attr("intent_category")) == "default")
+            QualityChangesNode* group_ptr = py::cast<QualityChangesNode*>(group);
+            if (group_ptr->intent_category == "default")
             {
-                group.attr("intent_category") = py::str(metadata_string(quality_changes, "intent_category", "default"));
+                group_ptr->intent_category = metadata_string(quality_changes, "intent_category", "default");
             }
         }
 
-        py::dict metadata = metadata_map_to_dict(quality_changes);
+        py::dict metadata = py::dict();
+        auto id_it = quality_changes.find("id");
+        if (id_it != quality_changes.end() && !id_it->second.is_none())
+        {
+            metadata = registry_.liveMetadataDictForId(py::cast<std::string>(py::str(id_it->second)));
+        }
+        if (py::len(metadata) == 0)
+        {
+            metadata = metadata_map_to_dict(quality_changes);
+        }
         auto position_it = quality_changes.find("position");
         if (position_it != quality_changes.end() && !position_it->second.is_none())
         {
             std::string position = py::cast<std::string>(position_it->second);
             if (position != "None")
             {
-                group.attr("metadata_per_extruder")[py::int_(std::stoi(position))] = metadata;
+                QualityChangesNode* group_ptr = py::cast<QualityChangesNode*>(group);
+                group_ptr->metadata_per_extruder[py::int_(std::stoi(position))] = metadata;
                 continue;
             }
         }
-        group.attr("metadata_for_global") = metadata;
+        QualityChangesNode* group_ptr = py::cast<QualityChangesNode*>(group);
+        group_ptr->metadata_for_global = metadata;
     }
 
     for (py::handle entry : ordered_groups)
     {
-        py::object group = py::reinterpret_borrow<py::object>(entry);
-        std::string quality_type = py::cast<std::string>(group.attr("quality_type"));
-        if (!quality_groups.contains(py::str(quality_type)))
+        py::object group_obj = py::reinterpret_borrow<py::object>(entry);
+        QualityChangesNode* group_ptr = py::cast<QualityChangesNode*>(group_obj);
+        if (!quality_groups.contains(py::str(group_ptr->quality_type)))
         {
-            group.attr("is_available") = py::bool_(quality_type == "not_supported");
+            group_ptr->is_available = (group_ptr->quality_type == "not_supported");
         }
         else
         {
-            group.attr("is_available") = quality_groups[py::str(quality_type)].attr("is_available");
+            py::object quality_group = quality_groups[py::str(group_ptr->quality_type)];
+            group_ptr->is_available = py::cast<bool>(quality_group.attr("is_available"));
         }
     }
 
     return ordered_groups;
 }
 
+void ContainerTree::onContainerAdded(const std::string& container_id)
+{
+    py::gil_scoped_acquire gil;
+    registry_.onContainerAdded(container_id);
+    machines_.clear();
+    cloned_machines_.clear();
+}
+
 void ContainerTree::onContainerRemoved(const std::string& container_id)
 {
     py::gil_scoped_acquire gil;
-    machines_.clear();  // Simple invalidation: clear all machines
+    registry_.onContainerRemoved(container_id);
+    machines_.clear();
+    cloned_machines_.clear();
 }
 
 void ContainerTree::onContainerMetaDataChanged(const std::string& container_id)
 {
     py::gil_scoped_acquire gil;
+    registry_.onContainerMetaDataChanged(container_id);
     machines_.clear();
+    cloned_machines_.clear();
 }
 
 void ContainerTree::invalidateAll()
 {
     py::gil_scoped_acquire gil;
     machines_.clear();
+    cloned_machines_.clear();
+    registry_.invalidateCache();
 }
 
 } // namespace native

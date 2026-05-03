@@ -1,7 +1,7 @@
 # Copyright (c) 2024 UltiMaker
 # Cura is released under the terms of the LGPLv3 or higher.
 
-from typing import Dict, List
+from typing import Dict, List, Any
 
 from UM.Decorators import deprecated
 from UM.Logger import Logger
@@ -11,7 +11,6 @@ from UM.Settings.ContainerRegistry import ContainerRegistry  # To find all the v
 
 import cura.CuraApplication  # Imported like this to prevent circular dependencies.
 from cura.Machines.ContainerNode import ContainerNode
-from cura.Machines.QualityChangesGroup import QualityChangesGroup  # To construct groups of quality changes profiles that belong together.
 from cura.Machines.QualityGroup import QualityGroup  # To construct groups of quality profiles that belong together.
 from cura.Machines.QualityNode import QualityNode
 from cura.Machines.VariantNode import VariantNode
@@ -104,7 +103,7 @@ class MachineNode(ContainerNode):
             quality_groups[quality_type].is_available = True
         return quality_groups
 
-    def getQualityChangesGroups(self, variant_names: List[str], material_bases: List[str], extruder_enabled: List[bool]) -> List[QualityChangesGroup]:
+    def getQualityChangesGroups(self, variant_names: List[str], material_bases: List[str], extruder_enabled: List[bool]) -> List["Any"]:
         """Returns all of the quality changes groups available to this printer.
 
         The quality changes groups store which quality type and intent category they were made for, but not which

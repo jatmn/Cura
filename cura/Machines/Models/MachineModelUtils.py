@@ -17,10 +17,18 @@ def fetchLayerHeight(quality_group: "QualityGroup") -> float:
 
     default_layer_height = global_stack.definition.getProperty("layer_height", "value")
 
-    # Get layer_height from the quality profile for the GlobalStack
-    if quality_group.node_for_global is None:
-        return float(default_layer_height)
-    container = quality_group.node_for_global.container
+    # Prefer the global quality profile, but fall back to an extruder quality profile when the
+    # synthesized group uses empty_quality globally and only real per-extruder qualities exist.
+    container = None
+    if quality_group.node_for_global is not None:
+        container = quality_group.node_for_global.container
+
+    if (container is None or not container.hasProperty("layer_height", "value")) and quality_group.nodes_for_extruders:
+        for node in quality_group.nodes_for_extruders.values():
+            candidate_container = node.container
+            if candidate_container and candidate_container.hasProperty("layer_height", "value"):
+                container = candidate_container
+                break
 
     layer_height = default_layer_height
     if container and container.hasProperty("layer_height", "value"):

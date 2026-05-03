@@ -30,7 +30,6 @@ if TYPE_CHECKING:
     from cura.CuraApplication import CuraApplication
     from cura.Machines.ContainerNode import ContainerNode
     from cura.Machines.MaterialNode import MaterialNode
-    from cura.Machines.QualityChangesGroup import QualityChangesGroup
 
 catalog = i18nCatalog("cura")
 
@@ -463,7 +462,7 @@ class ContainerManager(QObject):
         return cura.CuraApplication.CuraApplication.getInstance().getContainerRegistry().importProfile(path)
 
     @pyqtSlot(QObject, QUrl, str)
-    def exportQualityChangesGroup(self, quality_changes_group: "QualityChangesGroup", file_url: QUrl, file_type: str) -> None:
+    def exportQualityChangesGroup(self, quality_changes_group: "Any", file_url: QUrl, file_type: str) -> None:
         if not file_url.isValid():
             return
         path = file_url.toLocalFile()

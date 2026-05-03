@@ -33,21 +33,134 @@ def test_native_mesh_metadata_core_reports_geometry_bounds():
     assert metadata["bounds_max"] == [7.0, 5.0, 9.0]
 
 
-def test_native_scene_graph_and_build_plate_index_core():
-    entries = [
-        {"id": 1, "parent": None, "build_plate": 0, "visible": True},
-        {"id": 2, "parent": 1, "build_plate": 0, "visible": True},
-        {"id": 3, "parent": 1, "build_plate": 1, "visible": True},
-        {"id": 4, "parent": None, "build_plate": 0, "visible": False},
-    ]
+def test_native_scene_graph_traverses_scene_directly():
+    # build_scene_graph now takes a scene object and traverses it natively
+    # instead of consuming Python dict entries. DepthFirstIterator includes the
+    # scene root itself, and top-level nodes are parented to that root.
+    class MockSceneNode:
+        def __init__(self, node_id, parent, build_plate):
+            self._id = node_id
+            self._parent = parent
+            self._build_plate = build_plate
 
-    graph = _cura_native_core.build_scene_graph(entries)
+        def getParent(self):
+            return self._parent
+
+        def callDecoration(self, decorator):
+            if decorator == "getBuildPlateNumber":
+                return self._build_plate
+            return None
+
+    class MockScene:
+        def __init__(self, root, nodes):
+            self._root = root
+            self._nodes = nodes
+
+        def getRoot(self):
+            return self._root
+
+    scene_root = MockSceneNode(0, None, None)
+    node1 = MockSceneNode(1, scene_root, 0)
+    node2 = MockSceneNode(2, node1, 0)
+    node3 = MockSceneNode(3, node1, 1)
+    node4 = MockSceneNode(4, scene_root, 0)
+
+    scene = MockScene(scene_root, [scene_root, node1, node2, node3, node4])
+    with patch("UM.Scene.Iterator.DepthFirstIterator.DepthFirstIterator", side_effect = lambda root: iter(scene._nodes)):
+        graph = _cura_native_core.build_scene_graph(scene)
 
     assert graph["node_count"] == 4
-    assert graph["root_ids"] == [1, 4]
-    assert graph["children"][1] == [2, 3]
-    assert graph["build_plates"][0] == [1, 2, 4]
-    assert _cura_native_core.filter_build_plate(entries, 0) == [1, 2]
+    assert graph["root_ids"] == [node1, node4]
+    children = graph["children"]
+    assert children[node1] == [node2, node3]
+
+
+def test_native_scene_graph_propagates_parent_errors():
+    class MockSceneNode:
+        def getParent(self):
+            raise RuntimeError("parent failed")
+
+        def callDecoration(self, decorator):
+            if decorator == "getBuildPlateNumber":
+                return 0
+            return None
+
+    class MockScene:
+        def __init__(self, nodes):
+            self._nodes = nodes
+
+        def getRoot(self):
+            return self._nodes
+
+    with pytest.raises(RuntimeError, match = "parent failed"):
+        with patch("UM.Scene.Iterator.DepthFirstIterator.DepthFirstIterator", side_effect = lambda root: iter(root)):
+            _cura_native_core.build_scene_graph(MockScene([MockSceneNode()]))
+
+
+def test_native_scene_graph_propagates_build_plate_errors():
+    class MockSceneNode:
+        def getParent(self):
+            return None
+
+        def callDecoration(self, decorator):
+            if decorator == "getBuildPlateNumber":
+                raise RuntimeError("build plate failed")
+            return None
+
+    class MockScene:
+        def __init__(self, nodes):
+            self._nodes = nodes
+
+        def getRoot(self):
+            return self._nodes
+
+    with pytest.raises(RuntimeError, match = "build plate failed"):
+        with patch("UM.Scene.Iterator.DepthFirstIterator.DepthFirstIterator", side_effect = lambda root: iter(root)):
+            _cura_native_core.build_scene_graph(MockScene([MockSceneNode()]))
+
+
+def test_native_build_plate_filter_traverses_scene_directly():
+    # filter_build_plate now takes a scene object and traverses it natively
+    # instead of consuming Python dict entries
+    class MockSceneNode:
+        def __init__(self, node_id, build_plate, visible):
+            self._id = node_id
+            self._build_plate = build_plate
+            self._visible = visible
+
+        def callDecoration(self, decorator):
+            if decorator == "getBuildPlateNumber":
+                return self._build_plate
+            return None
+
+        def isVisible(self):
+            return self._visible
+
+        def getParent(self):
+            return None
+
+    class MockScene:
+        def __init__(self, root, nodes):
+            self._root = root
+            self._nodes = nodes
+
+        def getRoot(self):
+            return self._root
+
+    root = MockSceneNode(0, None, True)
+    nodes = [
+        root,
+        MockSceneNode(1, 0, True),
+        MockSceneNode(2, 0, True),
+        MockSceneNode(3, 1, True),
+        MockSceneNode(4, 0, False),
+    ]
+    scene = MockScene(root, nodes)
+    with patch("UM.Scene.Iterator.DepthFirstIterator.DepthFirstIterator", side_effect = lambda root: iter(scene._nodes)):
+        result = _cura_native_core.filter_build_plate(scene, 0)
+    assert len(result) == 2
+    assert result[0]._id == 1
+    assert result[1]._id == 2
 
 
 def test_native_build_plate_filter_propagates_visibility_errors():
@@ -55,26 +168,67 @@ def test_native_build_plate_filter_propagates_visibility_errors():
         def __bool__(self):
             raise RuntimeError("visibility failed")
 
+    class MockSceneNode:
+        def callDecoration(self, decorator):
+            if decorator == "getBuildPlateNumber":
+                return 0
+            return None
+
+        def isVisible(self):
+            return BrokenBool()
+
+    class MockScene:
+        def __init__(self, root, nodes):
+            self._root = root
+            self._nodes = nodes
+
+        def getRoot(self):
+            return self._root
+
+    root = MockSceneNode()
+    scene = MockScene(root, [root, MockSceneNode()])
+
     with pytest.raises(RuntimeError, match = "visibility failed"):
-        _cura_native_core.filter_build_plate([{"id": 1, "build_plate": 0, "visible": BrokenBool()}], 0)
+        with patch("UM.Scene.Iterator.DepthFirstIterator.DepthFirstIterator", side_effect = lambda root: iter(scene._nodes)):
+            _cura_native_core.filter_build_plate(scene, 0)
 
 
 def test_native_preview_data_model_summary():
-    summary = _cura_native_core.summarize_preview_layers([
-        {"layer_nr": 0, "segments": [(0, 0), (1, 1)]},
-        {"layer_nr": 1, "segments": [(2, 2)]},
-    ])
+    # summarize_preview_layers now works with real Layer objects that have
+    # .polygons and .elementCount attributes (not dict entries)
+    class MockLayerPolygon:
+        pass
 
+    class MockLayer:
+        def __init__(self, element_count):
+            self._element_count = element_count
+            self._polygons = [MockLayerPolygon() for _ in range(3)]
+
+        @property
+        def elementCount(self):
+            return self._element_count
+
+        @property
+        def polygons(self):
+            return self._polygons
+
+    layers = [MockLayer(2), MockLayer(1)]  # 2 + 1 = 3 segments
+    summary = _cura_native_core.summarize_preview_layers(layers)
     assert summary == {"layer_count": 2, "segment_count": 3}
 
 
-def test_native_preview_summary_propagates_segment_length_errors():
-    class BrokenSegments:
-        def __len__(self):
-            raise RuntimeError("segments failed")
+def test_native_preview_summary_propagates_element_count_errors():
+    class BrokenLayer:
+        @property
+        def polygons(self):
+            return []
 
-    with pytest.raises(RuntimeError, match = "segments failed"):
-        _cura_native_core.summarize_preview_layers([{"segments": BrokenSegments()}])
+        @property
+        def elementCount(self):
+            raise RuntimeError("elementCount failed")
+
+    with pytest.raises(RuntimeError, match = "elementCount failed"):
+        _cura_native_core.summarize_preview_layers([BrokenLayer()])
 
 
 def test_native_settings_resolver_uses_cura_stack_order():

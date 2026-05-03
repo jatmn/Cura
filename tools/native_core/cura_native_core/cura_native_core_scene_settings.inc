@@ -1,3 +1,5 @@
+PyObject* get_scene_depth_first_iterator(PyObject* scene);
+
 PyObject* parsed_cache_invalidate(PyObject*, PyObject* args)
 {
     const char* cache_dir = nullptr;
@@ -82,34 +84,71 @@ PyObject* mesh_metadata(PyObject*, PyObject* args)
 
 PyObject* build_scene_graph(PyObject*, PyObject* args)
 {
-    PyObject* entries = nullptr;
-    if (!PyArg_ParseTuple(args, "O:build_scene_graph", &entries))
+    PyObject* scene = nullptr;
+    if (!PyArg_ParseTuple(args, "O:build_scene_graph", &scene))
     {
         return nullptr;
     }
-    PyObject* sequence = PySequence_Fast(entries, "entries must be a sequence");
-    if (sequence == nullptr)
+    PyObject* scene_root = PyObject_CallMethod(scene, "getRoot", nullptr);
+    if (scene_root == nullptr)
     {
         return nullptr;
     }
-
+    PyObject* iterator = get_scene_depth_first_iterator(scene);
+    if (iterator == nullptr)
+    {
+        Py_DECREF(scene_root);
+        return nullptr;
+    }
     PyObject* children = PyDict_New();
     PyObject* roots = PyList_New(0);
     PyObject* build_plates = PyDict_New();
-    const Py_ssize_t size = PySequence_Fast_GET_SIZE(sequence);
-    for (Py_ssize_t index = 0; index < size; ++index)
+    Py_ssize_t node_count = 0;
+    PyObject* node = nullptr;
+    auto cleanup_and_fail = [&](PyObject* current_node, PyObject* parent, PyObject* build_plate_number) -> PyObject* {
+        Py_XDECREF(build_plate_number);
+        Py_XDECREF(parent);
+        Py_XDECREF(current_node);
+        Py_DECREF(iterator);
+        Py_DECREF(scene_root);
+        Py_DECREF(children);
+        Py_DECREF(roots);
+        Py_DECREF(build_plates);
+        return nullptr;
+    };
+    while ((node = PyIter_Next(iterator)) != nullptr)
     {
-        PyObject* entry = PySequence_Fast_GET_ITEM(sequence, index);
-        PyObject* id = get_item(entry, "id");
-        PyObject* parent = get_item(entry, "parent");
-        PyObject* build_plate = get_item(entry, "build_plate");
-        if (id == nullptr)
+        const int is_scene_root = PyObject_RichCompareBool(node, scene_root, Py_EQ);
+        if (is_scene_root < 0)
         {
+            return cleanup_and_fail(node, nullptr, nullptr);
+        }
+        if (is_scene_root == 1)
+        {
+            Py_DECREF(node);
             continue;
         }
-        if (parent == nullptr || parent == Py_None)
+
+        PyObject* node_id = node;
+        PyObject* parent = call_node_method(node, "getParent");
+        if (parent == nullptr)
         {
-            PyList_Append(roots, id);
+            return cleanup_and_fail(node, parent, nullptr);
+        }
+        node_count++;
+        PyObject* build_plate_number = call_node_decoration(node, "getBuildPlateNumber");
+        if (build_plate_number == nullptr)
+        {
+            return cleanup_and_fail(node, parent, nullptr);
+        }
+        const int parent_is_scene_root = parent != Py_None ? PyObject_RichCompareBool(parent, scene_root, Py_EQ) : 0;
+        if (parent_is_scene_root < 0)
+        {
+            return cleanup_and_fail(node, parent, build_plate_number);
+        }
+        if (parent == Py_None || parent_is_scene_root == 1)
+        {
+            PyList_Append(roots, node_id);
         }
         else
         {
@@ -120,71 +159,121 @@ PyObject* build_scene_graph(PyObject*, PyObject* args)
                 PyDict_SetItem(children, parent, child_list);
                 Py_DECREF(child_list);
             }
-            PyList_Append(child_list, id);
+            PyList_Append(child_list, node_id);
         }
-        if (build_plate != nullptr)
+        if (build_plate_number != nullptr && build_plate_number != Py_None)
         {
-            PyObject* plate_list = PyDict_GetItem(build_plates, build_plate);
-            if (plate_list == nullptr)
+            const long bp = PyLong_AsLong(build_plate_number);
+            if (!PyErr_Occurred())
             {
-                plate_list = PyList_New(0);
-                PyDict_SetItem(build_plates, build_plate, plate_list);
-                Py_DECREF(plate_list);
+                PyObject* bp_key = PyLong_FromLong(bp);
+                PyObject* plate_list = PyDict_GetItem(build_plates, bp_key);
+                if (plate_list == nullptr)
+                {
+                    plate_list = PyList_New(0);
+                    PyDict_SetItem(build_plates, bp_key, plate_list);
+                    Py_DECREF(plate_list);
+                }
+                PyList_Append(plate_list, node_id);
+                Py_DECREF(bp_key);
             }
-            PyList_Append(plate_list, id);
         }
+        Py_XDECREF(parent);
+        Py_XDECREF(build_plate_number);
+        Py_DECREF(node);
     }
-
+    if (PyErr_Occurred())
+    {
+        return cleanup_and_fail(nullptr, nullptr, nullptr);
+    }
+    Py_DECREF(iterator);
+    Py_DECREF(scene_root);
     PyObject* result = PyDict_New();
-    PyObject* node_count = PyLong_FromSsize_t(size);
-    PyDict_SetItemString(result, "node_count", node_count);
+    PyObject* node_count_py = PyLong_FromSsize_t(node_count);
+    PyDict_SetItemString(result, "node_count", node_count_py);
     PyDict_SetItemString(result, "root_ids", roots);
     PyDict_SetItemString(result, "children", children);
     PyDict_SetItemString(result, "build_plates", build_plates);
-    Py_DECREF(node_count);
+    Py_DECREF(node_count_py);
     Py_DECREF(roots);
     Py_DECREF(children);
     Py_DECREF(build_plates);
-    Py_DECREF(sequence);
     return result;
 }
 
 PyObject* filter_build_plate(PyObject*, PyObject* args)
 {
-    PyObject* entries = nullptr;
+    PyObject* scene = nullptr;
     long plate = 0;
-    if (!PyArg_ParseTuple(args, "Ol:filter_build_plate", &entries, &plate))
+    if (!PyArg_ParseTuple(args, "Ol:filter_build_plate", &scene, &plate))
     {
         return nullptr;
     }
-    PyObject* sequence = PySequence_Fast(entries, "entries must be a sequence");
-    if (sequence == nullptr)
+    PyObject* iterator = get_scene_depth_first_iterator(scene);
+    if (iterator == nullptr)
     {
         return nullptr;
     }
     PyObject* result = PyList_New(0);
-    const Py_ssize_t size = PySequence_Fast_GET_SIZE(sequence);
-    for (Py_ssize_t index = 0; index < size; ++index)
+    if (result == nullptr)
     {
-        PyObject* entry = PySequence_Fast_GET_ITEM(sequence, index);
-        PyObject* visible = get_item(entry, "visible");
-        const int is_visible = as_bool(visible, 1);
-        if (is_visible < 0)
+        Py_DECREF(iterator);
+        return nullptr;
+    }
+    PyObject* node = nullptr;
+    while ((node = PyIter_Next(iterator)) != nullptr)
+    {
+        PyObject* build_plate_number = call_node_decoration(node, "getBuildPlateNumber");
+        if (build_plate_number == nullptr)
         {
+            Py_DECREF(node);
             Py_DECREF(result);
-            Py_DECREF(sequence);
+            Py_DECREF(iterator);
             return nullptr;
         }
-        if (as_long(get_item(entry, "build_plate"), -1) == plate && is_visible)
+        if (build_plate_number != Py_None)
         {
-            PyObject* id = get_item(entry, "id");
-            if (id != nullptr)
+            const long node_plate = PyLong_AsLong(build_plate_number);
+            if (PyErr_Occurred())
             {
-                PyList_Append(result, id);
+                Py_DECREF(build_plate_number);
+                Py_DECREF(node);
+                Py_DECREF(result);
+                Py_DECREF(iterator);
+                return nullptr;
+            }
+            if (node_plate == plate)
+            {
+                PyObject* is_visible = call_node_method(node, "isVisible");
+                if (is_visible == nullptr)
+                {
+                    Py_DECREF(build_plate_number);
+                    Py_DECREF(node);
+                    Py_DECREF(result);
+                    Py_DECREF(iterator);
+                    return nullptr;
+                }
+                const int visible = PyObject_IsTrue(is_visible);
+                Py_DECREF(is_visible);
+                if (visible < 0)
+                {
+                    Py_DECREF(build_plate_number);
+                    Py_DECREF(node);
+                    Py_DECREF(result);
+                    Py_DECREF(iterator);
+                    return nullptr;
+                }
+                if (visible)
+                {
+                    // Use the Python object as its own identifier
+                    PyList_Append(result, node);
+                }
             }
         }
+        Py_DECREF(build_plate_number);
+        Py_DECREF(node);
     }
-    Py_DECREF(sequence);
+    Py_DECREF(iterator);
     return result;
 }
 
@@ -205,20 +294,36 @@ PyObject* summarize_preview_layers(PyObject*, PyObject* args)
     for (Py_ssize_t index = 0; index < size; ++index)
     {
         PyObject* layer = PySequence_Fast_GET_ITEM(sequence, index);
-        PyObject* segments = get_item(layer, "segments");
-        if (segments != nullptr)
+        // Access .polygons attribute directly on real Layer objects (not dict entries)
+        PyObject* polygons_object = PyObject_GetAttrString(layer, "polygons");
+        if (polygons_object == nullptr)
         {
-            const Py_ssize_t length = PyObject_Length(segments);
-            if (length < 0)
-            {
-                Py_DECREF(sequence);
-                return nullptr;
-            }
-            if (length > 0)
-            {
-                segment_count += length;
-            }
+            Py_DECREF(sequence);
+            return nullptr;
         }
+        const Py_ssize_t polygon_count = PyObject_Length(polygons_object);
+        Py_DECREF(polygons_object);
+        if (polygon_count < 0)
+        {
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        // Each polygon contributes segment data to the preview
+        // Use elementCount property from layer as proxy for segment count
+        PyObject* element_count = PyObject_GetAttrString(layer, "elementCount");
+        if (element_count == nullptr)
+        {
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        Py_ssize_t layer_segments = PyLong_AsSsize_t(element_count);
+        Py_DECREF(element_count);
+        if (PyErr_Occurred())
+        {
+            Py_DECREF(sequence);
+            return nullptr;
+        }
+        segment_count += layer_segments;
     }
     Py_DECREF(sequence);
     return Py_BuildValue("{s:n,s:n}", "layer_count", size, "segment_count", segment_count);
