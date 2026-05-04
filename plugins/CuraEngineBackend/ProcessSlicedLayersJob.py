@@ -15,11 +15,7 @@ catalog = i18nCatalog("cura")
 class ProcessSlicedLayersJob(Job):
     def __init__(self, layers):
         super().__init__()
-        self._layers = layers
-        self._scene = Application.getInstance().getController().getScene()
-        self._progress_message = Message(catalog.i18nc("@info:status", "Processing Layers"), 0, False, -1)
-        self._abort_requested = False
-        self._build_plate_number = None
+        _cura_native_core.process_sliced_layers_job_initialize(self, layers)
 
     def abort(self):
         """Aborts the processing of layers.
@@ -30,17 +26,16 @@ class ProcessSlicedLayersJob(Job):
         that the abort will stop the job any time soon or even at all.
         """
 
-        self._abort_requested = True
+        _cura_native_core.process_sliced_layers_job_abort(self)
 
     def setBuildPlate(self, new_value):
-        self._build_plate_number = new_value
+        _cura_native_core.process_sliced_layers_job_set_build_plate(self, new_value)
 
     def getBuildPlate(self):
-        return self._build_plate_number
+        return _cura_native_core.process_sliced_layers_job_get_build_plate(self)
 
     def run(self):
-        with PerformanceProfiler.measure("preview.process_sliced_layers_job", build_plate=self._build_plate_number):
-            self._runMeasured()
+        _cura_native_core.process_sliced_layers_job_run(self)
 
     def _runMeasured(self):
         _cura_native_core.run_process_sliced_layers_job(self)

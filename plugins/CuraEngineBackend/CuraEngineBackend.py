@@ -2,15 +2,14 @@
 #  Cura is released under the terms of the LGPLv3 or higher.
 
 from collections import defaultdict
-from PyQt6.QtCore import QObject, QTimer, QUrl, pyqtSlot
+from PyQt6.QtCore import QObject, QTimer, pyqtSlot
 from typing import Any, Dict, List, Optional, Set, TYPE_CHECKING
 
-from PyQt6.QtGui import QDesktopServices, QImage
+from PyQt6.QtGui import QImage
 
 from UM.Backend.Backend import Backend, BackendState
 from UM.Scene.SceneNode import SceneNode
 from UM.Signal import Signal
-from UM.Logger import Logger
 from UM.Message import Message
 from UM.Settings.Interfaces import DefinitionContainerInterface
 from UM.Settings.SettingInstance import SettingInstance #For typing.
@@ -18,7 +17,6 @@ from UM.Tool import Tool #For typing.
 
 from cura.CuraApplication import CuraApplication
 from cura.Native import _cura_native_core
-from cura.Snapshot import Snapshot
 from cura.Utils.Threading import call_on_qt_thread
 from .ProcessSlicedLayersJob import ProcessSlicedLayersJob
 from .StartSliceJob import StartSliceJob, StartJobResult
@@ -244,25 +242,14 @@ class CuraEngineBackend(QObject, Backend):
     @pyqtSlot()
     def forceSlice(self) -> None:
         """Manually triggers a reslice"""
-
-        self.markSliceAll()
-        self.slice()
+        _cura_native_core.backend_force_slice(self)
 
     @call_on_qt_thread  # Must be called from the main thread because of OpenGL
     def _createSnapshot(self) -> None:
-        self._snapshot = None
-        if not CuraApplication.getInstance().isVisible:
-            Logger.log("w", "Can't create snapshot when renderer not initialized.")
-            return
-        Logger.log("i", "Creating thumbnail image (just before slice)...")
-        try:
-            self._snapshot = Snapshot.snapshot(width = 300, height = 300)
-        except Exception:
-            Logger.logException("w", "Failed to create snapshot image")
-            self._snapshot = None  # Failing to create thumbnail should not fail creation of UFP
+        _cura_native_core.backend_create_snapshot(self)
 
     def getLatestSnapshot(self) -> Optional[QImage]:
-        return self._snapshot
+        return _cura_native_core.backend_get_latest_snapshot(self)
 
     def slice(self) -> None:
         """Perform a slice of the scene."""
@@ -337,13 +324,7 @@ class CuraEngineBackend(QObject, Backend):
         :param instance: The setting instance that has changed.
         :param property: The property of the setting instance that has changed.
         """
-        if property == "value":  # Only re-slice if the value has changed.
-            self.needsSlicing()
-            self._onChanged()
-
-        elif property == "validationState":
-            if self._use_timer:
-                self._change_timer.stop()
+        _cura_native_core.backend_on_setting_changed(self, instance, property)
 
     def _onStackErrorCheckFinished(self) -> None:
         _cura_native_core.backend_on_stack_error_check_finished(self)
@@ -353,28 +334,21 @@ class CuraEngineBackend(QObject, Backend):
 
         :param message: The protobuf message containing sliced layer data.
         """
-
-        self._stored_layer_data.append(message)
+        _cura_native_core.backend_store_layer_message(self, message)
 
     def _onOptimizedLayerMessage(self, message: Arcus.PythonMessage) -> None:
         """Called when an optimized sliced layer data message is received from the engine.
 
         :param message: The protobuf message containing sliced layer data.
         """
-
-        if self._start_slice_job_build_plate is not None:
-            if self._start_slice_job_build_plate not in self._stored_optimized_layer_data:
-                self._stored_optimized_layer_data[self._start_slice_job_build_plate] = []
-            self._stored_optimized_layer_data[self._start_slice_job_build_plate].append(message)
+        _cura_native_core.backend_store_optimized_layer_message(self, message)
 
     def _onProgressMessage(self, message: Arcus.PythonMessage) -> None:
         """Called when a progress message is received from the engine.
 
         :param message: The protobuf message containing the slicing progress.
         """
-
-        self.processingProgress.emit(message.amount)
-        self.setState(BackendState.Processing)
+        _cura_native_core.backend_handle_progress_message(self, message)
 
     def _invokeSlice(self) -> None:
         _cura_native_core.backend_invoke_slice(self)
@@ -424,14 +398,7 @@ class CuraEngineBackend(QObject, Backend):
         _cura_native_core.handle_backend_print_time_material_estimates(self, message)
 
     def _onMessageActionTriggered(self, message: Message, message_action: str) -> None:
-        if message_action == "disable_extruders":
-            message.hide()
-            for unused_extruder in self._unused_extruders:
-                CuraApplication.getInstance().getMachineManager().setExtruderEnabled(unused_extruder, False)
-        elif message_action == "enable_extruders":
-            message.hide()
-            for required_extruder in self._required_extruders:
-                CuraApplication.getInstance().getMachineManager().setExtruderEnabled(required_extruder, True)
+        _cura_native_core.backend_on_message_action_triggered(self, message, message_action)
 
     def _onBackendConnected(self) -> None:
         """Called when the back-end connects to the front-end."""
@@ -476,7 +443,7 @@ class CuraEngineBackend(QObject, Backend):
         """
         Triggered when the user wants to report an error in the back-end.
         """
-        QDesktopServices.openUrl(QUrl("https://github.com/Ultimaker/Cura/issues/new/choose"))
+        _cura_native_core.backend_report_error(self, _message_id, _action_id)
 
     def _onGlobalStackChanged(self) -> None:
         """Called when the global container stack changes"""

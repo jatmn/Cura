@@ -2,10 +2,8 @@
 # Cura is released under the terms of the LGPLv3 or higher.
 import numpy
 
-from typing import Optional, cast
+from typing import Optional
 
-from UM.Qt.Bindings.Theme import Theme
-from UM.Qt.QtApplication import QtApplication
 from cura.Native import _cura_native_core
 
 
@@ -172,25 +170,4 @@ class LayerPolygon:
     @classmethod
     def getColorMap(cls) -> numpy.ndarray:
         """Gets the instance of the VersionUpgradeManager, or creates one."""
-
-        if cls.__color_map is None:
-            theme = cast(Theme, QtApplication.getInstance().getTheme())
-            cls.__color_map = numpy.array([
-                theme.getColor("layerview_none").getRgbF(),  # NoneType
-                theme.getColor("layerview_inset_0").getRgbF(),  # Inset0Type
-                theme.getColor("layerview_inset_x").getRgbF(),  # InsetXType
-                theme.getColor("layerview_skin").getRgbF(),  # SkinType
-                theme.getColor("layerview_support").getRgbF(),  # SupportType
-                theme.getColor("layerview_skirt").getRgbF(),  # SkirtType
-                theme.getColor("layerview_infill").getRgbF(),  # InfillType
-                theme.getColor("layerview_support_infill").getRgbF(),  # SupportInfillType
-                theme.getColor("layerview_move_combing").getRgbF(),  # MoveUnretractedType
-                theme.getColor("layerview_move_retraction").getRgbF(),  # MoveRetractedType
-                theme.getColor("layerview_support_interface").getRgbF(),   # SupportInterfaceType
-                theme.getColor("layerview_prime_tower").getRgbF(),   # PrimeTowerType
-                theme.getColor("layerview_move_while_retracting").getRgbF(),  # MoveWhileRetracting
-                theme.getColor("layerview_move_while_unretracting").getRgbF(),  # MoveWhileUnretracting
-                theme.getColor("layerview_move_retraction").getRgbF(),  # StationaryRetractUnretract
-            ], dtype = numpy.float32)
-
-        return cls.__color_map
+        return _cura_native_core.layer_polygon_get_color_map(cls)

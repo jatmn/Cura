@@ -1,3 +1,54 @@
+PyObject* process_sliced_layers_job_run(PyObject*, PyObject* args)
+{
+    PyObject* job = nullptr;
+    if (!PyArg_ParseTuple(args, "O:process_sliced_layers_job_run", &job))
+    {
+        return nullptr;
+    }
+
+    PyObject* build_plate = PyObject_CallMethod(job, "getBuildPlate", nullptr);
+    if (build_plate == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* kwargs = Py_BuildValue("{sO}", "build_plate", build_plate);
+    Py_DECREF(build_plate);
+    PyObject* context_manager = enter_profiler_measure("preview.process_sliced_layers_job", kwargs);
+    Py_XDECREF(kwargs);
+    if (context_manager == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* native_core = import_attr("cura.Native", "_cura_native_core");
+    PyObject* result = native_core != nullptr ? PyObject_CallMethod(native_core, "run_process_sliced_layers_job", "O", job) : nullptr;
+    Py_XDECREF(native_core);
+    if (result == nullptr)
+    {
+        PyObject* type = nullptr;
+        PyObject* value = nullptr;
+        PyObject* traceback = nullptr;
+        PyErr_Fetch(&type, &value, &traceback);
+        exit_measure_context(context_manager,
+                             type != nullptr ? type : Py_None,
+                             value != nullptr ? value : Py_None,
+                             traceback != nullptr ? traceback : Py_None);
+        Py_DECREF(context_manager);
+        PyErr_Restore(type, value, traceback);
+        return nullptr;
+    }
+
+    const int exit_result = exit_measure_context(context_manager, Py_None, Py_None, Py_None);
+    Py_DECREF(context_manager);
+    if (exit_result != 0)
+    {
+        Py_DECREF(result);
+        return nullptr;
+    }
+    return result;
+}
+
 PyObject* run_process_sliced_layers_job(PyObject*, PyObject* args)
 {
     PyObject* job = nullptr;
@@ -7,7 +58,7 @@ PyObject* run_process_sliced_layers_job(PyObject*, PyObject* args)
     }
 
     const auto start_time = std::chrono::steady_clock::now();
-    PyObject* build_plate_number = PyObject_GetAttrString(job, "_build_plate_number");
+    PyObject* build_plate_number = get_process_layers_build_plate(job);
     if (build_plate_number == nullptr || call_logger_log("d", "Processing new layer for build plate %s...", build_plate_number) != 0)
     {
         Py_XDECREF(build_plate_number);
@@ -834,6 +885,117 @@ PyObject* run_process_sliced_layers_job(PyObject*, PyObject* args)
     Py_RETURN_NONE;
 }
 
+PyObject* process_sliced_layers_job_initialize(PyObject*, PyObject* args)
+{
+    PyObject* job = nullptr;
+    PyObject* layers = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:process_sliced_layers_job_initialize", &job, &layers))
+    {
+        return nullptr;
+    }
+
+    PyObject* module = PyImport_ImportModule("plugins.CuraEngineBackend.ProcessSlicedLayersJob");
+    PyObject* application_type = module != nullptr ? PyObject_GetAttrString(module, "Application") : nullptr;
+    PyObject* message_type = module != nullptr ? PyObject_GetAttrString(module, "Message") : nullptr;
+    PyObject* catalog = module != nullptr ? PyObject_GetAttrString(module, "catalog") : nullptr;
+    Py_XDECREF(module);
+    PyObject* application = application_type != nullptr ? PyObject_CallMethod(application_type, "getInstance", nullptr) : nullptr;
+    Py_XDECREF(application_type);
+    PyObject* controller = application != nullptr ? PyObject_CallMethod(application, "getController", nullptr) : nullptr;
+    PyObject* scene = controller != nullptr ? PyObject_CallMethod(controller, "getScene", nullptr) : nullptr;
+    Py_XDECREF(controller);
+    Py_XDECREF(application);
+    PyObject* progress_text = catalog != nullptr ? PyObject_CallMethod(catalog, "i18nc", "ss", "@info:status", "Processing Layers") : nullptr;
+    Py_XDECREF(catalog);
+    PyObject* zero = PyLong_FromLong(0);
+    PyObject* minus_one = PyLong_FromLong(-1);
+    PyObject* progress_message = (message_type != nullptr && progress_text != nullptr && zero != nullptr && minus_one != nullptr)
+        ? PyObject_CallFunctionObjArgs(message_type, progress_text, zero, Py_False, minus_one, nullptr)
+        : nullptr;
+    Py_XDECREF(message_type);
+    Py_XDECREF(progress_text);
+    Py_XDECREF(zero);
+    Py_XDECREF(minus_one);
+    if (scene == nullptr || progress_message == nullptr)
+    {
+        Py_XDECREF(scene);
+        Py_XDECREF(progress_message);
+        return nullptr;
+    }
+
+    auto* state = new ProcessLayersJobState();
+    state->build_plate_number = Py_NewRef(Py_None);
+    state->progress_message = Py_NewRef(progress_message);
+    PyObject* capsule = PyCapsule_New(state, PROCESS_LAYERS_JOB_STATE_CAPSULE, destroy_process_layers_job_state);
+    if (state->build_plate_number == nullptr || state->progress_message == nullptr || capsule == nullptr ||
+        PyObject_SetAttrString(job, "_layers", layers) != 0 ||
+        PyObject_SetAttrString(job, "_scene", scene) != 0 ||
+        PyObject_SetAttrString(job, "_native_process_layers_job_state", capsule) != 0)
+    {
+        Py_DECREF(scene);
+        Py_DECREF(progress_message);
+        if (capsule != nullptr)
+        {
+            Py_DECREF(capsule);
+        }
+        else
+        {
+            Py_XDECREF(state->build_plate_number);
+            Py_XDECREF(state->progress_message);
+            delete state;
+        }
+        return nullptr;
+    }
+
+    Py_DECREF(scene);
+    Py_DECREF(progress_message);
+    Py_DECREF(capsule);
+    Py_RETURN_NONE;
+}
+
+PyObject* process_sliced_layers_job_abort(PyObject*, PyObject* args)
+{
+    PyObject* job = nullptr;
+    if (!PyArg_ParseTuple(args, "O:process_sliced_layers_job_abort", &job))
+    {
+        return nullptr;
+    }
+
+    ProcessLayersJobState* state = get_process_layers_job_state(job);
+    if (state == nullptr)
+    {
+        return nullptr;
+    }
+    state->abort_requested = true;
+    Py_RETURN_NONE;
+}
+
+PyObject* process_sliced_layers_job_set_build_plate(PyObject*, PyObject* args)
+{
+    PyObject* job = nullptr;
+    PyObject* build_plate_number = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:process_sliced_layers_job_set_build_plate", &job, &build_plate_number))
+    {
+        return nullptr;
+    }
+
+    if (set_process_layers_build_plate(job, build_plate_number) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* process_sliced_layers_job_get_build_plate(PyObject*, PyObject* args)
+{
+    PyObject* job = nullptr;
+    if (!PyArg_ParseTuple(args, "O:process_sliced_layers_job_get_build_plate", &job))
+    {
+        return nullptr;
+    }
+    return get_process_layers_build_plate(job);
+}
+
 PyObject* process_sliced_layers_job_on_active_view_changed(PyObject*, PyObject* args)
 {
     PyObject* job = nullptr;
@@ -880,7 +1042,7 @@ PyObject* process_sliced_layers_job_on_active_view_changed(PyObject*, PyObject* 
     }
     if (is_simulation_view)
     {
-        PyObject* progress_message = PyObject_GetAttrString(job, "_progress_message");
+        PyObject* progress_message = get_process_layers_progress_message(job);
         if (progress_message != nullptr && progress_message != Py_None)
         {
             PyObject* progress = PyObject_CallMethod(progress_message, "getProgress", nullptr);
@@ -1422,6 +1584,57 @@ PyObject* handle_backend_slicing_finished(PyObject*, PyObject* args)
     Py_RETURN_NONE;
 }
 
+PyObject* start_slice_job_run(PyObject*, PyObject* args)
+{
+    PyObject* job = nullptr;
+    if (!PyArg_ParseTuple(args, "O:start_slice_job_run", &job))
+    {
+        return nullptr;
+    }
+
+    PyObject* build_plate = PyObject_CallMethod(job, "getBuildPlate", nullptr);
+    if (build_plate == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* kwargs = Py_BuildValue("{sO}", "build_plate", build_plate);
+    Py_DECREF(build_plate);
+    PyObject* context_manager = enter_profiler_measure("slicing_prep.start_slice_job.run", kwargs);
+    Py_XDECREF(kwargs);
+    if (context_manager == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* native_core = import_attr("cura.Native", "_cura_native_core");
+    PyObject* result = native_core != nullptr ? PyObject_CallMethod(native_core, "run_start_slice_job", "O", job) : nullptr;
+    Py_XDECREF(native_core);
+    if (result == nullptr)
+    {
+        PyObject* type = nullptr;
+        PyObject* value = nullptr;
+        PyObject* traceback = nullptr;
+        PyErr_Fetch(&type, &value, &traceback);
+        exit_measure_context(context_manager,
+                             type != nullptr ? type : Py_None,
+                             value != nullptr ? value : Py_None,
+                             traceback != nullptr ? traceback : Py_None);
+        Py_DECREF(context_manager);
+        PyErr_Restore(type, value, traceback);
+        return nullptr;
+    }
+
+    const int exit_result = exit_measure_context(context_manager, Py_None, Py_None, Py_None);
+    Py_DECREF(context_manager);
+    if (exit_result != 0)
+    {
+        Py_DECREF(result);
+        return nullptr;
+    }
+    return result;
+}
+
 PyObject* run_start_slice_job(PyObject*, PyObject* args)
 {
     PyObject* job = nullptr;
@@ -1430,7 +1643,7 @@ PyObject* run_start_slice_job(PyObject*, PyObject* args)
         return nullptr;
     }
 
-    PyObject* build_plate_number = PyObject_GetAttrString(job, "_build_plate_number");
+    PyObject* build_plate_number = get_start_slice_job_build_plate(job);
     if (build_plate_number == nullptr)
     {
         return nullptr;
@@ -1451,8 +1664,8 @@ PyObject* run_start_slice_job(PyObject*, PyObject* args)
         return nullptr;
     }
 
-    PyObject* scene = PyObject_GetAttrString(job, "_scene");
-    PyObject* slice_message = PyObject_GetAttrString(job, "_slice_message");
+    PyObject* scene = get_start_slice_job_scene(job);
+    PyObject* slice_message = get_start_slice_job_slice_message(job);
     if (scene == nullptr || slice_message == nullptr)
     {
         Py_XDECREF(scene);
@@ -2013,7 +2226,7 @@ PyObject* run_start_slice_job(PyObject*, PyObject* args)
     }
     if (disabled_count > 0)
     {
-        if (PyObject_SetAttrString(job, "_associated_disabled_extruders", disabled_extruders) != 0)
+        if (set_start_slice_job_associated_disabled_extruders(job, disabled_extruders) != 0)
         {
             Py_DECREF(prepare_result);
             Py_DECREF(application);
@@ -2184,6 +2397,183 @@ PyObject* run_start_slice_job(PyObject*, PyObject* args)
     {
         return nullptr;
     }
+    Py_RETURN_NONE;
+}
+
+PyObject* start_slice_job_initialize(PyObject*, PyObject* args)
+{
+    PyObject* job = nullptr;
+    PyObject* slice_message = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:start_slice_job_initialize", &job, &slice_message))
+    {
+        return nullptr;
+    }
+
+    PyObject* application_type = import_attr("plugins.CuraEngineBackend.StartSliceJob", "CuraApplication");
+    PyObject* application = application_type != nullptr ? PyObject_CallMethod(application_type, "getInstance", nullptr) : nullptr;
+    Py_XDECREF(application_type);
+    PyObject* controller = application != nullptr ? PyObject_CallMethod(application, "getController", nullptr) : nullptr;
+    PyObject* scene = controller != nullptr ? PyObject_CallMethod(controller, "getScene", nullptr) : nullptr;
+    Py_XDECREF(controller);
+    Py_XDECREF(application);
+    if (scene == nullptr)
+    {
+        return nullptr;
+    }
+
+    auto* state = new StartSliceJobState();
+    state->scene = Py_NewRef(scene);
+    state->slice_message = Py_NewRef(slice_message);
+    state->build_plate_number = Py_NewRef(Py_None);
+    state->associated_disabled_extruders = PyList_New(0);
+    PyObject* capsule = PyCapsule_New(state, START_SLICE_JOB_STATE_CAPSULE, destroy_start_slice_job_state);
+    if (state->scene == nullptr || state->slice_message == nullptr || state->build_plate_number == nullptr ||
+        state->associated_disabled_extruders == nullptr || capsule == nullptr ||
+        PyObject_SetAttrString(job, "_native_start_slice_job_state", capsule) != 0)
+    {
+        Py_DECREF(scene);
+        if (capsule != nullptr)
+        {
+            Py_DECREF(capsule);
+        }
+        else
+        {
+            Py_XDECREF(state->scene);
+            Py_XDECREF(state->slice_message);
+            Py_XDECREF(state->build_plate_number);
+            Py_XDECREF(state->associated_disabled_extruders);
+            delete state;
+        }
+        return nullptr;
+    }
+
+    Py_DECREF(scene);
+    Py_DECREF(capsule);
+    Py_RETURN_NONE;
+}
+
+PyObject* start_slice_job_get_slice_message(PyObject*, PyObject* args)
+{
+    PyObject* job = nullptr;
+    if (!PyArg_ParseTuple(args, "O:start_slice_job_get_slice_message", &job))
+    {
+        return nullptr;
+    }
+    return get_start_slice_job_slice_message(job);
+}
+
+PyObject* start_slice_job_get_associated_disabled_extruders(PyObject*, PyObject* args)
+{
+    PyObject* job = nullptr;
+    if (!PyArg_ParseTuple(args, "O:start_slice_job_get_associated_disabled_extruders", &job))
+    {
+        return nullptr;
+    }
+    return get_start_slice_job_associated_disabled_extruders(job);
+}
+
+PyObject* start_slice_job_set_build_plate(PyObject*, PyObject* args)
+{
+    PyObject* job = nullptr;
+    PyObject* build_plate_number = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:start_slice_job_set_build_plate", &job, &build_plate_number))
+    {
+        return nullptr;
+    }
+    if (set_start_slice_job_build_plate(job, build_plate_number) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* start_slice_job_get_build_plate(PyObject*, PyObject* args)
+{
+    PyObject* job = nullptr;
+    if (!PyArg_ParseTuple(args, "O:start_slice_job_get_build_plate", &job))
+    {
+        return nullptr;
+    }
+    return get_start_slice_job_build_plate(job);
+}
+
+PyObject* start_slice_job_cancel(PyObject*, PyObject* args)
+{
+    PyObject* job = nullptr;
+    if (!PyArg_ParseTuple(args, "O:start_slice_job_cancel", &job))
+    {
+        return nullptr;
+    }
+    StartSliceJobState* state = get_start_slice_job_state(job);
+    if (state == nullptr)
+    {
+        if (PyObject_SetAttrString(job, "_is_cancelled", Py_True) != 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+    state->is_cancelled = true;
+    Py_RETURN_NONE;
+}
+
+PyObject* start_slice_job_is_cancelled(PyObject*, PyObject* args)
+{
+    PyObject* job = nullptr;
+    if (!PyArg_ParseTuple(args, "O:start_slice_job_is_cancelled", &job))
+    {
+        return nullptr;
+    }
+    StartSliceJobState* state = get_start_slice_job_state(job);
+    if (state == nullptr)
+    {
+        PyObject* value = PyObject_GetAttrString(job, "_is_cancelled");
+        if (value == nullptr)
+        {
+            return nullptr;
+        }
+        const int result = PyObject_IsTrue(value);
+        Py_DECREF(value);
+        if (result < 0)
+        {
+            return nullptr;
+        }
+        if (result)
+        {
+            Py_RETURN_TRUE;
+        }
+        Py_RETURN_FALSE;
+    }
+    if (state->is_cancelled)
+    {
+        Py_RETURN_TRUE;
+    }
+    Py_RETURN_FALSE;
+}
+
+PyObject* start_slice_job_set_is_cancelled(PyObject*, PyObject* args)
+{
+    PyObject* job = nullptr;
+    PyObject* value = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:start_slice_job_set_is_cancelled", &job, &value))
+    {
+        return nullptr;
+    }
+    StartSliceJobState* state = get_start_slice_job_state(job);
+    if (state == nullptr)
+    {
+        if (PyObject_SetAttrString(job, "_is_cancelled", value) != 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+    const int bool_value = PyObject_IsTrue(value);
+    if (bool_value < 0)
+    {
+        return nullptr;
+    }
+    state->is_cancelled = bool_value != 0;
     Py_RETURN_NONE;
 }
 

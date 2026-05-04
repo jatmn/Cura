@@ -14,8 +14,7 @@ class LayerDataBuilder(MeshBuilder):
 
     def __init__(self) -> None:
         super().__init__()
-        self._layers = {}  # type: Dict[int, Layer]
-        self._element_counts = {}  # type: Dict[int, int]
+        _cura_native_core.layer_data_builder_initialize(self)
 
     def addLayer(self, layer: int) -> None:
         _cura_native_core.layer_data_builder_add_layer(self, layer)
@@ -42,8 +41,7 @@ class LayerDataBuilder(MeshBuilder):
         :param line_type_brightness: compatibility layer view uses line type brightness of 0.5
         """
 
-        with PerformanceProfiler.measure("preview.layer_data_builder.build", layer_count = len(self._layers)):
-            return _cura_native_core.build_layer_data(self, material_color_map, line_type_brightness)
+        return _cura_native_core.layer_data_builder_profiled_build(self, material_color_map, line_type_brightness)
 
     def _buildMeasured(self, material_color_map, line_type_brightness = 1.0):
         return _cura_native_core.build_layer_data(self, material_color_map, line_type_brightness)

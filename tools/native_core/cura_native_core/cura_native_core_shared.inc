@@ -26,9 +26,177 @@ void destroy_network_discovery_state(PyObject* capsule)
     delete static_cast<NetworkDiscoveryState*>(pointer);
 }
 
+void destroy_process_layers_job_state(PyObject* capsule)
+{
+    void* pointer = PyCapsule_GetPointer(capsule, PROCESS_LAYERS_JOB_STATE_CAPSULE);
+    if (pointer == nullptr)
+    {
+        PyErr_Clear();
+        return;
+    }
+
+    auto* state = static_cast<ProcessLayersJobState*>(pointer);
+    Py_XDECREF(state->build_plate_number);
+    Py_XDECREF(state->progress_message);
+    delete state;
+}
+
+void destroy_start_slice_job_state(PyObject* capsule)
+{
+    void* pointer = PyCapsule_GetPointer(capsule, START_SLICE_JOB_STATE_CAPSULE);
+    if (pointer == nullptr)
+    {
+        PyErr_Clear();
+        return;
+    }
+
+    auto* state = static_cast<StartSliceJobState*>(pointer);
+    Py_XDECREF(state->scene);
+    Py_XDECREF(state->slice_message);
+    Py_XDECREF(state->build_plate_number);
+    Py_XDECREF(state->associated_disabled_extruders);
+    delete state;
+}
+
 NetworkDiscoveryState* get_network_discovery_state(PyObject* capsule)
 {
     return static_cast<NetworkDiscoveryState*>(PyCapsule_GetPointer(capsule, NETWORK_DISCOVERY_STATE_CAPSULE));
+}
+
+ProcessLayersJobState* get_process_layers_job_state(PyObject* job)
+{
+    PyObject* capsule = PyObject_GetAttrString(job, "_native_process_layers_job_state");
+    if (capsule == nullptr)
+    {
+        return nullptr;
+    }
+
+    ProcessLayersJobState* state = static_cast<ProcessLayersJobState*>(PyCapsule_GetPointer(capsule, PROCESS_LAYERS_JOB_STATE_CAPSULE));
+    Py_DECREF(capsule);
+    return state;
+}
+
+PyObject* get_process_layers_build_plate(PyObject* job)
+{
+    ProcessLayersJobState* state = get_process_layers_job_state(job);
+    if (state == nullptr)
+    {
+        return nullptr;
+    }
+    return Py_NewRef(state->build_plate_number);
+}
+
+int set_process_layers_build_plate(PyObject* job, PyObject* build_plate_number)
+{
+    ProcessLayersJobState* state = get_process_layers_job_state(job);
+    if (state == nullptr)
+    {
+        return -1;
+    }
+
+    PyObject* replacement = Py_NewRef(build_plate_number);
+    if (replacement == nullptr)
+    {
+        return -1;
+    }
+    Py_SETREF(state->build_plate_number, replacement);
+    return 0;
+}
+
+PyObject* get_process_layers_progress_message(PyObject* job)
+{
+    ProcessLayersJobState* state = get_process_layers_job_state(job);
+    if (state == nullptr)
+    {
+        return nullptr;
+    }
+    return Py_NewRef(state->progress_message);
+}
+
+StartSliceJobState* get_start_slice_job_state(PyObject* job)
+{
+    PyObject* capsule = PyObject_GetAttrString(job, "_native_start_slice_job_state");
+    if (capsule == nullptr)
+    {
+        PyErr_Clear();
+        return nullptr;
+    }
+
+    StartSliceJobState* state = static_cast<StartSliceJobState*>(PyCapsule_GetPointer(capsule, START_SLICE_JOB_STATE_CAPSULE));
+    Py_DECREF(capsule);
+    return state;
+}
+
+PyObject* get_start_slice_job_scene(PyObject* job)
+{
+    StartSliceJobState* state = get_start_slice_job_state(job);
+    if (state != nullptr)
+    {
+        return Py_NewRef(state->scene);
+    }
+    return PyObject_GetAttrString(job, "_scene");
+}
+
+PyObject* get_start_slice_job_slice_message(PyObject* job)
+{
+    StartSliceJobState* state = get_start_slice_job_state(job);
+    if (state != nullptr)
+    {
+        return Py_NewRef(state->slice_message);
+    }
+    return PyObject_GetAttrString(job, "_slice_message");
+}
+
+PyObject* get_start_slice_job_build_plate(PyObject* job)
+{
+    StartSliceJobState* state = get_start_slice_job_state(job);
+    if (state != nullptr)
+    {
+        return Py_NewRef(state->build_plate_number);
+    }
+    return PyObject_GetAttrString(job, "_build_plate_number");
+}
+
+int set_start_slice_job_build_plate(PyObject* job, PyObject* build_plate_number)
+{
+    StartSliceJobState* state = get_start_slice_job_state(job);
+    if (state != nullptr)
+    {
+        PyObject* replacement = Py_NewRef(build_plate_number);
+        if (replacement == nullptr)
+        {
+            return -1;
+        }
+        Py_SETREF(state->build_plate_number, replacement);
+        return 0;
+    }
+    return PyObject_SetAttrString(job, "_build_plate_number", build_plate_number);
+}
+
+PyObject* get_start_slice_job_associated_disabled_extruders(PyObject* job)
+{
+    StartSliceJobState* state = get_start_slice_job_state(job);
+    if (state != nullptr)
+    {
+        return Py_NewRef(state->associated_disabled_extruders);
+    }
+    return PyObject_GetAttrString(job, "_associated_disabled_extruders");
+}
+
+int set_start_slice_job_associated_disabled_extruders(PyObject* job, PyObject* associated_disabled_extruders)
+{
+    StartSliceJobState* state = get_start_slice_job_state(job);
+    if (state != nullptr)
+    {
+        PyObject* replacement = Py_NewRef(associated_disabled_extruders);
+        if (replacement == nullptr)
+        {
+            return -1;
+        }
+        Py_SETREF(state->associated_disabled_extruders, replacement);
+        return 0;
+    }
+    return PyObject_SetAttrString(job, "_associated_disabled_extruders", associated_disabled_extruders);
 }
 
 int call_python_noargs(PyObject* callable)
@@ -55,6 +223,41 @@ int exit_measure_context(PyObject* context_manager, PyObject* type, PyObject* va
     }
     Py_DECREF(result);
     return 0;
+}
+
+PyObject* enter_profiler_measure(const char* label, PyObject* kwargs = nullptr)
+{
+    PyObject* profiler_module = PyImport_ImportModule("cura.PerformanceProfiler");
+    if (profiler_module == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* measure = PyObject_GetAttrString(profiler_module, "measure");
+    Py_DECREF(profiler_module);
+    if (measure == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* label_object = PyUnicode_FromString(label);
+    PyObject* measure_args = label_object != nullptr ? PyTuple_Pack(1, label_object) : nullptr;
+    Py_XDECREF(label_object);
+    PyObject* context_manager = measure_args != nullptr ? PyObject_Call(measure, measure_args, kwargs) : nullptr;
+    Py_XDECREF(measure_args);
+    Py_DECREF(measure);
+    if (context_manager == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* enter_result = PyObject_CallMethod(context_manager, "__enter__", nullptr);
+    if (enter_result == nullptr)
+    {
+        Py_DECREF(context_manager);
+        return nullptr;
+    }
+    Py_DECREF(enter_result);
+    return context_manager;
 }
 
 int run_network_discovery_start(NetworkDiscoveryState* state, PyObject* local_start, PyObject* cloud_start)
@@ -173,6 +376,88 @@ int call_logger_log(const char* level, const char* message, PyObject* arg0, PyOb
         return -1;
     }
     Py_DECREF(result);
+    return 0;
+}
+
+int call_logger_log_exception(const char* level, const char* message)
+{
+    PyObject* type = nullptr;
+    PyObject* value = nullptr;
+    PyObject* traceback = nullptr;
+    PyErr_Fetch(&type, &value, &traceback);
+    PyErr_NormalizeException(&type, &value, &traceback);
+
+    const std::string prefix = std::string("Exception: ") + message;
+    if (call_logger_log(level, prefix.c_str()) != 0)
+    {
+        Py_XDECREF(type);
+        Py_XDECREF(value);
+        Py_XDECREF(traceback);
+        return -1;
+    }
+
+    PyObject* traceback_module = PyImport_ImportModule("traceback");
+    PyObject* formatted = traceback_module != nullptr
+        ? PyObject_CallMethod(traceback_module, "format_exception", "OOO", type != nullptr ? type : Py_None, value != nullptr ? value : Py_None, traceback != nullptr ? traceback : Py_None)
+        : nullptr;
+    Py_XDECREF(traceback_module);
+    if (formatted == nullptr)
+    {
+        Py_XDECREF(type);
+        Py_XDECREF(value);
+        Py_XDECREF(traceback);
+        return -1;
+    }
+
+    PyObject* separator = PyUnicode_FromString("");
+    PyObject* text = separator != nullptr ? PyUnicode_Join(separator, formatted) : nullptr;
+    Py_XDECREF(separator);
+    Py_DECREF(formatted);
+    PyObject* lines = text != nullptr ? PyObject_CallMethod(text, "splitlines", nullptr) : nullptr;
+    Py_XDECREF(text);
+    if (lines == nullptr)
+    {
+        Py_XDECREF(type);
+        Py_XDECREF(value);
+        Py_XDECREF(traceback);
+        return -1;
+    }
+
+    PyObject* line = nullptr;
+    PyObject* iterator = PyObject_GetIter(lines);
+    Py_DECREF(lines);
+    if (iterator == nullptr)
+    {
+        Py_XDECREF(type);
+        Py_XDECREF(value);
+        Py_XDECREF(traceback);
+        return -1;
+    }
+    while ((line = PyIter_Next(iterator)) != nullptr)
+    {
+        const int log_result = call_logger_log(level, "%s", line);
+        Py_DECREF(line);
+        if (log_result != 0)
+        {
+            Py_DECREF(iterator);
+            Py_XDECREF(type);
+            Py_XDECREF(value);
+            Py_XDECREF(traceback);
+            return -1;
+        }
+    }
+    Py_DECREF(iterator);
+    if (PyErr_Occurred())
+    {
+        Py_XDECREF(type);
+        Py_XDECREF(value);
+        Py_XDECREF(traceback);
+        return -1;
+    }
+
+    Py_XDECREF(type);
+    Py_XDECREF(value);
+    Py_XDECREF(traceback);
     return 0;
 }
 
@@ -433,7 +718,7 @@ int start_process_sliced_layers_job_internal(PyObject* backend, PyObject* build_
 
 int hide_process_layers_progress_message(PyObject* job)
 {
-    PyObject* progress_message = PyObject_GetAttrString(job, "_progress_message");
+    PyObject* progress_message = get_process_layers_progress_message(job);
     if (progress_message == nullptr || progress_message == Py_None)
     {
         Py_XDECREF(progress_message);
@@ -451,7 +736,7 @@ int hide_process_layers_progress_message(PyObject* job)
 
 int show_process_layers_progress_message(PyObject* job)
 {
-    PyObject* progress_message = PyObject_GetAttrString(job, "_progress_message");
+    PyObject* progress_message = get_process_layers_progress_message(job);
     if (progress_message == nullptr || progress_message == Py_None)
     {
         Py_XDECREF(progress_message);
@@ -469,7 +754,7 @@ int show_process_layers_progress_message(PyObject* job)
 
 int set_process_layers_progress(PyObject* job, double progress)
 {
-    PyObject* progress_message = PyObject_GetAttrString(job, "_progress_message");
+    PyObject* progress_message = get_process_layers_progress_message(job);
     if (progress_message == nullptr || progress_message == Py_None)
     {
         Py_XDECREF(progress_message);
@@ -487,14 +772,12 @@ int set_process_layers_progress(PyObject* job, double progress)
 
 int process_layers_abort_requested(PyObject* job, bool* abort_requested)
 {
-    PyObject* abort_object = PyObject_GetAttrString(job, "_abort_requested");
-    const int is_abort_requested = abort_object != nullptr ? PyObject_IsTrue(abort_object) : -1;
-    Py_XDECREF(abort_object);
-    if (is_abort_requested < 0)
+    ProcessLayersJobState* state = get_process_layers_job_state(job);
+    if (state == nullptr)
     {
         return -1;
     }
-    *abort_requested = is_abort_requested != 0;
+    *abort_requested = state->abort_requested;
     return 0;
 }
 

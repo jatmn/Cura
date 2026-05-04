@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import numpy
 import pytest
 import sys
@@ -7,9 +8,11 @@ import pyArcus as Arcus
 from UM.Job import Job
 
 from cura.Native import _cura_native_core
+from cura.Layer import Layer
 from cura.LayerData import LayerData
 from cura.LayerDataBuilder import LayerDataBuilder
 from cura.LayerPolygon import LayerPolygon
+import cura.Scene.ConvexHullDecorator as ConvexHullDecoratorModule
 from cura.Settings.SettingVisibilityPreset import SettingVisibilityPreset
 from plugins.CuraEngineBackend import CuraEngineBackend as CuraEngineBackendModule
 from plugins.CuraEngineBackend import ProcessSlicedLayersJob as ProcessSlicedLayersJobModule
@@ -21,6 +24,511 @@ from plugins.UM3NetworkPrinting.src.Network import ZeroConfClient as ZeroConfCli
 
 def test_cura_native_core_module_is_built_and_loaded():
     assert _cura_native_core is not None
+
+
+def test_native_convex_hull_decorator_initialize_matches_python_setup():
+    decorator = type("ConvexHullShell", (), {})()
+    decorator._init2DConvexHullCache = MagicMock()
+    decorator._onChanged = MagicMock()
+    decorator._onGlobalStackChanged = MagicMock()
+    decorator.createRecomputeConvexHullTimer = MagicMock()
+
+    build_volume = MagicMock()
+    build_volume.raftThicknessChanged.connect = MagicMock()
+    controller = MagicMock()
+    controller.toolOperationStarted.connect = MagicMock()
+    controller.toolOperationStopped.connect = MagicMock()
+    scene = MagicMock()
+    root = object()
+    scene.getRoot.return_value = root
+    controller.getScene.return_value = scene
+
+    application = MagicMock()
+    application.callLater = MagicMock()
+    application.getBuildVolume.return_value = build_volume
+    application.getController.return_value = controller
+    application.globalContainerStackChanged.connect = MagicMock()
+
+    with patch.object(ConvexHullDecoratorModule.Application, "getInstance", return_value = application), \
+            patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application):
+        _cura_native_core.convex_hull_decorator_initialize(decorator)
+
+    assert decorator._convex_hull_node is None
+    decorator._init2DConvexHullCache.assert_called_once_with()
+    assert decorator._global_stack is None
+    assert decorator._recompute_convex_hull_timer is None
+    assert decorator._timer_scheduled_to_be_created is True
+    assert decorator._raft_thickness == 0.0
+    assert decorator._build_volume is build_volume
+    assert decorator._root is root
+    application.callLater.assert_called_once_with(decorator.createRecomputeConvexHullTimer)
+    build_volume.raftThicknessChanged.connect.assert_called_once_with(decorator._onChanged)
+    application.globalContainerStackChanged.connect.assert_called_once_with(decorator._onGlobalStackChanged)
+    controller.toolOperationStarted.connect.assert_called_once_with(decorator._onChanged)
+    controller.toolOperationStopped.connect.assert_called_once_with(decorator._onChanged)
+    decorator._onGlobalStackChanged.assert_called_once_with()
+
+
+def test_native_convex_hull_decorator_create_timer_uses_qtimer_shell():
+    decorator = type("ConvexHullShell", (), {})()
+    decorator.recomputeConvexHull = MagicMock()
+
+    timeout = MagicMock()
+    timeout.connect = MagicMock()
+    timer = MagicMock()
+    timer.timeout = timeout
+
+    with patch.object(ConvexHullDecoratorModule, "QTimer", return_value = timer):
+        _cura_native_core.convex_hull_decorator_create_timer(decorator)
+
+    assert decorator._recompute_convex_hull_timer is timer
+    timer.setInterval.assert_called_once_with(200)
+    timer.setSingleShot.assert_called_once_with(True)
+    timeout.connect.assert_called_once_with(decorator.recomputeConvexHull)
+
+
+def test_native_convex_hull_decorator_set_node_updates_runtime_wiring():
+    previous_node = MagicMock()
+    previous_node.boundingBoxChanged.disconnect = MagicMock()
+    node = MagicMock()
+    node.boundingBoxChanged.connect = MagicMock()
+    per_object_stack = MagicMock()
+    per_object_stack.propertyChanged.connect = MagicMock()
+    node.callDecoration.return_value = per_object_stack
+
+    decorator = type("ConvexHullShell", (), {})()
+    decorator._node = previous_node
+    decorator._onChanged = MagicMock()
+    decorator._onSettingValueChanged = MagicMock()
+
+    def fake_set_node(shell, target_node):
+        shell._node = target_node
+
+    with patch("UM.Scene.SceneNodeDecorator.SceneNodeDecorator.setNode", side_effect = fake_set_node) as native_set_node:
+        _cura_native_core.convex_hull_decorator_set_node(decorator, node)
+
+    previous_node.boundingBoxChanged.disconnect.assert_called_once_with(decorator._onChanged)
+    native_set_node.assert_called_once_with(decorator, node)
+    node.boundingBoxChanged.connect.assert_called_once_with(decorator._onChanged)
+    per_object_stack.propertyChanged.connect.assert_called_once_with(decorator._onSettingValueChanged)
+    decorator._onChanged.assert_called_once_with()
+    assert decorator._node is node
+
+
+def test_native_convex_hull_decorator_recompute_delayed_uses_timer_or_call_later():
+    timer = MagicMock()
+    with_timer = type("ConvexHullShell", (), {})()
+    with_timer._recompute_convex_hull_timer = timer
+
+    _cura_native_core.convex_hull_decorator_recompute_delayed(with_timer)
+
+    timer.start.assert_called_once_with()
+
+    without_timer = type("ConvexHullShell", (), {})()
+    without_timer._recompute_convex_hull_timer = None
+    without_timer._timer_scheduled_to_be_created = False
+    without_timer.createRecomputeConvexHullTimer = MagicMock()
+    without_timer.recomputeConvexHullDelayed = MagicMock()
+    application = MagicMock()
+    application.callLater = MagicMock()
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application):
+        _cura_native_core.convex_hull_decorator_recompute_delayed(without_timer)
+
+    assert application.callLater.call_args_list[0].args == (without_timer.createRecomputeConvexHullTimer,)
+    assert application.callLater.call_args_list[1].args == (without_timer.recomputeConvexHullDelayed,)
+
+    class BadBool:
+        def __bool__(self):
+            raise RuntimeError("flag boom")
+
+    invalid_flag = type("ConvexHullShell", (), {})()
+    invalid_flag._recompute_convex_hull_timer = None
+    invalid_flag._timer_scheduled_to_be_created = BadBool()
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application), \
+            pytest.raises(RuntimeError, match = "flag boom"):
+        _cura_native_core.convex_hull_decorator_recompute_delayed(invalid_flag)
+
+
+def test_native_convex_hull_decorator_recompute_updates_hull_node_lifecycle():
+    old_hull_node = MagicMock()
+    new_hull_node = MagicMock()
+    printing_area = object()
+    root = object()
+    node = object()
+
+    decorator = type("ConvexHullShell", (), {})()
+    decorator._node = node
+    decorator._root = root
+    decorator._raft_thickness = 0.4
+    decorator._convex_hull_node = old_hull_node
+    decorator.getPrintingArea = MagicMock(return_value = printing_area)
+    decorator._ConvexHullDecorator__isDescendant = MagicMock(return_value = True)
+
+    with patch.object(ConvexHullDecoratorModule.ConvexHullNode, "ConvexHullNode", return_value = new_hull_node) as hull_node_type:
+        _cura_native_core.convex_hull_decorator_recompute(decorator)
+
+    old_hull_node.setParent.assert_called_once_with(None)
+    hull_node_type.assert_called_once_with(node, printing_area, 0.4, root)
+    assert decorator._convex_hull_node is new_hull_node
+
+    removed_hull_node = MagicMock()
+    removed = type("ConvexHullShell", (), {})()
+    removed._node = node
+    removed._root = root
+    removed._convex_hull_node = removed_hull_node
+    removed._ConvexHullDecorator__isDescendant = MagicMock(return_value = False)
+
+    _cura_native_core.convex_hull_decorator_recompute(removed)
+
+    removed_hull_node.setParent.assert_called_once_with(None)
+    assert removed._convex_hull_node is None
+
+
+def test_native_convex_hull_decorator_on_changed_updates_raft_and_schedules_recompute():
+    build_volume = MagicMock()
+    build_volume.getRaftThickness.return_value = 1.25
+
+    decorator = type("ConvexHullShell", (), {})()
+    decorator._build_volume = build_volume
+    def cache_side_effect():
+        assert decorator._raft_thickness == 1.25
+
+    decorator._init2DConvexHullCache = MagicMock(side_effect = cache_side_effect)
+    decorator.recomputeConvexHullDelayed = MagicMock()
+
+    _cura_native_core.convex_hull_decorator_on_changed(decorator)
+
+    assert decorator._raft_thickness == 1.25
+    decorator._init2DConvexHullCache.assert_called_once_with()
+    decorator.recomputeConvexHullDelayed.assert_called_once_with()
+
+
+def test_native_convex_hull_decorator_on_setting_value_changed_matches_python_rules():
+    decorator = type("ConvexHullShell", (), {})()
+    decorator._affected_settings = list(ConvexHullDecoratorModule.ConvexHullDecorator._affected_settings)
+    decorator._influencing_settings = set(ConvexHullDecoratorModule.ConvexHullDecorator._influencing_settings)
+    decorator._onChanged = MagicMock()
+    decorator._init2DConvexHullCache = MagicMock()
+
+    _cura_native_core.convex_hull_decorator_on_setting_value_changed(decorator, "speed", "not value")
+    decorator._onChanged.assert_not_called()
+    decorator._init2DConvexHullCache.assert_not_called()
+
+    affected_key = decorator._affected_settings[0]
+    _cura_native_core.convex_hull_decorator_on_setting_value_changed(decorator, affected_key, "value")
+    decorator._onChanged.assert_called_once_with()
+    decorator._init2DConvexHullCache.assert_not_called()
+
+    decorator._onChanged.reset_mock()
+    influencing_key = next(iter(decorator._influencing_settings))
+    _cura_native_core.convex_hull_decorator_on_setting_value_changed(decorator, influencing_key, "value")
+    decorator._init2DConvexHullCache.assert_called_once_with()
+    decorator._onChanged.assert_called_once_with()
+
+
+def test_native_convex_hull_decorator_on_global_stack_changed_rewires_active_stack_signals():
+    old_stack = MagicMock()
+    old_stack.propertyChanged.disconnect = MagicMock()
+    old_stack.containersChanged.disconnect = MagicMock()
+    new_stack = MagicMock()
+    new_stack.propertyChanged.connect = MagicMock()
+    new_stack.containersChanged.connect = MagicMock()
+    extruder_a = MagicMock()
+    extruder_a.propertyChanged.disconnect = MagicMock()
+    extruder_a.propertyChanged.connect = MagicMock()
+    extruder_b = MagicMock()
+    extruder_b.propertyChanged.disconnect = MagicMock()
+    extruder_b.propertyChanged.connect = MagicMock()
+
+    manager = MagicMock()
+    manager.getActiveExtruderStacks.return_value = [extruder_a, extruder_b]
+    application = MagicMock()
+    application.getGlobalContainerStack.return_value = new_stack
+
+    decorator = type("ConvexHullShell", (), {})()
+    decorator._global_stack = old_stack
+    decorator._onSettingValueChanged = MagicMock()
+    decorator._onChanged = MagicMock()
+
+    with patch.object(ConvexHullDecoratorModule.ExtruderManager, "getInstance", return_value = manager), \
+            patch.object(ConvexHullDecoratorModule.Application, "getInstance", return_value = application):
+        _cura_native_core.convex_hull_decorator_on_global_stack_changed(decorator)
+
+    old_stack.propertyChanged.disconnect.assert_called_once_with(decorator._onSettingValueChanged)
+    old_stack.containersChanged.disconnect.assert_called_once_with(decorator._onChanged)
+    extruder_a.propertyChanged.disconnect.assert_called_once_with(decorator._onSettingValueChanged)
+    extruder_b.propertyChanged.disconnect.assert_called_once_with(decorator._onSettingValueChanged)
+    assert decorator._global_stack is new_stack
+    new_stack.propertyChanged.connect.assert_called_once_with(decorator._onSettingValueChanged)
+    new_stack.containersChanged.connect.assert_called_once_with(decorator._onChanged)
+    extruder_a.propertyChanged.connect.assert_called_once_with(decorator._onSettingValueChanged)
+    extruder_b.propertyChanged.connect.assert_called_once_with(decorator._onSettingValueChanged)
+    decorator._onChanged.assert_called_once_with()
+
+
+def test_native_convex_hull_decorator_get_setting_property_uses_mesh_or_extruder_stack():
+    decorator = type("ConvexHullShell", (), {})()
+    decorator._global_stack = None
+    decorator._node = None
+    assert _cura_native_core.convex_hull_decorator_get_setting_property(decorator, "speed", "value") is None
+
+    per_mesh_stack = MagicMock()
+    per_mesh_stack.getProperty.return_value = 12
+    mesh_node = MagicMock()
+    mesh_node.callDecoration.return_value = per_mesh_stack
+    decorator._global_stack = MagicMock()
+    decorator._node = mesh_node
+    assert _cura_native_core.convex_hull_decorator_get_setting_property(decorator, "speed", "value") == 12
+
+    global_stack = MagicMock()
+    global_stack.getProperty.side_effect = lambda key, prop: "-1" if prop == "limit_to_extruder" else 44
+    node = MagicMock()
+    node.callDecoration.side_effect = lambda name: None if name == "getStack" else None
+    extruder_stack = MagicMock()
+    extruder_stack.getProperty.return_value = 99
+    manager = MagicMock()
+    manager.extruderIds = {"0": "stack-0"}
+    registry = MagicMock()
+    registry.findContainerStacks.return_value = [extruder_stack]
+    decorator._global_stack = global_stack
+    decorator._node = node
+
+    with patch.object(ConvexHullDecoratorModule.ExtruderManager, "getInstance", return_value = manager), \
+            patch.object(ConvexHullDecoratorModule.ContainerRegistry, "getInstance", return_value = registry):
+        assert _cura_native_core.convex_hull_decorator_get_setting_property(decorator, "speed", "value") == 99
+
+    registry.findContainerStacks.assert_called_once_with(id = "stack-0")
+    extruder_stack.getProperty.assert_called_once_with("speed", "value")
+
+    global_only_stack = MagicMock()
+    global_only_stack.getProperty.side_effect = lambda key, prop: "0" if prop == "limit_to_extruder" else 55
+    node = MagicMock()
+    node.callDecoration.return_value = None
+    decorator._global_stack = global_only_stack
+    decorator._node = node
+    assert _cura_native_core.convex_hull_decorator_get_setting_property(decorator, "speed", "value") == 55
+
+
+def test_native_convex_hull_decorator_parent_and_sequence_helpers_match_python_rules():
+    root = MagicMock()
+    root.getParent.return_value = None
+    group_parent = MagicMock()
+    group_parent.callDecoration.return_value = True
+    group_parent.getParent.return_value = root
+    node = MagicMock()
+    node.getParent.return_value = group_parent
+
+    assert _cura_native_core.convex_hull_decorator_has_group_as_parent(node) is True
+    assert _cura_native_core.convex_hull_decorator_is_descendant(root, node) is True
+    assert _cura_native_core.convex_hull_decorator_is_descendant(group_parent, None) is False
+
+    global_stack = MagicMock()
+    global_stack.getProperty.return_value = "one_at_a_time"
+    decorator = type("ConvexHullShell", (), {})()
+    decorator._node = node
+    decorator._global_stack = global_stack
+    assert _cura_native_core.convex_hull_decorator_is_singular_one_at_a_time_node(decorator) is False
+
+    non_group_parent = MagicMock()
+    non_group_parent.callDecoration.return_value = False
+    non_group_parent.getParent.return_value = root
+    free_node = MagicMock()
+    free_node.getParent.return_value = non_group_parent
+    decorator._node = free_node
+    assert _cura_native_core.convex_hull_decorator_is_singular_one_at_a_time_node(decorator) is True
+
+
+def test_native_convex_hull_decorator_cached_stack_hull_helpers_match_python_behavior():
+    polygon_result = [[1.0, 2.0], [3.0, 4.0]]
+    decorator = type("ConvexHullShell", (), {})()
+    decorator._node = object()
+    decorator._global_stack = object()
+    decorator._cached_boundary_hull = None
+    decorator._cached_head_full_hull = None
+    decorator._cached_offset_hull = None
+    decorator._raft_thickness = 0.2
+
+    with patch.object(ConvexHullDecoratorModule.ConvexHullNode, "ConvexHullNode", object()), \
+            patch.object(ConvexHullDecoratorModule, "Polygon", side_effect = lambda points: ("polygon", points)), \
+            patch.object(ConvexHullDecoratorModule.numpy, "array", side_effect = lambda points, dtype: ("array", points, dtype)), \
+            patch.object(_cura_native_core, "compute_convex_hull_2d_for_node_from_stack", return_value = polygon_result), \
+            patch.object(_cura_native_core, "convex_hull_decorator_is_singular_one_at_a_time_node", return_value = True):
+        adhesion = _cura_native_core.convex_hull_decorator_get_adhesion_area(decorator)
+        head_full = _cura_native_core.convex_hull_decorator_get_head_full(decorator)
+        offset = _cura_native_core.convex_hull_decorator_compute_2d(decorator)
+
+    assert adhesion == decorator._cached_boundary_hull
+    assert head_full == decorator._cached_head_full_hull
+    assert offset == decorator._cached_offset_hull
+
+    with patch.object(_cura_native_core, "compute_convex_hull_2d_for_node_from_stack", side_effect = AssertionError("should use cache")), \
+            patch.object(_cura_native_core, "convex_hull_decorator_is_singular_one_at_a_time_node", return_value = True):
+        assert _cura_native_core.convex_hull_decorator_get_adhesion_area(decorator) == adhesion
+        assert _cura_native_core.convex_hull_decorator_get_head_full(decorator) == head_full
+        assert _cura_native_core.convex_hull_decorator_compute_2d(decorator) == offset
+
+
+def test_native_convex_hull_decorator_stack_hull_helpers_handle_empty_and_guard_paths():
+    decorator = type("ConvexHullShell", (), {})()
+    decorator._node = None
+    decorator._global_stack = object()
+    decorator._cached_boundary_hull = None
+    decorator._cached_head_full_hull = None
+    decorator._cached_offset_hull = None
+    decorator._raft_thickness = 0.2
+    assert _cura_native_core.convex_hull_decorator_get_adhesion_area(decorator) is None
+    assert _cura_native_core.convex_hull_decorator_get_head_full(decorator) is None
+    assert _cura_native_core.convex_hull_decorator_compute_2d(decorator) is None
+
+    decorator._node = object()
+    decorator._global_stack = None
+    assert _cura_native_core.convex_hull_decorator_get_adhesion_area(decorator) is None
+    assert _cura_native_core.convex_hull_decorator_get_head_full(decorator) is None
+    assert _cura_native_core.convex_hull_decorator_compute_2d(decorator) is None
+
+    decorator._global_stack = object()
+    with patch.object(ConvexHullDecoratorModule.ConvexHullNode, "ConvexHullNode", object()), \
+            patch.object(ConvexHullDecoratorModule, "Polygon", side_effect = lambda points: ("polygon", points)), \
+            patch.object(_cura_native_core, "compute_convex_hull_2d_for_node_from_stack", return_value = []), \
+            patch.object(_cura_native_core, "convex_hull_decorator_is_singular_one_at_a_time_node", return_value = True):
+        assert _cura_native_core.convex_hull_decorator_get_head_full(decorator) is None
+        assert _cura_native_core.convex_hull_decorator_get_adhesion_area(decorator) == ("polygon", [])
+        assert _cura_native_core.convex_hull_decorator_compute_2d(decorator) == ("polygon", [])
+
+    with patch.object(_cura_native_core, "convex_hull_decorator_is_singular_one_at_a_time_node", return_value = False):
+        assert _cura_native_core.convex_hull_decorator_get_head_full(decorator) is None
+
+
+def test_native_convex_hull_decorator_high_level_hull_getters_match_python_rules():
+    node = MagicMock()
+    node.callDecoration.return_value = False
+    decorator = type("ConvexHullShell", (), {})()
+    decorator._node = node
+    decorator.getConvexHullHeadFull = MagicMock(return_value = "head_full")
+    decorator._compute2DConvexHull = MagicMock(return_value = "offset")
+    decorator._compute2DConvexHeadMin = MagicMock(return_value = "head_min")
+    decorator._add2DAdhesionMargin = MagicMock(return_value = "head_with_margin")
+    decorator._isSingularOneAtATimeNode = MagicMock(return_value = False)
+
+    assert _cura_native_core.convex_hull_decorator_get_convex_hull(decorator) == "offset"
+    assert _cura_native_core.convex_hull_decorator_get_convex_hull_head(decorator) is None
+    assert _cura_native_core.convex_hull_decorator_get_convex_hull_boundary(decorator) is None
+
+    decorator._isSingularOneAtATimeNode.return_value = True
+    assert _cura_native_core.convex_hull_decorator_get_convex_hull(decorator) == "head_full"
+    assert _cura_native_core.convex_hull_decorator_get_convex_hull_head(decorator) == "head_with_margin"
+    assert _cura_native_core.convex_hull_decorator_get_convex_hull_boundary(decorator) == "offset"
+
+    decorator._node = None
+    assert _cura_native_core.convex_hull_decorator_get_convex_hull(decorator) is None
+    assert _cura_native_core.convex_hull_decorator_get_convex_hull_head(decorator) is None
+    assert _cura_native_core.convex_hull_decorator_get_convex_hull_boundary(decorator) is None
+
+    decorator._node = MagicMock()
+    decorator._node.callDecoration.return_value = True
+    assert _cura_native_core.convex_hull_decorator_get_convex_hull(decorator) is None
+    assert _cura_native_core.convex_hull_decorator_get_convex_hull_head(decorator) is None
+    assert _cura_native_core.convex_hull_decorator_get_convex_hull_boundary(decorator) is None
+
+
+def test_native_convex_hull_decorator_printing_and_head_helpers_match_python_rules():
+    decorator = type("ConvexHullShell", (), {})()
+    decorator._isSingularOneAtATimeNode = MagicMock(return_value = True)
+    decorator.getAdhesionArea = MagicMock(return_value = "adhesion")
+    decorator.getConvexHull = MagicMock(return_value = "convex")
+    assert _cura_native_core.convex_hull_decorator_get_printing_area(decorator) == "adhesion"
+
+    decorator._isSingularOneAtATimeNode.return_value = False
+    assert _cura_native_core.convex_hull_decorator_get_printing_area(decorator) == "convex"
+
+    build_polygon = MagicMock()
+    build_polygon.translate.return_value = "translated"
+    global_stack = MagicMock()
+    global_stack.getHeadAndFansCoordinates.return_value = [[1.0, 2.0], [3.0, 4.0]]
+    decorator = type("ConvexHullShell", (), {})()
+    decorator._global_stack = global_stack
+    decorator._getSettingProperty = MagicMock(side_effect = [1.5, 2.5])
+
+    with patch.object(ConvexHullDecoratorModule, "Polygon", return_value = build_polygon), \
+            patch.object(ConvexHullDecoratorModule.numpy, "array", return_value = "points"):
+        assert _cura_native_core.convex_hull_decorator_get_head_and_fans(decorator) == "translated"
+
+    build_polygon.translate.assert_called_once_with(-1.5, -2.5)
+
+    empty_polygon = MagicMock()
+    decorator = type("ConvexHullShell", (), {})()
+    decorator._global_stack = None
+    with patch.object(ConvexHullDecoratorModule, "Polygon", return_value = empty_polygon):
+        assert _cura_native_core.convex_hull_decorator_get_head_and_fans(decorator) is empty_polygon
+
+    mirrored_once = MagicMock()
+    mirrored = MagicMock()
+    first_head = MagicMock()
+    second_head = MagicMock()
+    first_head.mirror.return_value = mirrored_once
+    mirrored_once.mirror.return_value = mirrored
+    second_head.intersectionConvexHulls.return_value = "intersection"
+    convex_hull = MagicMock()
+    convex_hull.getMinkowskiHull.return_value = "minkowski"
+    decorator = type("ConvexHullShell", (), {})()
+    decorator._getHeadAndFans = MagicMock(side_effect = [first_head, second_head])
+    decorator._compute2DConvexHull = MagicMock(return_value = convex_hull)
+    assert _cura_native_core.convex_hull_decorator_compute_head_min(decorator) == "minkowski"
+    convex_hull.getMinkowskiHull.assert_called_once_with("intersection")
+
+    decorator._getHeadAndFans = MagicMock(return_value = first_head)
+    decorator._compute2DConvexHull = MagicMock(return_value = None)
+    assert _cura_native_core.convex_hull_decorator_compute_head_min(decorator) is None
+
+
+def test_native_convex_hull_decorator_remaining_helpers_match_python_rules():
+    hull_with_margin = MagicMock()
+    hull_with_margin.getMinkowskiHull.return_value = "head_full"
+    decorator = type("ConvexHullShell", (), {})()
+    decorator._compute2DConvexHull = MagicMock(return_value = "convex")
+    decorator._add2DAdhesionMargin = MagicMock(return_value = hull_with_margin)
+    decorator._getHeadAndFans = MagicMock(return_value = "fans")
+
+    assert _cura_native_core.convex_hull_decorator_compute_head_full(decorator) == "head_full"
+    decorator._add2DAdhesionMargin.assert_called_once_with("convex")
+    hull_with_margin.getMinkowskiHull.assert_called_once_with("fans")
+
+    decorator._add2DAdhesionMargin = MagicMock(return_value = None)
+    assert _cura_native_core.convex_hull_decorator_compute_head_full(decorator) is None
+
+    empty_polygon = MagicMock()
+    decorator = type("ConvexHullShell", (), {})()
+    decorator._global_stack = None
+    with patch.object(ConvexHullDecoratorModule, "Polygon", return_value = empty_polygon):
+        assert _cura_native_core.convex_hull_decorator_add_adhesion_margin(decorator, MagicMock()) is empty_polygon
+
+    poly = MagicMock()
+    poly.getPoints.return_value = None
+    decorator = type("ConvexHullShell", (), {})()
+    decorator._global_stack = object()
+    assert _cura_native_core.convex_hull_decorator_add_adhesion_margin(decorator, poly) is poly
+
+    poly.getPoints.return_value = []
+    assert _cura_native_core.convex_hull_decorator_add_adhesion_margin(decorator, poly) is poly
+
+    points = numpy.array([[0.0, 0.0], [2.0, 0.0], [0.0, 2.0]], dtype = numpy.float32)
+    poly = MagicMock()
+    poly.getPoints.return_value = points
+    global_stack = MagicMock()
+    global_stack.getProperty.side_effect = lambda key, prop: {
+        ("adhesion_type", "value"): "skirt",
+    }.get((key, prop), 0.0)
+    decorator = type("ConvexHullShell", (), {})()
+    decorator._global_stack = global_stack
+    decorator._getSettingProperty = MagicMock(return_value = 0.0)
+
+    with patch.object(ConvexHullDecoratorModule, "Polygon", return_value = "expanded"):
+        assert _cura_native_core.convex_hull_decorator_add_adhesion_margin(decorator, poly) == "expanded"
+
+    marker = object()
+    assert _cura_native_core.convex_hull_decorator_offset_hull(object(), marker) is marker
 
 
 def test_native_mesh_metadata_core_reports_geometry_bounds():
@@ -3370,6 +3878,50 @@ def test_native_run_start_slice_job_returns_cleanly_when_cancelled_during_machin
     assert job._result is None
 
 
+def test_native_start_slice_job_helpers_manage_wrapper_state():
+    scene = object()
+    slice_message = object()
+    application = MagicMock()
+    application.getController.return_value.getScene.return_value = scene
+
+    with patch("plugins.CuraEngineBackend.StartSliceJob.Job.__init__", return_value = None), \
+            patch("plugins.CuraEngineBackend.StartSliceJob.Job.cancel") as native_cancel, \
+            patch("plugins.CuraEngineBackend.StartSliceJob.CuraApplication.getInstance", return_value = application):
+        job = StartSliceJob(slice_message)
+        assert job.getSliceMessage() is slice_message
+        assert job.getAssociatedDisabledExtruders() == []
+        assert job.getBuildPlate() is None
+
+        job.setBuildPlate(6)
+        assert job.getBuildPlate() == 6
+
+        job.cancel()
+        native_cancel.assert_called_once_with()
+        assert job.isCancelled() is True
+
+        job.setIsCancelled(False)
+        assert job.isCancelled() is False
+
+
+def test_native_start_slice_job_run_profiles_native_entry():
+    observed = []
+
+    @contextmanager
+    def fake_measure(name, **kwargs):
+        observed.append((name, kwargs))
+        yield
+
+    job = type("StartSliceJobShell", (), {})()
+    job.getBuildPlate = MagicMock(return_value = 3)
+
+    with patch("cura.PerformanceProfiler.measure", side_effect = fake_measure), \
+            patch.object(_cura_native_core, "run_start_slice_job", return_value = None) as native_run:
+        _cura_native_core.start_slice_job_run(job)
+
+    assert observed == [("slicing_prep.start_slice_job.run", {"build_plate": 3})]
+    native_run.assert_called_once_with(job)
+
+
 def test_native_start_slice_completion_ignores_cancelled_jobs():
     class FakeSignal:
         def __init__(self):
@@ -3908,6 +4460,98 @@ def test_native_backend_active_view_change_starts_layer_job_natively():
     backend._process_layers_job.finished.connect.assert_called_once_with(backend._onProcessLayersFinished)
 
 
+def test_native_backend_small_control_handlers_update_runtime_state():
+    class FakeMessage:
+        def __init__(self):
+            self.hide = MagicMock()
+
+    backend = type("BackendShell", (), {})()
+    backend.markSliceAll = MagicMock()
+    backend.slice = MagicMock()
+    backend.needsSlicing = MagicMock()
+    backend._onChanged = MagicMock()
+    backend._use_timer = True
+    backend._change_timer = MagicMock()
+    backend._unused_extruders = [1, 3]
+    backend._required_extruders = [2]
+
+    message = FakeMessage()
+    application = MagicMock()
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application):
+        _cura_native_core.backend_force_slice(backend)
+        _cura_native_core.backend_on_setting_changed(backend, object(), "value")
+        _cura_native_core.backend_on_setting_changed(backend, object(), "validationState")
+        _cura_native_core.backend_on_message_action_triggered(backend, message, "disable_extruders")
+        _cura_native_core.backend_on_message_action_triggered(backend, message, "enable_extruders")
+
+    backend.markSliceAll.assert_called_once_with()
+    backend.slice.assert_called_once_with()
+    backend.needsSlicing.assert_called_once_with()
+    backend._onChanged.assert_called_once_with()
+    backend._change_timer.stop.assert_called_once_with()
+    assert message.hide.call_count == 2
+    machine_manager = application.getMachineManager.return_value
+    assert machine_manager.setExtruderEnabled.call_args_list[0].args == (1, False)
+    assert machine_manager.setExtruderEnabled.call_args_list[1].args == (3, False)
+    assert machine_manager.setExtruderEnabled.call_args_list[2].args == (2, True)
+
+
+def test_native_backend_snapshot_helpers_manage_runtime_state():
+    backend = type("BackendShell", (), {"_snapshot": "stale"})()
+    snapshot = object()
+    application = type("App", (), {"isVisible": True})()
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application), \
+            patch("cura.Snapshot.Snapshot.snapshot", return_value = snapshot) as snapshot_call, \
+            patch("UM.Logger.Logger.log") as logger_log:
+        _cura_native_core.backend_create_snapshot(backend)
+        result = _cura_native_core.backend_get_latest_snapshot(backend)
+
+    assert result is snapshot
+    snapshot_call.assert_called_once_with(300, 300)
+    logger_log.assert_called_once_with("i", "Creating thumbnail image (just before slice)...")
+
+
+def test_native_backend_create_snapshot_skips_when_renderer_is_hidden():
+    backend = type("BackendShell", (), {"_snapshot": "stale"})()
+    application = type("App", (), {"isVisible": False})()
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application), \
+            patch("cura.Snapshot.Snapshot.snapshot") as snapshot_call, \
+            patch("UM.Logger.Logger.log") as logger_log:
+        _cura_native_core.backend_create_snapshot(backend)
+
+    assert backend._snapshot is None
+    snapshot_call.assert_not_called()
+    logger_log.assert_called_once_with("w", "Can't create snapshot when renderer not initialized.")
+
+
+def test_native_backend_create_snapshot_logs_and_recovers_from_snapshot_errors():
+    backend = type("BackendShell", (), {"_snapshot": "stale"})()
+    application = type("App", (), {"isVisible": True})()
+
+    with patch("cura.CuraApplication.CuraApplication.getInstance", return_value = application), \
+            patch("cura.Snapshot.Snapshot.snapshot", side_effect = RuntimeError("boom")) as snapshot_call, \
+            patch("UM.Logger.Logger.log") as logger_log:
+        _cura_native_core.backend_create_snapshot(backend)
+
+    assert backend._snapshot is None
+    snapshot_call.assert_called_once_with(300, 300)
+    assert logger_log.call_args_list[0].args == ("i", "Creating thumbnail image (just before slice)...")
+    assert ("w", "Exception: Failed to create snapshot image") in [call.args for call in logger_log.call_args_list]
+
+
+def test_native_backend_report_error_opens_issue_tracker_url():
+    backend = type("BackendShell", (), {})()
+
+    with patch("PyQt6.QtGui.QDesktopServices.openUrl") as open_url:
+        _cura_native_core.backend_report_error(backend, "message", "action")
+
+    open_url.assert_called_once()
+    assert open_url.call_args.args[0].toString() == "https://github.com/Ultimaker/Cura/issues/new/choose"
+
+
 def test_native_backend_slicing_finished_replaces_tokens_and_starts_layer_job():
     class Iterator:
         def __init__(self, root):
@@ -4100,6 +4744,38 @@ def test_native_backend_process_layers_finished_clears_cache_and_invokes_slice()
     backend._invokeSlice.assert_called_once_with()
 
 
+def test_native_backend_layer_message_handlers_update_state():
+    class FakeSignal:
+        def __init__(self):
+            self.emit = MagicMock()
+
+    class FakeMessage:
+        def __init__(self, amount = None):
+            self.amount = amount
+
+    backend = type("BackendShell", (), {})()
+    backend._stored_layer_data = []
+    backend._stored_optimized_layer_data = {}
+    backend._start_slice_job_build_plate = 3
+    backend.processingProgress = FakeSignal()
+    backend.setState = MagicMock()
+
+    layer_message = FakeMessage()
+    optimized_message = FakeMessage()
+    progress_message = FakeMessage(0.25)
+
+    _cura_native_core.backend_store_layer_message(backend, layer_message)
+    _cura_native_core.backend_store_optimized_layer_message(backend, optimized_message)
+    _cura_native_core.backend_handle_progress_message(backend, progress_message)
+
+    from UM.Backend.Backend import BackendState
+
+    assert backend._stored_layer_data == [layer_message]
+    assert backend._stored_optimized_layer_data == {3: [optimized_message]}
+    backend.processingProgress.emit.assert_called_once_with(0.25)
+    backend.setState.assert_called_once_with(BackendState.Processing)
+
+
 def test_native_process_sliced_layers_job_builds_preview_data_in_native_code():
     class FakeProgressMessage:
         def __init__(self):
@@ -4131,6 +4807,9 @@ def test_native_process_sliced_layers_job_builds_preview_data_in_native_code():
 
         def getActiveView(self):
             return self._view
+
+        def getScene(self):
+            return object()
 
     class FakeBuildVolume:
         pass
@@ -4319,10 +4998,13 @@ def test_native_process_sliced_layers_job_builds_preview_data_in_native_code():
     application = FakeApplication(controller, build_volume)
     job = type("JobShell", (), {})()
     job._layers = [FakeLayerMessage()]
-    job._progress_message = FakeProgressMessage()
-    job._abort_requested = False
-    job._build_plate_number = 0
     job._onActiveViewChanged = MagicMock()
+    progress_message = FakeProgressMessage()
+    with patch("plugins.CuraEngineBackend.ProcessSlicedLayersJob.Application.getInstance", return_value = application), \
+            patch("plugins.CuraEngineBackend.ProcessSlicedLayersJob.Message", return_value = progress_message), \
+            patch.object(ProcessSlicedLayersJobModule.catalog, "i18nc", return_value = "Processing Layers"):
+        _cura_native_core.process_sliced_layers_job_initialize(job, job._layers)
+    _cura_native_core.process_sliced_layers_job_set_build_plate(job, 0)
 
     with patch("UM.Application.Application.getInstance", return_value = application), \
             patch("UM.Mesh.MeshData.MeshData", FakeMeshData), \
@@ -4342,9 +5024,9 @@ def test_native_process_sliced_layers_job_builds_preview_data_in_native_code():
     view.resetLayerData.assert_called_once_with()
     controller.activeViewChanged.connect.assert_called_once_with(job._onActiveViewChanged)
     assert job._layers is None
-    assert job._progress_message.getProgress() == 100
-    job._progress_message.show.assert_called_once_with()
-    job._progress_message.hide.assert_called_once_with()
+    assert progress_message.getProgress() == 100
+    progress_message.show.assert_called_once_with()
+    progress_message.hide.assert_called_once_with()
     assert isinstance(FakeNode.last_instance.parent, FakeBuildVolume)
     assert isinstance(FakeNode.last_instance.position, FakeVector)
     assert FakeNode.last_instance.position.x == -100.0
@@ -4393,21 +5075,85 @@ def test_native_process_sliced_layers_job_active_view_handler_is_native():
 
     running_job = type("JobShell", (), {})()
     running_job.isRunning = MagicMock(return_value = True)
-    running_job._progress_message = FakeMessage(50)
+    running_progress = FakeMessage(50)
+    running_application = MagicMock()
+    running_application.getController.return_value.getScene.return_value = object()
+    with patch("plugins.CuraEngineBackend.ProcessSlicedLayersJob.Application.getInstance", return_value = running_application), \
+            patch("plugins.CuraEngineBackend.ProcessSlicedLayersJob.Message", return_value = running_progress), \
+            patch.object(ProcessSlicedLayersJobModule.catalog, "i18nc", return_value = "Processing Layers"):
+        _cura_native_core.process_sliced_layers_job_initialize(running_job, [])
 
     with patch("UM.Application.Application.getInstance", return_value = FakeApplication(FakeController(FakeView("SimulationView")))):
         _cura_native_core.process_sliced_layers_job_on_active_view_changed(running_job)
 
-    running_job._progress_message.show.assert_called_once_with()
+    running_progress.show.assert_called_once_with()
 
     hidden_job = type("JobShell", (), {})()
     hidden_job.isRunning = MagicMock(return_value = True)
-    hidden_job._progress_message = FakeMessage(10)
+    hidden_progress = FakeMessage(10)
+    hidden_application = MagicMock()
+    hidden_application.getController.return_value.getScene.return_value = object()
+    with patch("plugins.CuraEngineBackend.ProcessSlicedLayersJob.Application.getInstance", return_value = hidden_application), \
+            patch("plugins.CuraEngineBackend.ProcessSlicedLayersJob.Message", return_value = hidden_progress), \
+            patch.object(ProcessSlicedLayersJobModule.catalog, "i18nc", return_value = "Processing Layers"):
+        _cura_native_core.process_sliced_layers_job_initialize(hidden_job, [])
 
     with patch("UM.Application.Application.getInstance", return_value = FakeApplication(FakeController(FakeView("SolidView")))):
         _cura_native_core.process_sliced_layers_job_on_active_view_changed(hidden_job)
 
-    hidden_job._progress_message.hide.assert_called_once_with()
+    hidden_progress.hide.assert_called_once_with()
+
+
+def test_native_process_sliced_layers_job_state_helpers_round_trip():
+    class FakeProgressMessage:
+        def __init__(self):
+            self._progress = 0
+
+        def setProgress(self, value):
+            self._progress = value
+
+        def getProgress(self):
+            return self._progress
+
+    job = type("JobShell", (), {})()
+    scene = object()
+    layers = [object()]
+    progress_message = FakeProgressMessage()
+
+    application = MagicMock()
+    application.getController.return_value.getScene.return_value = scene
+    with patch("plugins.CuraEngineBackend.ProcessSlicedLayersJob.Application.getInstance", return_value = application), \
+            patch("plugins.CuraEngineBackend.ProcessSlicedLayersJob.Message", return_value = progress_message), \
+            patch.object(ProcessSlicedLayersJobModule.catalog, "i18nc", return_value = "Processing Layers"):
+        _cura_native_core.process_sliced_layers_job_initialize(job, layers)
+
+    assert job._layers is layers
+    assert job._scene is scene
+    assert _cura_native_core.process_sliced_layers_job_get_build_plate(job) is None
+
+    _cura_native_core.process_sliced_layers_job_set_build_plate(job, 7)
+    assert _cura_native_core.process_sliced_layers_job_get_build_plate(job) == 7
+
+    _cura_native_core.process_sliced_layers_job_abort(job)
+
+
+def test_native_process_sliced_layers_job_run_profiles_native_entry():
+    observed = []
+
+    @contextmanager
+    def fake_measure(name, **kwargs):
+        observed.append((name, kwargs))
+        yield
+
+    job = type("ProcessSlicedLayersJobShell", (), {})()
+    job.getBuildPlate = MagicMock(return_value = 9)
+
+    with patch("cura.PerformanceProfiler.measure", side_effect = fake_measure), \
+            patch.object(_cura_native_core, "run_process_sliced_layers_job", return_value = None) as native_run:
+        _cura_native_core.process_sliced_layers_job_run(job)
+
+    assert observed == [("preview.process_sliced_layers_job", {"build_plate": 9})]
+    native_run.assert_called_once_with(job)
 
 
 def test_native_layer_data_builder_helpers_manage_layer_shell_state():
@@ -4428,6 +5174,42 @@ def test_native_layer_data_builder_helpers_manage_layer_shell_state():
 
     assert first_layer.height == 1.25
     assert first_layer.thickness == 0.4
+
+
+def test_native_layer_and_builder_initializers_manage_preview_shell_state():
+    layer = Layer(4)
+
+    assert layer._id == 4
+    assert layer.height == 0.0
+    assert layer.thickness == 0.0
+    assert layer.polygons == []
+    assert layer.elementCount == 0
+
+    with patch("cura.LayerDataBuilder.MeshBuilder.__init__", return_value = None):
+        builder = LayerDataBuilder()
+
+    assert builder.getLayers() == {}
+    assert builder.getElementCounts() == {}
+
+
+def test_native_layer_data_builder_profiled_build_reports_layer_count():
+    observed = []
+
+    @contextmanager
+    def fake_measure(name, **kwargs):
+        observed.append((name, kwargs))
+        yield
+
+    builder = type("LayerDataBuilderShell", (), {"_layers": {0: object(), 1: object()}})()
+    material_color_map = numpy.array([[0.1, 0.2, 0.3, 1.0]], dtype = numpy.float32)
+
+    with patch("cura.PerformanceProfiler.measure", side_effect = fake_measure), \
+            patch.object(_cura_native_core, "build_layer_data", return_value = {"layer_data": True}) as native_build:
+        result = _cura_native_core.layer_data_builder_profiled_build(builder, material_color_map, 0.5)
+
+    assert result == {"layer_data": True}
+    assert observed == [("preview.layer_data_builder.build", {"layer_count": 2})]
+    native_build.assert_called_once_with(builder, material_color_map, 0.5)
 
 
 def test_native_layer_data_accessors_manage_preview_storage():
@@ -4661,6 +5443,53 @@ def test_native_layer_polygon_helpers_and_preview_mesh_builds_in_native_code():
     assert numpy.allclose(FakeMeshData.last_kwargs["colors"][0], [0.9, 0.1, 0.2, 1.0])
 
 
+def test_native_layer_mesh_entry_helpers_delegate_to_preview_builder_logic():
+    class FakeMeshData:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    class FakePolygon:
+        def __init__(self):
+            self.types = numpy.array([[3], [8]], dtype = numpy.int32)
+            self.data = numpy.array(
+                [
+                    [0.0, 0.2, 0.0],
+                    [1.0, 0.2, 0.0],
+                    [2.0, 0.2, 0.0],
+                ],
+                dtype = numpy.float32,
+            )
+            self.lineWidths = numpy.array([[0.4], [0.1]], dtype = numpy.float32)
+            self._jump_mask = numpy.array([[False], [True]], dtype = numpy.bool_)
+            self._color_map = numpy.array([[0.0, 0.0, 0.0, 1.0]] * 15, dtype = numpy.float32)
+            self._color_map[3] = [0.2, 0.4, 0.6, 1.0]
+            self._color_map[8] = [0.9, 0.1, 0.2, 1.0]
+            self._is_infill_or_skin_type_map = numpy.array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], dtype = numpy.bool_)
+            self._vertex_begin = 0
+            self._vertex_end = 0
+            self._index_begin = 0
+            self._index_end = 0
+
+        @property
+        def jumpMask(self):
+            return self._jump_mask
+
+        @property
+        def meshLineCount(self):
+            return 1
+
+        @property
+        def jumpCount(self):
+            return 1
+
+    layer = type("LayerShell", (), {"polygons": [FakePolygon()]})()
+
+    with patch("UM.Mesh.MeshData.MeshData", FakeMeshData):
+        assert isinstance(_cura_native_core.layer_create_mesh(layer), FakeMeshData)
+        assert isinstance(_cura_native_core.layer_create_jumps(layer), FakeMeshData)
+        assert isinstance(_cura_native_core.layer_create_mesh_or_jumps_compat(layer, True), FakeMeshData)
+
+
 def test_native_layer_polygon_initialize_owns_preview_state_derivation(monkeypatch):
     color_map = numpy.array(
         [[float(index), float(index) + 0.1, float(index) + 0.2, 1.0] for index in range(15)],
@@ -4714,6 +5543,67 @@ def test_native_layer_polygon_initialize_owns_preview_state_derivation(monkeypat
     assert polygon._index_end == 0
     assert polygon.lineMeshVertexCount() == 0
     assert polygon.lineMeshElementCount() == 0
+
+
+def test_native_layer_polygon_get_color_map_builds_and_caches_theme_palette():
+    color_names = [
+        "layerview_none",
+        "layerview_inset_0",
+        "layerview_inset_x",
+        "layerview_skin",
+        "layerview_support",
+        "layerview_skirt",
+        "layerview_infill",
+        "layerview_support_infill",
+        "layerview_move_combing",
+        "layerview_move_retraction",
+        "layerview_support_interface",
+        "layerview_prime_tower",
+        "layerview_move_while_retracting",
+        "layerview_move_while_unretracting",
+        "layerview_move_retraction",
+    ]
+
+    class FakeColor:
+        def __init__(self, rgba):
+            self._rgba = rgba
+
+        def getRgbF(self):
+            return self._rgba
+
+    class FakeTheme:
+        def __init__(self):
+            self.calls = []
+
+        def getColor(self, name):
+            self.calls.append(name)
+            index = len(self.calls) - 1
+            return FakeColor((index / 10.0, index / 10.0 + 0.1, index / 10.0 + 0.2, 1.0))
+
+    class FakeApplication:
+        def __init__(self, theme):
+            self._theme = theme
+
+        def getTheme(self):
+            return self._theme
+
+    old_color_map = getattr(LayerPolygon, "_LayerPolygon__color_map", None)
+    LayerPolygon._LayerPolygon__color_map = None
+    theme = FakeTheme()
+
+    try:
+        with patch("UM.Qt.QtApplication.QtApplication.getInstance", return_value = FakeApplication(theme)):
+            color_map = LayerPolygon.getColorMap()
+            cached_color_map = LayerPolygon.getColorMap()
+    finally:
+        LayerPolygon._LayerPolygon__color_map = old_color_map
+
+    assert cached_color_map is color_map
+    assert theme.calls == color_names
+    assert color_map.dtype == numpy.float32
+    assert color_map.shape == (15, 4)
+    assert numpy.allclose(color_map[0], [0.0, 0.1, 0.2, 1.0])
+    assert numpy.allclose(color_map[14], [1.4, 1.5, 1.6, 1.0])
 
 
 def test_native_layer_line_mesh_counters_sum_polygon_cache_ranges():

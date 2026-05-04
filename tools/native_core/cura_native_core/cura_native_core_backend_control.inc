@@ -604,6 +604,109 @@ PyObject* backend_mark_slice_all(PyObject*, PyObject* args)
     Py_RETURN_NONE;
 }
 
+PyObject* backend_store_layer_message(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    PyObject* message = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:backend_store_layer_message", &backend, &message))
+    {
+        return nullptr;
+    }
+
+    PyObject* stored_layer_data = PyObject_GetAttrString(backend, "_stored_layer_data");
+    if (stored_layer_data == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* append_result = PyObject_CallMethod(stored_layer_data, "append", "O", message);
+    Py_DECREF(stored_layer_data);
+    if (append_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(append_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_store_optimized_layer_message(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    PyObject* message = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:backend_store_optimized_layer_message", &backend, &message))
+    {
+        return nullptr;
+    }
+
+    PyObject* build_plate = PyObject_GetAttrString(backend, "_start_slice_job_build_plate");
+    if (build_plate == nullptr)
+    {
+        return nullptr;
+    }
+    if (build_plate == Py_None)
+    {
+        Py_DECREF(build_plate);
+        Py_RETURN_NONE;
+    }
+
+    PyObject* stored_optimized_layer_data = PyObject_GetAttrString(backend, "_stored_optimized_layer_data");
+    if (stored_optimized_layer_data == nullptr)
+    {
+        Py_DECREF(build_plate);
+        return nullptr;
+    }
+
+    PyObject* layers = PyObject_GetItem(stored_optimized_layer_data, build_plate);
+    if (layers == nullptr)
+    {
+        PyErr_Clear();
+        layers = PyList_New(0);
+        if (layers == nullptr || PyObject_SetItem(stored_optimized_layer_data, build_plate, layers) != 0)
+        {
+            Py_XDECREF(layers);
+            Py_DECREF(stored_optimized_layer_data);
+            Py_DECREF(build_plate);
+            return nullptr;
+        }
+    }
+
+    PyObject* append_result = PyObject_CallMethod(layers, "append", "O", message);
+    Py_DECREF(layers);
+    Py_DECREF(stored_optimized_layer_data);
+    Py_DECREF(build_plate);
+    if (append_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(append_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_handle_progress_message(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    PyObject* message = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:backend_handle_progress_message", &backend, &message))
+    {
+        return nullptr;
+    }
+
+    PyObject* amount = PyObject_GetAttrString(message, "amount");
+    PyObject* processing_progress = PyObject_GetAttrString(backend, "processingProgress");
+    PyObject* emit_result = (amount != nullptr && processing_progress != nullptr) ? PyObject_CallMethod(processing_progress, "emit", "O", amount) : nullptr;
+    Py_XDECREF(amount);
+    Py_XDECREF(processing_progress);
+    if (emit_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(emit_result);
+    if (set_backend_state(backend, "Processing") != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
 PyObject* determine_backend_auto_slicing(PyObject*, PyObject* args)
 {
     PyObject* backend = nullptr;
@@ -662,6 +765,239 @@ PyObject* backend_on_changed(PyObject*, PyObject* args)
     {
         return nullptr;
     }
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_force_slice(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_force_slice", &backend))
+    {
+        return nullptr;
+    }
+
+    PyObject* mark_result = PyObject_CallMethod(backend, "markSliceAll", nullptr);
+    PyObject* slice_result = mark_result != nullptr ? PyObject_CallMethod(backend, "slice", nullptr) : nullptr;
+    Py_XDECREF(mark_result);
+    if (slice_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(slice_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_create_snapshot(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_create_snapshot", &backend))
+    {
+        return nullptr;
+    }
+
+    if (PyObject_SetAttrString(backend, "_snapshot", Py_None) != 0)
+    {
+        return nullptr;
+    }
+
+    PyObject* application_type = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* application = application_type != nullptr ? PyObject_CallMethod(application_type, "getInstance", nullptr) : nullptr;
+    Py_XDECREF(application_type);
+    if (application == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* is_visible = PyObject_GetAttrString(application, "isVisible");
+    Py_DECREF(application);
+    const int visible = is_visible != nullptr ? PyObject_IsTrue(is_visible) : -1;
+    Py_XDECREF(is_visible);
+    if (visible < 0)
+    {
+        return nullptr;
+    }
+    if (!visible)
+    {
+        if (call_logger_log("w", "Can't create snapshot when renderer not initialized.") != 0)
+        {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+
+    if (call_logger_log("i", "Creating thumbnail image (just before slice)...") != 0)
+    {
+        return nullptr;
+    }
+
+    PyObject* snapshot_type = import_attr("cura.Snapshot", "Snapshot");
+    PyObject* snapshot = snapshot_type != nullptr ? PyObject_CallMethod(snapshot_type, "snapshot", "ii", 300, 300) : nullptr;
+    Py_XDECREF(snapshot_type);
+    if (snapshot == nullptr)
+    {
+        if (call_logger_log_exception("w", "Failed to create snapshot image") != 0)
+        {
+            return nullptr;
+        }
+        PyErr_Clear();
+        Py_RETURN_NONE;
+    }
+
+    if (PyObject_SetAttrString(backend, "_snapshot", snapshot) != 0)
+    {
+        Py_DECREF(snapshot);
+        return nullptr;
+    }
+    Py_DECREF(snapshot);
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_get_latest_snapshot(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_get_latest_snapshot", &backend))
+    {
+        return nullptr;
+    }
+    return PyObject_GetAttrString(backend, "_snapshot");
+}
+
+PyObject* backend_report_error(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    PyObject* message_id = nullptr;
+    PyObject* action_id = nullptr;
+    if (!PyArg_ParseTuple(args, "OOO:backend_report_error", &backend, &message_id, &action_id))
+    {
+        return nullptr;
+    }
+
+    PyObject* url_type = import_attr("PyQt6.QtCore", "QUrl");
+    PyObject* url = url_type != nullptr ? PyObject_CallFunction(url_type, "s", "https://github.com/Ultimaker/Cura/issues/new/choose") : nullptr;
+    Py_XDECREF(url_type);
+    if (url == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* desktop_services = import_attr("PyQt6.QtGui", "QDesktopServices");
+    PyObject* result = (desktop_services != nullptr) ? PyObject_CallMethod(desktop_services, "openUrl", "O", url) : nullptr;
+    Py_DECREF(url);
+    Py_XDECREF(desktop_services);
+    if (result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(result);
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_on_setting_changed(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    PyObject* instance = nullptr;
+    const char* property = nullptr;
+    if (!PyArg_ParseTuple(args, "OOs:backend_on_setting_changed", &backend, &instance, &property))
+    {
+        return nullptr;
+    }
+
+    if (std::strcmp(property, "value") == 0)
+    {
+        PyObject* needs_slicing_result = PyObject_CallMethod(backend, "needsSlicing", nullptr);
+        PyObject* changed_result = needs_slicing_result != nullptr ? PyObject_CallMethod(backend, "_onChanged", nullptr) : nullptr;
+        Py_XDECREF(needs_slicing_result);
+        if (changed_result == nullptr)
+        {
+            return nullptr;
+        }
+        Py_DECREF(changed_result);
+    }
+    else if (std::strcmp(property, "validationState") == 0)
+    {
+        PyObject* use_timer = PyObject_GetAttrString(backend, "_use_timer");
+        const int timer_enabled = use_timer != nullptr ? PyObject_IsTrue(use_timer) : -1;
+        Py_XDECREF(use_timer);
+        if (timer_enabled < 0)
+        {
+            return nullptr;
+        }
+        if (timer_enabled)
+        {
+            PyObject* change_timer = PyObject_GetAttrString(backend, "_change_timer");
+            PyObject* stop_result = change_timer != nullptr ? PyObject_CallMethod(change_timer, "stop", nullptr) : nullptr;
+            Py_XDECREF(change_timer);
+            if (stop_result == nullptr)
+            {
+                return nullptr;
+            }
+            Py_DECREF(stop_result);
+        }
+    }
+
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_on_message_action_triggered(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    PyObject* message = nullptr;
+    const char* action = nullptr;
+    if (!PyArg_ParseTuple(args, "OOs:backend_on_message_action_triggered", &backend, &message, &action))
+    {
+        return nullptr;
+    }
+
+    const bool disable = std::strcmp(action, "disable_extruders") == 0;
+    const bool enable = std::strcmp(action, "enable_extruders") == 0;
+    if (!disable && !enable)
+    {
+        Py_RETURN_NONE;
+    }
+
+    PyObject* hide_result = PyObject_CallMethod(message, "hide", nullptr);
+    if (hide_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(hide_result);
+
+    PyObject* application_type = import_attr("cura.CuraApplication", "CuraApplication");
+    PyObject* application = application_type != nullptr ? PyObject_CallMethod(application_type, "getInstance", nullptr) : nullptr;
+    Py_XDECREF(application_type);
+    if (application == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* machine_manager = PyObject_CallMethod(application, "getMachineManager", nullptr);
+    Py_DECREF(application);
+    PyObject* extruders = PyObject_GetAttrString(backend, disable ? "_unused_extruders" : "_required_extruders");
+    PyObject* extruder_sequence = extruders != nullptr ? PySequence_Fast(extruders, "extruder list must be a sequence") : nullptr;
+    Py_XDECREF(extruders);
+    if (machine_manager == nullptr || extruder_sequence == nullptr)
+    {
+        Py_XDECREF(machine_manager);
+        Py_XDECREF(extruder_sequence);
+        return nullptr;
+    }
+
+    const Py_ssize_t count = PySequence_Fast_GET_SIZE(extruder_sequence);
+    for (Py_ssize_t index = 0; index < count; ++index)
+    {
+        PyObject* extruder = PySequence_Fast_GET_ITEM(extruder_sequence, index);
+        PyObject* enabled = enable ? Py_True : Py_False;
+        PyObject* result = PyObject_CallMethod(machine_manager, "setExtruderEnabled", "OO", extruder, enabled);
+        if (result == nullptr)
+        {
+            Py_DECREF(machine_manager);
+            Py_DECREF(extruder_sequence);
+            return nullptr;
+        }
+        Py_DECREF(result);
+    }
+
+    Py_DECREF(machine_manager);
+    Py_DECREF(extruder_sequence);
     Py_RETURN_NONE;
 }
 

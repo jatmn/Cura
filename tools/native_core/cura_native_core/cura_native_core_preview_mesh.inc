@@ -263,6 +263,110 @@ PyObject* layer_polygon_initialize(PyObject*, PyObject* args)
     Py_RETURN_NONE;
 }
 
+PyObject* layer_polygon_get_color_map(PyObject*, PyObject* args)
+{
+    PyObject* polygon_type = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_polygon_get_color_map", &polygon_type))
+    {
+        return nullptr;
+    }
+
+    PyObject* cached = PyObject_GetAttrString(polygon_type, "_LayerPolygon__color_map");
+    if (cached == nullptr)
+    {
+        PyErr_Clear();
+    }
+    else if (cached != Py_None)
+    {
+        return cached;
+    }
+    Py_XDECREF(cached);
+
+    PyObject* application_type = import_attr("UM.Qt.QtApplication", "QtApplication");
+    PyObject* application = application_type != nullptr ? PyObject_CallMethod(application_type, "getInstance", nullptr) : nullptr;
+    Py_XDECREF(application_type);
+    PyObject* theme = application != nullptr ? PyObject_CallMethod(application, "getTheme", nullptr) : nullptr;
+    Py_XDECREF(application);
+    if (theme == nullptr)
+    {
+        return nullptr;
+    }
+
+    constexpr std::array<const char*, 15> color_names = {
+        "layerview_none",
+        "layerview_inset_0",
+        "layerview_inset_x",
+        "layerview_skin",
+        "layerview_support",
+        "layerview_skirt",
+        "layerview_infill",
+        "layerview_support_infill",
+        "layerview_move_combing",
+        "layerview_move_retraction",
+        "layerview_support_interface",
+        "layerview_prime_tower",
+        "layerview_move_while_retracting",
+        "layerview_move_while_unretracting",
+        "layerview_move_retraction",
+    };
+
+    npy_intp dims[2] = { static_cast<npy_intp>(color_names.size()), 4 };
+    PyObject* color_map = PyArray_SimpleNew(2, dims, NPY_FLOAT32);
+    if (color_map == nullptr)
+    {
+        Py_DECREF(theme);
+        return nullptr;
+    }
+
+    auto* color_map_data = reinterpret_cast<float*>(PyArray_DATA(reinterpret_cast<PyArrayObject*>(color_map)));
+    for (Py_ssize_t index = 0; index < static_cast<Py_ssize_t>(color_names.size()); ++index)
+    {
+        PyObject* color = PyObject_CallMethod(theme, "getColor", "s", color_names[index]);
+        PyObject* rgba = color != nullptr ? PyObject_CallMethod(color, "getRgbF", nullptr) : nullptr;
+        Py_XDECREF(color);
+        if (rgba == nullptr)
+        {
+            Py_DECREF(theme);
+            Py_DECREF(color_map);
+            return nullptr;
+        }
+        PyObject* sequence = PySequence_Fast(rgba, "theme color must be a sequence");
+        Py_DECREF(rgba);
+        if (sequence == nullptr || PySequence_Fast_GET_SIZE(sequence) < 4)
+        {
+            Py_XDECREF(sequence);
+            Py_DECREF(theme);
+            Py_DECREF(color_map);
+            if (!PyErr_Occurred())
+            {
+                PyErr_SetString(PyExc_ValueError, "theme color must have four channels");
+            }
+            return nullptr;
+        }
+        for (Py_ssize_t channel = 0; channel < 4; ++channel)
+        {
+            const double value = PyFloat_AsDouble(PySequence_Fast_GET_ITEM(sequence, channel));
+            if (PyErr_Occurred())
+            {
+                Py_DECREF(sequence);
+                Py_DECREF(theme);
+                Py_DECREF(color_map);
+                return nullptr;
+            }
+            color_map_data[index * 4 + channel] = static_cast<float>(value);
+        }
+        Py_DECREF(sequence);
+    }
+    Py_DECREF(theme);
+
+    if (PyObject_SetAttrString(polygon_type, "_LayerPolygon__color_map", color_map) != 0)
+    {
+        Py_DECREF(color_map);
+        return nullptr;
+    }
+    return color_map;
+}
+
 PyObject* layer_polygon_get_colors(PyObject*, PyObject* args)
 {
     PyObject* polygon = nullptr;
@@ -373,6 +477,33 @@ PyObject* layer_set_thickness(PyObject*, PyObject* args)
         return nullptr;
     }
     if (PyObject_SetAttrString(layer, "_thickness", thickness) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* layer_data_builder_initialize(PyObject*, PyObject* args)
+{
+    PyObject* builder = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_data_builder_initialize", &builder))
+    {
+        return nullptr;
+    }
+
+    PyObject* layers = PyDict_New();
+    PyObject* element_counts = PyDict_New();
+    if (layers == nullptr || element_counts == nullptr)
+    {
+        Py_XDECREF(layers);
+        Py_XDECREF(element_counts);
+        return nullptr;
+    }
+    const int set_layers = PyObject_SetAttrString(builder, "_layers", layers);
+    const int set_counts = set_layers == 0 ? PyObject_SetAttrString(builder, "_element_counts", element_counts) : -1;
+    Py_DECREF(layers);
+    Py_DECREF(element_counts);
+    if (set_layers != 0 || set_counts != 0)
     {
         return nullptr;
     }
@@ -553,6 +684,44 @@ int get_polygon_cached_span(PyObject* polygon, const char* begin_attribute, cons
 
     *out_span = end - begin;
     return 0;
+}
+
+PyObject* layer_initialize(PyObject*, PyObject* args)
+{
+    PyObject* layer = nullptr;
+    long layer_id = 0;
+    if (!PyArg_ParseTuple(args, "Ol:layer_initialize", &layer, &layer_id))
+    {
+        return nullptr;
+    }
+
+    PyObject* layer_id_object = PyLong_FromLong(layer_id);
+    PyObject* polygons = PyList_New(0);
+    PyObject* zero_float = PyFloat_FromDouble(0.0);
+    PyObject* zero_count = PyLong_FromLong(0);
+    if (layer_id_object == nullptr || polygons == nullptr || zero_float == nullptr || zero_count == nullptr)
+    {
+        Py_XDECREF(layer_id_object);
+        Py_XDECREF(polygons);
+        Py_XDECREF(zero_float);
+        Py_XDECREF(zero_count);
+        return nullptr;
+    }
+
+    const int set_id = PyObject_SetAttrString(layer, "_id", layer_id_object);
+    const int set_height = set_id == 0 ? PyObject_SetAttrString(layer, "_height", zero_float) : -1;
+    const int set_thickness = set_height == 0 ? PyObject_SetAttrString(layer, "_thickness", zero_float) : -1;
+    const int set_polygons = set_thickness == 0 ? PyObject_SetAttrString(layer, "_polygons", polygons) : -1;
+    const int set_count = set_polygons == 0 ? PyObject_SetAttrString(layer, "_element_count", zero_count) : -1;
+    Py_DECREF(layer_id_object);
+    Py_DECREF(polygons);
+    Py_DECREF(zero_float);
+    Py_DECREF(zero_count);
+    if (set_id != 0 || set_height != 0 || set_thickness != 0 || set_polygons != 0 || set_count != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
 }
 
 PyObject* layer_get_height(PyObject*, PyObject* args)
@@ -836,6 +1005,37 @@ PyObject* layer_build(PyObject*, PyObject* args)
         indices);
 }
 
+PyObject* layer_create_mesh(PyObject*, PyObject* args)
+{
+    PyObject* layer = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_create_mesh", &layer))
+    {
+        return nullptr;
+    }
+    return build_preview_layer_mesh_or_jumps_internal(layer, true);
+}
+
+PyObject* layer_create_jumps(PyObject*, PyObject* args)
+{
+    PyObject* layer = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_create_jumps", &layer))
+    {
+        return nullptr;
+    }
+    return build_preview_layer_mesh_or_jumps_internal(layer, false);
+}
+
+PyObject* layer_create_mesh_or_jumps_compat(PyObject*, PyObject* args)
+{
+    PyObject* layer = nullptr;
+    int make_mesh = 0;
+    if (!PyArg_ParseTuple(args, "Op:layer_create_mesh_or_jumps_compat", &layer, &make_mesh))
+    {
+        return nullptr;
+    }
+    return build_preview_layer_mesh_or_jumps_internal(layer, make_mesh != 0);
+}
+
 PyObject* build_preview_layer_mesh_or_jumps(PyObject*, PyObject* args)
 {
     PyObject* layer = nullptr;
@@ -845,6 +1045,66 @@ PyObject* build_preview_layer_mesh_or_jumps(PyObject*, PyObject* args)
         return nullptr;
     }
     return build_preview_layer_mesh_or_jumps_internal(layer, make_mesh != 0);
+}
+
+PyObject* layer_data_builder_profiled_build(PyObject*, PyObject* args)
+{
+    PyObject* builder = nullptr;
+    PyObject* material_color_map = nullptr;
+    double line_type_brightness = 1.0;
+    if (!PyArg_ParseTuple(args, "OO|d:layer_data_builder_profiled_build", &builder, &material_color_map, &line_type_brightness))
+    {
+        return nullptr;
+    }
+
+    PyObject* layers = PyObject_GetAttrString(builder, "_layers");
+    if (layers == nullptr)
+    {
+        return nullptr;
+    }
+    const Py_ssize_t layer_count = PyObject_Length(layers);
+    Py_DECREF(layers);
+    if (layer_count < 0)
+    {
+        return nullptr;
+    }
+
+    PyObject* kwargs = Py_BuildValue("{sn}", "layer_count", layer_count);
+    PyObject* context_manager = enter_profiler_measure("preview.layer_data_builder.build", kwargs);
+    Py_XDECREF(kwargs);
+    if (context_manager == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* native_core = import_attr("cura.Native", "_cura_native_core");
+    PyObject* result = native_core != nullptr
+        ? PyObject_CallMethod(native_core, "build_layer_data", "OOd", builder, material_color_map, line_type_brightness)
+        : nullptr;
+    Py_XDECREF(native_core);
+    if (result == nullptr)
+    {
+        PyObject* type = nullptr;
+        PyObject* value = nullptr;
+        PyObject* traceback = nullptr;
+        PyErr_Fetch(&type, &value, &traceback);
+        exit_measure_context(context_manager,
+                             type != nullptr ? type : Py_None,
+                             value != nullptr ? value : Py_None,
+                             traceback != nullptr ? traceback : Py_None);
+        Py_DECREF(context_manager);
+        PyErr_Restore(type, value, traceback);
+        return nullptr;
+    }
+
+    const int exit_result = exit_measure_context(context_manager, Py_None, Py_None, Py_None);
+    Py_DECREF(context_manager);
+    if (exit_result != 0)
+    {
+        Py_DECREF(result);
+        return nullptr;
+    }
+    return result;
 }
 
 PyObject* build_layer_data(PyObject*, PyObject* args)

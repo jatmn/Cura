@@ -51,6 +51,29 @@ def test_setting_visibility_model_native_builds_items_and_active_lookup(tmp_path
     assert _cura_native_core.find_visibility_preset_matching_settings(items, "speed") is None
 
 
+def test_setting_visibility_model_native_accessors_read_shell_state():
+    custom = SettingVisibilityPreset(preset_id = "custom", name = "Custom selection", weight = -100)
+    basic = SettingVisibilityPreset(preset_id = "basic", name = "Basic", weight = 0)
+    advanced = SettingVisibilityPreset(preset_id = "advanced", name = "Advanced", weight = 10)
+
+    model = type("VisibilityShell", (), {})()
+    model._items = [custom, basic, advanced]
+    model._active_preset_item = advanced
+
+    assert _cura_native_core.setting_visibility_model_get_items(model) == [custom, basic, advanced]
+    assert _cura_native_core.setting_visibility_model_get_preset_by_id(model, "basic") is basic
+    assert _cura_native_core.setting_visibility_model_get_preset_by_id(model, "missing") is None
+    assert _cura_native_core.setting_visibility_model_get_active_preset(model) == "advanced"
+
+
+def test_setting_visibility_model_native_accessors_preserve_empty_shell_defaults():
+    model = type("VisibilityShell", (), {})()
+
+    assert _cura_native_core.setting_visibility_model_get_items(model) == []
+    assert _cura_native_core.setting_visibility_model_get_preset_by_id(model, "basic") is None
+    assert _cura_native_core.setting_visibility_model_get_active_preset(model) == ""
+
+
 def test_setting_visibility_native_loader_preserves_malformed_file_errors(tmp_path):
     bad_weight = tmp_path / "bad_weight.cfg"
     bad_weight.write_text("[general]\nname = Bad\nweight = nope\n", encoding = "utf-8")

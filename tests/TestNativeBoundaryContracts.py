@@ -18,6 +18,7 @@ from cura import Layer as LayerModule
 from cura import LayerData as LayerDataModule
 from cura import LayerDataBuilder as LayerDataBuilderModule
 from cura import LayerPolygon as LayerPolygonModule
+import cura.Scene.ConvexHullDecorator as ConvexHullDecoratorModule
 from cura.Machines.Models import SettingVisibilityPresetsModel as SettingVisibilityPresetsModelModule
 from cura.UI import ObjectsModel as ObjectsModelModule
 from cura.Scene.ConvexHullDecorator import ConvexHullDecorator
@@ -250,6 +251,49 @@ def test_start_slice_job_run_measured_is_a_native_handoff():
     native_run.assert_called_once_with(job)
 
 
+def test_start_slice_job_run_is_a_native_handoff():
+    job = object.__new__(StartSliceJob)
+
+    with patch("plugins.CuraEngineBackend.StartSliceJob._cura_native_core.start_slice_job_run") as native_run:
+        StartSliceJob.run(job)
+
+    native_run.assert_called_once_with(job)
+
+
+def test_start_slice_job_state_helpers_are_native_handoffs():
+    job = object.__new__(StartSliceJob)
+    slice_message = object()
+
+    with patch("plugins.CuraEngineBackend.StartSliceJob.Job.__init__", return_value = None), \
+            patch("plugins.CuraEngineBackend.StartSliceJob.Job.cancel") as base_cancel, \
+            patch("plugins.CuraEngineBackend.StartSliceJob._cura_native_core.start_slice_job_initialize") as native_initialize, \
+            patch("plugins.CuraEngineBackend.StartSliceJob._cura_native_core.start_slice_job_get_slice_message", return_value = slice_message) as native_get_slice_message, \
+            patch("plugins.CuraEngineBackend.StartSliceJob._cura_native_core.start_slice_job_get_associated_disabled_extruders", return_value = [1, 2]) as native_get_disabled, \
+            patch("plugins.CuraEngineBackend.StartSliceJob._cura_native_core.start_slice_job_set_build_plate") as native_set_build_plate, \
+            patch("plugins.CuraEngineBackend.StartSliceJob._cura_native_core.start_slice_job_get_build_plate", return_value = 5) as native_get_build_plate, \
+            patch("plugins.CuraEngineBackend.StartSliceJob._cura_native_core.start_slice_job_cancel") as native_cancel, \
+            patch("plugins.CuraEngineBackend.StartSliceJob._cura_native_core.start_slice_job_is_cancelled", return_value = True) as native_is_cancelled, \
+            patch("plugins.CuraEngineBackend.StartSliceJob._cura_native_core.start_slice_job_set_is_cancelled") as native_set_cancelled:
+        StartSliceJob.__init__(job, slice_message)
+        assert StartSliceJob.getSliceMessage(job) is slice_message
+        assert StartSliceJob.getAssociatedDisabledExtruders(job) == [1, 2]
+        StartSliceJob.setBuildPlate(job, 5)
+        assert StartSliceJob.getBuildPlate(job) == 5
+        StartSliceJob.cancel(job)
+        assert StartSliceJob.isCancelled(job) is True
+        StartSliceJob.setIsCancelled(job, False)
+
+    native_initialize.assert_called_once_with(job, slice_message)
+    native_get_slice_message.assert_called_once_with(job)
+    native_get_disabled.assert_called_once_with(job)
+    native_set_build_plate.assert_called_once_with(job, 5)
+    native_get_build_plate.assert_called_once_with(job)
+    base_cancel.assert_called_once_with()
+    native_cancel.assert_called_once_with(job)
+    native_is_cancelled.assert_called_once_with(job)
+    native_set_cancelled.assert_called_once_with(job, False)
+
+
 def test_cura_engine_backend_start_slice_completion_is_a_native_handoff():
     backend = type("BackendShell", (), {})()
     job = object()
@@ -287,6 +331,39 @@ def test_cura_engine_backend_scene_change_is_a_native_handoff():
         CuraEngineBackendModule.CuraEngineBackend._onSceneChanged(backend, source)
 
     native_scene_change.assert_called_once_with(backend, source)
+
+
+def test_cura_engine_backend_small_control_handlers_are_native_handoffs():
+    backend = type("BackendShell", (), {})()
+    instance = object()
+    message = object()
+
+    with patch.object(CuraEngineBackendModule._cura_native_core, "backend_force_slice") as native_force_slice, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_setting_changed") as native_setting_changed, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_on_message_action_triggered") as native_message_action:
+        CuraEngineBackendModule.CuraEngineBackend.forceSlice(backend)
+        CuraEngineBackendModule.CuraEngineBackend._onSettingChanged(backend, instance, "value")
+        CuraEngineBackendModule.CuraEngineBackend._onMessageActionTriggered(backend, message, "disable_extruders")
+
+    native_force_slice.assert_called_once_with(backend)
+    native_setting_changed.assert_called_once_with(backend, instance, "value")
+    native_message_action.assert_called_once_with(backend, message, "disable_extruders")
+
+
+def test_cura_engine_backend_snapshot_and_error_helpers_are_native_handoffs():
+    backend = type("BackendShell", (), {})()
+
+    with patch.object(CuraEngineBackendModule._cura_native_core, "backend_create_snapshot") as native_create_snapshot, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_get_latest_snapshot", return_value = "snapshot") as native_get_snapshot, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_report_error") as native_report_error:
+        CuraEngineBackendModule.CuraEngineBackend._createSnapshot(backend)
+        result = CuraEngineBackendModule.CuraEngineBackend.getLatestSnapshot(backend)
+        CuraEngineBackendModule.CuraEngineBackend._reportBackendError(backend, "message", "action")
+
+    assert result == "snapshot"
+    native_create_snapshot.assert_called_once_with(backend)
+    native_get_snapshot.assert_called_once_with(backend)
+    native_report_error.assert_called_once_with(backend, "message", "action")
 
 
 def test_cura_engine_backend_slicing_finished_is_a_native_handoff():
@@ -335,6 +412,24 @@ def test_cura_engine_backend_print_estimates_and_layer_jobs_are_native_handoffs(
     native_layers_finished.assert_called_once_with(backend, job)
 
 
+def test_cura_engine_backend_layer_message_handlers_are_native_handoffs():
+    backend = type("BackendShell", (), {})()
+    layer_message = object()
+    optimized_message = object()
+    progress_message = object()
+
+    with patch.object(CuraEngineBackendModule._cura_native_core, "backend_store_layer_message") as native_layer, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_store_optimized_layer_message") as native_optimized, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_handle_progress_message") as native_progress:
+        CuraEngineBackendModule.CuraEngineBackend._onLayerMessage(backend, layer_message)
+        CuraEngineBackendModule.CuraEngineBackend._onOptimizedLayerMessage(backend, optimized_message)
+        CuraEngineBackendModule.CuraEngineBackend._onProgressMessage(backend, progress_message)
+
+    native_layer.assert_called_once_with(backend, layer_message)
+    native_optimized.assert_called_once_with(backend, optimized_message)
+    native_progress.assert_called_once_with(backend, progress_message)
+
+
 def test_process_sliced_layers_job_is_a_native_handoff():
     job = type("JobShell", (), {})()
 
@@ -345,6 +440,36 @@ def test_process_sliced_layers_job_is_a_native_handoff():
 
     native_run.assert_called_once_with(job)
     native_active_view.assert_called_once_with(job)
+
+
+def test_process_sliced_layers_job_run_is_a_native_handoff():
+    job = type("JobShell", (), {})()
+
+    with patch.object(ProcessSlicedLayersJobModule._cura_native_core, "process_sliced_layers_job_run") as native_run:
+        ProcessSlicedLayersJobModule.ProcessSlicedLayersJob.run(job)
+
+    native_run.assert_called_once_with(job)
+
+
+def test_process_sliced_layers_job_state_helpers_are_native_handoffs():
+    job = object.__new__(ProcessSlicedLayersJobModule.ProcessSlicedLayersJob)
+    layers = [object()]
+
+    with patch.object(ProcessSlicedLayersJobModule.Job, "__init__", return_value = None), \
+            patch.object(ProcessSlicedLayersJobModule._cura_native_core, "process_sliced_layers_job_initialize") as native_initialize, \
+            patch.object(ProcessSlicedLayersJobModule._cura_native_core, "process_sliced_layers_job_abort") as native_abort, \
+            patch.object(ProcessSlicedLayersJobModule._cura_native_core, "process_sliced_layers_job_set_build_plate") as native_set_build_plate, \
+            patch.object(ProcessSlicedLayersJobModule._cura_native_core, "process_sliced_layers_job_get_build_plate", return_value = 4) as native_get_build_plate:
+        ProcessSlicedLayersJobModule.ProcessSlicedLayersJob.__init__(job, layers)
+        ProcessSlicedLayersJobModule.ProcessSlicedLayersJob.abort(job)
+        ProcessSlicedLayersJobModule.ProcessSlicedLayersJob.setBuildPlate(job, 4)
+        result = ProcessSlicedLayersJobModule.ProcessSlicedLayersJob.getBuildPlate(job)
+
+    assert result == 4
+    native_initialize.assert_called_once_with(job, layers)
+    native_abort.assert_called_once_with(job)
+    native_set_build_plate.assert_called_once_with(job, 4)
+    native_get_build_plate.assert_called_once_with(job)
 
 
 def test_layer_data_builder_layer_management_is_a_native_handoff():
@@ -404,7 +529,7 @@ def test_layer_data_builder_build_is_a_native_handoff():
     builder._layers = {0: object()}
     material_color_map = numpy.array([[0.1, 0.2, 0.3, 1.0]], dtype=numpy.float32)
 
-    with patch.object(LayerDataBuilderModule._cura_native_core, "build_layer_data", return_value={"layer_data": True}) as native_build:
+    with patch.object(LayerDataBuilderModule._cura_native_core, "layer_data_builder_profiled_build", return_value={"layer_data": True}) as native_build:
         result = LayerDataBuilderModule.LayerDataBuilder.build(builder, material_color_map, 0.5)
 
     assert result == {"layer_data": True}
@@ -449,7 +574,10 @@ def test_layer_preview_mesh_methods_are_native_handoffs():
             patch.object(LayerModule._cura_native_core, "layer_set_thickness") as native_thickness, \
             patch.object(LayerModule._cura_native_core, "layer_line_mesh_vertex_count", return_value=11) as native_vertices, \
             patch.object(LayerModule._cura_native_core, "layer_line_mesh_element_count", return_value=13) as native_elements, \
-            patch.object(LayerModule._cura_native_core, "build_preview_layer_mesh_or_jumps", side_effect=[{"mesh": True}, {"jumps": True}, {"shell": True}]) as native_build:
+            patch.object(LayerModule._cura_native_core, "layer_create_mesh", return_value={"mesh": True}) as native_create_mesh, \
+            patch.object(LayerModule._cura_native_core, "layer_create_jumps", return_value={"jumps": True}) as native_create_jumps, \
+            patch.object(LayerModule._cura_native_core, "build_preview_layer_mesh_or_jumps", return_value={"shell": True}) as native_build, \
+            patch.object(LayerModule._cura_native_core, "layer_create_mesh_or_jumps_compat", return_value={"compat": True}) as native_build_compat:
         assert LayerModule.Layer.height.fget(layer) == 0.25
         assert LayerModule.Layer.thickness.fget(layer) == 0.4
         assert LayerModule.Layer.polygons.fget(layer) is sentinel_polygons
@@ -461,6 +589,7 @@ def test_layer_preview_mesh_methods_are_native_handoffs():
         assert LayerModule.Layer.createMesh(layer) == {"mesh": True}
         assert LayerModule.Layer.createJumps(layer) == {"jumps": True}
         assert LayerModule.Layer.createMeshOrJumps(layer, True) == {"shell": True}
+        assert LayerModule.Layer._createMeshOrJumpsPython(layer, False) == {"compat": True}
 
     native_get_height.assert_called_once_with(layer)
     native_get_thickness.assert_called_once_with(layer)
@@ -470,9 +599,29 @@ def test_layer_preview_mesh_methods_are_native_handoffs():
     native_thickness.assert_called_once_with(layer, 0.4)
     native_vertices.assert_called_once_with(layer)
     native_elements.assert_called_once_with(layer)
-    assert native_build.call_args_list[0].args == (layer, True)
-    assert native_build.call_args_list[1].args == (layer, False)
-    assert native_build.call_args_list[2].args == (layer, True)
+    native_create_mesh.assert_called_once_with(layer)
+    native_create_jumps.assert_called_once_with(layer)
+    native_build.assert_called_once_with(layer, True)
+    native_build_compat.assert_called_once_with(layer, False)
+
+
+def test_layer_preview_constructors_and_color_map_are_native_handoffs():
+    with patch.object(LayerModule._cura_native_core, "layer_initialize") as native_layer_initialize:
+        layer = LayerModule.Layer(7)
+
+    native_layer_initialize.assert_called_once_with(layer, 7)
+
+    with patch.object(LayerDataBuilderModule.MeshBuilder, "__init__", return_value = None), \
+            patch.object(LayerDataBuilderModule._cura_native_core, "layer_data_builder_initialize") as native_builder_initialize:
+        builder = LayerDataBuilderModule.LayerDataBuilder()
+
+    native_builder_initialize.assert_called_once_with(builder)
+
+    with patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_get_color_map", return_value = "colors") as native_color_map:
+        result = LayerPolygonModule.LayerPolygon.getColorMap()
+
+    assert result == "colors"
+    native_color_map.assert_called_once_with(LayerPolygonModule.LayerPolygon)
 
 
 def test_layer_build_is_a_native_handoff():
@@ -599,14 +748,23 @@ def test_setting_visibility_model_shell_is_native_handoff():
         model = SettingVisibilityPresetsModelModule.SettingVisibilityPresetsModel(preferences)
 
     native_initialize.assert_called_once_with(model, preferences)
-    preferences.preferenceChanged.connect.assert_called_once_with(model._onPreferencesChanged)
+    preferences.preferenceChanged.connect.assert_not_called()
 
     shell = type("SettingVisibilityShell", (), {})()
-    with patch.object(SettingVisibilityPresetsModelModule._cura_native_core, "setting_visibility_model_set_active_preset") as native_set_active, \
+    with patch.object(SettingVisibilityPresetsModelModule._cura_native_core, "setting_visibility_model_get_preset_by_id", return_value = "preset") as native_get_preset, \
+            patch.object(SettingVisibilityPresetsModelModule._cura_native_core, "setting_visibility_model_get_items", return_value = ["item"]) as native_get_items, \
+            patch.object(SettingVisibilityPresetsModelModule._cura_native_core, "setting_visibility_model_get_active_preset", return_value = "basic") as native_get_active, \
+            patch.object(SettingVisibilityPresetsModelModule._cura_native_core, "setting_visibility_model_set_active_preset") as native_set_active, \
             patch.object(SettingVisibilityPresetsModelModule._cura_native_core, "setting_visibility_model_on_preferences_changed") as native_preferences_changed:
+        assert SettingVisibilityPresetsModelModule.SettingVisibilityPresetsModel.getVisibilityPresetById(shell, "basic") == "preset"
+        assert SettingVisibilityPresetsModelModule.SettingVisibilityPresetsModel.items.fget(shell) == ["item"]
+        assert SettingVisibilityPresetsModelModule.SettingVisibilityPresetsModel.activePreset.fget(shell) == "basic"
         SettingVisibilityPresetsModelModule.SettingVisibilityPresetsModel.setActivePreset(shell, "basic")
         SettingVisibilityPresetsModelModule.SettingVisibilityPresetsModel._onPreferencesChanged(shell, "general/visible_settings")
 
+    native_get_preset.assert_called_once_with(shell, "basic")
+    native_get_items.assert_called_once_with(shell)
+    native_get_active.assert_called_once_with(shell)
     native_set_active.assert_called_once_with(shell, "basic")
     native_preferences_changed.assert_called_once_with(shell, "general/visible_settings")
 
@@ -637,6 +795,89 @@ def test_objects_model_shell_is_native_handoff():
     native_scene_changed.assert_called_once_with(shell, ANY)
     native_schedule.assert_called_once_with(shell)
     native_update.assert_called_once_with(shell)
+
+
+def test_convex_hull_decorator_setup_shell_is_native_handoff():
+    with patch.object(ConvexHullDecoratorModule.SceneNodeDecorator, "__init__", return_value = None), \
+            patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_initialize") as native_initialize:
+        created = ConvexHullDecoratorModule.ConvexHullDecorator()
+
+    native_initialize.assert_called_once_with(created)
+
+    shell = type("ConvexHullShell", (), {})()
+    node = object()
+    with ExitStack() as stack:
+        native_create_timer = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_create_timer"))
+        native_set_node = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_set_node"))
+        native_recompute_delayed = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_recompute_delayed"))
+        native_recompute = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_recompute"))
+        native_on_changed = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_on_changed"))
+        native_setting_changed = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_on_setting_value_changed"))
+        native_global_stack_changed = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_on_global_stack_changed"))
+        native_get_setting_property = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_get_setting_property", return_value = "value"))
+        native_has_group_parent = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_has_group_as_parent", return_value = True))
+        native_is_descendant = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_is_descendant", return_value = True))
+        native_is_singular = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_is_singular_one_at_a_time_node", return_value = False))
+        native_get_adhesion = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_get_adhesion_area", return_value = "adhesion"))
+        native_get_head_full = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_get_head_full", return_value = "head_full"))
+        native_compute_2d = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_compute_2d", return_value = "offset"))
+        native_get_convex_hull = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_get_convex_hull", return_value = "convex"))
+        native_get_convex_hull_head = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_get_convex_hull_head", return_value = "head"))
+        native_get_convex_hull_boundary = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_get_convex_hull_boundary", return_value = "boundary"))
+        native_get_printing_area = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_get_printing_area", return_value = "printing_area"))
+        native_get_head_and_fans = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_get_head_and_fans", return_value = "head_and_fans"))
+        native_compute_head_min = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_compute_head_min", return_value = "head_min"))
+        native_compute_head_full = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_compute_head_full", return_value = "head_full_helper"))
+        native_add_adhesion_margin = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_add_adhesion_margin", return_value = "adhesion_margin"))
+        native_offset_hull = stack.enter_context(patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_offset_hull", return_value = "offset_hull"))
+        poly = object()
+        ConvexHullDecoratorModule.ConvexHullDecorator.createRecomputeConvexHullTimer(shell)
+        ConvexHullDecoratorModule.ConvexHullDecorator.setNode(shell, node)
+        ConvexHullDecoratorModule.ConvexHullDecorator.recomputeConvexHullDelayed(shell)
+        ConvexHullDecoratorModule.ConvexHullDecorator.recomputeConvexHull(shell)
+        ConvexHullDecoratorModule.ConvexHullDecorator._onChanged(shell)
+        ConvexHullDecoratorModule.ConvexHullDecorator._onSettingValueChanged(shell, "speed", "value")
+        ConvexHullDecoratorModule.ConvexHullDecorator._onGlobalStackChanged(shell)
+        assert ConvexHullDecoratorModule.ConvexHullDecorator._getSettingProperty(shell, "speed", "value") == "value"
+        assert ConvexHullDecoratorModule.ConvexHullDecorator.hasGroupAsParent(node) is True
+        assert ConvexHullDecoratorModule.ConvexHullDecorator._ConvexHullDecorator__isDescendant(shell, "root", node) is True
+        assert ConvexHullDecoratorModule.ConvexHullDecorator._isSingularOneAtATimeNode(shell) is False
+        assert ConvexHullDecoratorModule.ConvexHullDecorator.getAdhesionArea(shell) == "adhesion"
+        assert ConvexHullDecoratorModule.ConvexHullDecorator.getConvexHullHeadFull(shell) == "head_full"
+        assert ConvexHullDecoratorModule.ConvexHullDecorator._compute2DConvexHull(shell) == "offset"
+        assert ConvexHullDecoratorModule.ConvexHullDecorator.getConvexHull(shell) == "convex"
+        assert ConvexHullDecoratorModule.ConvexHullDecorator.getConvexHullHead(shell) == "head"
+        assert ConvexHullDecoratorModule.ConvexHullDecorator.getConvexHullBoundary(shell) == "boundary"
+        assert ConvexHullDecoratorModule.ConvexHullDecorator.getPrintingArea(shell) == "printing_area"
+        assert ConvexHullDecoratorModule.ConvexHullDecorator._getHeadAndFans(shell) == "head_and_fans"
+        assert ConvexHullDecoratorModule.ConvexHullDecorator._compute2DConvexHeadMin(shell) == "head_min"
+        assert ConvexHullDecoratorModule.ConvexHullDecorator._compute2DConvexHeadFull(shell) == "head_full_helper"
+        assert ConvexHullDecoratorModule.ConvexHullDecorator._add2DAdhesionMargin(shell, poly) == "adhesion_margin"
+        assert ConvexHullDecoratorModule.ConvexHullDecorator._offsetHull(shell, poly) == "offset_hull"
+
+    native_create_timer.assert_called_once_with(shell)
+    native_set_node.assert_called_once_with(shell, node)
+    native_recompute_delayed.assert_called_once_with(shell)
+    native_recompute.assert_called_once_with(shell)
+    native_on_changed.assert_called_once_with(shell)
+    native_setting_changed.assert_called_once_with(shell, "speed", "value")
+    native_global_stack_changed.assert_called_once_with(shell)
+    native_get_setting_property.assert_called_once_with(shell, "speed", "value")
+    native_has_group_parent.assert_called_once_with(node)
+    native_is_descendant.assert_called_once_with("root", node)
+    native_is_singular.assert_called_once_with(shell)
+    native_get_adhesion.assert_called_once_with(shell)
+    native_get_head_full.assert_called_once_with(shell)
+    native_compute_2d.assert_called_once_with(shell)
+    native_get_convex_hull.assert_called_once_with(shell)
+    native_get_convex_hull_head.assert_called_once_with(shell)
+    native_get_convex_hull_boundary.assert_called_once_with(shell)
+    native_get_printing_area.assert_called_once_with(shell)
+    native_get_head_and_fans.assert_called_once_with(shell)
+    native_compute_head_min.assert_called_once_with(shell)
+    native_compute_head_full.assert_called_once_with(shell)
+    native_add_adhesion_margin.assert_called_once_with(shell, poly)
+    native_offset_hull.assert_called_once_with(shell, poly)
 
 
 def test_cura_engine_backend_lifecycle_helpers_are_native_handoffs():

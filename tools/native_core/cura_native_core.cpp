@@ -84,6 +84,22 @@ struct NetworkDiscoveryState
     bool started = false;
 };
 
+struct ProcessLayersJobState
+{
+    PyObject* build_plate_number = Py_None;
+    PyObject* progress_message = Py_None;
+    bool abort_requested = false;
+};
+
+struct StartSliceJobState
+{
+    PyObject* scene = Py_None;
+    PyObject* slice_message = Py_None;
+    PyObject* build_plate_number = Py_None;
+    PyObject* associated_disabled_extruders = Py_None;
+    bool is_cancelled = false;
+};
+
 struct NativeMeshState
 {
     std::uint64_t handle = 0;
@@ -127,6 +143,8 @@ struct NativeSceneRegistryState
 };
 
 constexpr const char* NETWORK_DISCOVERY_STATE_CAPSULE = "cura.native.NetworkDiscoveryState";
+constexpr const char* PROCESS_LAYERS_JOB_STATE_CAPSULE = "cura.native.ProcessLayersJobState";
+constexpr const char* START_SLICE_JOB_STATE_CAPSULE = "cura.native.StartSliceJobState";
 constexpr const char* SCENE_REGISTRY_STATE_CAPSULE = "cura.native.SceneRegistryState";
 
 PyObject* call_node_method(PyObject* node, const char* method);

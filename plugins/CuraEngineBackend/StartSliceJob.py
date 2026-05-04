@@ -6,7 +6,6 @@ from typing import List, Optional
 import pyArcus as Arcus  # For typing.
 
 from UM.Job import Job
-from UM.Scene.Scene import Scene  # For typing.
 
 from cura import PerformanceProfiler
 from cura.CuraApplication import CuraApplication
@@ -32,37 +31,33 @@ class StartSliceJob(Job):
 
     def __init__(self, slice_message: Arcus.PythonMessage) -> None:
         super().__init__()
-
-        self._scene: Scene = CuraApplication.getInstance().getController().getScene()
-        self._slice_message: Arcus.PythonMessage = slice_message
-        self._is_cancelled: bool = False
-        self._build_plate_number: Optional[int] = None
-        self._associated_disabled_extruders: List[int] = []
+        _cura_native_core.start_slice_job_initialize(self, slice_message)
 
     def getSliceMessage(self) -> Arcus.PythonMessage:
-        return self._slice_message
+        return _cura_native_core.start_slice_job_get_slice_message(self)
 
     def getAssociatedDisabledExtruders(self) -> List[int]:
-        return self._associated_disabled_extruders
+        return _cura_native_core.start_slice_job_get_associated_disabled_extruders(self)
 
     def setBuildPlate(self, build_plate_number: int) -> None:
-        self._build_plate_number = build_plate_number
+        _cura_native_core.start_slice_job_set_build_plate(self, build_plate_number)
+
+    def getBuildPlate(self) -> Optional[int]:
+        return _cura_native_core.start_slice_job_get_build_plate(self)
 
     def run(self) -> None:
         """Runs the job that initiates the slicing."""
-
-        with PerformanceProfiler.measure("slicing_prep.start_slice_job.run", build_plate=self._build_plate_number):
-            self._runMeasured()
+        _cura_native_core.start_slice_job_run(self)
 
     def _runMeasured(self) -> None:
         _cura_native_core.run_start_slice_job(self)
 
     def cancel(self) -> None:
         super().cancel()
-        self._is_cancelled = True
+        _cura_native_core.start_slice_job_cancel(self)
 
     def isCancelled(self) -> bool:
-        return self._is_cancelled
+        return _cura_native_core.start_slice_job_is_cancelled(self)
 
     def setIsCancelled(self, value: bool):
-        self._is_cancelled = value
+        _cura_native_core.start_slice_job_set_is_cancelled(self, value)
