@@ -1,13 +1,14 @@
 #Copyright (c) 2019 Ultimaker B.V.
 #Cura is released under the terms of the LGPLv3 or higher.
 
-from UM.Job import Job
 from UM.Application import Application
+from UM.Job import Job
 from UM.Message import Message
 from UM.i18n import i18nCatalog
 
 from cura import PerformanceProfiler
 from cura.Native import _cura_native_core
+
 catalog = i18nCatalog("cura")
 
 
@@ -38,7 +39,7 @@ class ProcessSlicedLayersJob(Job):
         return self._build_plate_number
 
     def run(self):
-        with PerformanceProfiler.measure("preview.process_sliced_layers_job", build_plate = self._build_plate_number):
+        with PerformanceProfiler.measure("preview.process_sliced_layers_job", build_plate=self._build_plate_number):
             self._runMeasured()
 
     def _runMeasured(self):

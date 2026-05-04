@@ -1,13 +1,11 @@
 # Copyright (c) 2019 Ultimaker B.V.
 # Cura is released under the terms of the LGPLv3 or higher.
-import math
 import numpy
 
 from typing import Optional, cast
 
 from UM.Qt.Bindings.Theme import Theme
 from UM.Qt.QtApplication import QtApplication
-from UM.Logger import Logger
 from cura.Native import _cura_native_core
 
 
@@ -51,40 +49,12 @@ class LayerPolygon:
 
         self._extruder = extruder
         self._types = line_types
-        unknown_types = numpy.where(self._types >= self.__number_of_types, self._types, None)
-        if unknown_types.any():
-            # Got faulty line data from the engine.
-            for idx in unknown_types:
-                Logger.warning(f"Found an unknown line type at: {idx}")
-                self._types[idx] = self.NoneType
         self._data = data
         self._line_widths = line_widths
         self._line_thicknesses = line_thicknesses
         self._line_feedrates = line_feedrates
 
-        self._vertex_begin = 0
-        self._vertex_end = 0
-        self._index_begin = 0
-        self._index_end = 0
-
-        self._jump_mask = self.__jump_map[self._types]
-        self._jump_count = numpy.sum(self._jump_mask)
-        self._mesh_line_count = len(self._types) - self._jump_count
-        self._vertex_count = self._mesh_line_count + numpy.sum(self._types[1:] == self._types[:-1])
-
-        # Buffering the colors shouldn't be necessary as it is not
-        # re-used and can save a lot of memory usage.
-        self._color_map = LayerPolygon.getColorMap()
-        self._colors: numpy.ndarray = self._color_map[self._types]
-
-        # When type is used as index returns true if type == LayerPolygon.InfillType
-        # or type == LayerPolygon.SkinType
-        # or type == LayerPolygon.SupportInfillType
-        # Should be generated in better way, not hardcoded.
-        self._is_infill_or_skin_type_map = numpy.array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], dtype=bool)
-
-        self._build_cache_line_mesh_mask: Optional[numpy.ndarray] = None
-        self._build_cache_needed_points: Optional[numpy.ndarray] = None
+        _cura_native_core.layer_polygon_initialize(self)
 
     def buildCache(self) -> None:
         _cura_native_core.layer_polygon_build_cache(self)
@@ -122,81 +92,41 @@ class LayerPolygon:
         :param indices: index numpy array to be filled
         """
 
-        if self._build_cache_line_mesh_mask is None or self._build_cache_needed_points is None:
-            self.buildCache()
-
-        if self._build_cache_line_mesh_mask is None or self._build_cache_needed_points is None:
-            Logger.log("w", "Failed to build cache for layer polygon")
-            return
-
-        line_mesh_mask = self._build_cache_line_mesh_mask
-        needed_points_list = self._build_cache_needed_points
-
-        # Index to the points we need to represent the line mesh.
-        # This is constructed by generating simple start and end points for each line.
-        # For line segment n, these are points n and n+1. Row n reads [n n+1]
-        # Then the indices for the points we don't need are thrown away based on the pre-calculated list.
-        index_list = (numpy.arange(len(self._types)).reshape((-1, 1)) + numpy.array([[0, 1]])).reshape((-1, 1))[needed_points_list.reshape((-1, 1))]
-
-        # The relative values of begin and end indices have already been set in buildCache, so we only need to offset them to the parents offset.
-        self._vertex_begin += vertex_offset
-        self._vertex_end += vertex_offset
-
-        # Points are picked based on the index list to get the vertices needed.
-        vertices[self._vertex_begin:self._vertex_end, :] = self._data[index_list, :]
-
-        # Create an array with colors for each vertex and remove the color data for the points that has been thrown away.
-        colors[self._vertex_begin:self._vertex_end, :] = numpy.tile(self._colors, (1, 2)).reshape((-1, 4))[needed_points_list.ravel()]
-
-        # Create an array with line widths and thicknesses for each vertex.
-        line_dimensions[self._vertex_begin:self._vertex_end, 0] = numpy.tile(self._line_widths, (1, 2)).reshape((-1, 1))[needed_points_list.ravel()][:, 0]
-        line_dimensions[self._vertex_begin:self._vertex_end, 1] = numpy.tile(self._line_thicknesses, (1, 2)).reshape((-1, 1))[needed_points_list.ravel()][:, 0]
-
-        # Create an array with feedrates for each line
-        feedrates[self._vertex_begin:self._vertex_end] = numpy.tile(self._line_feedrates, (1, 2)).reshape((-1, 1))[needed_points_list.ravel()][:, 0]
-
-        extruders[self._vertex_begin:self._vertex_end] = self._extruder
-
-        # Convert type per vertex to type per line
-        line_types[self._vertex_begin:self._vertex_end] = numpy.tile(self._types, (1, 2)).reshape((-1, 1))[needed_points_list.ravel()][:, 0]
-
-        # The relative values of begin and end indices have already been set in buildCache,
-        # so we only need to offset them to the parents offset.
-        self._index_begin += index_offset
-        self._index_end += index_offset
-
-        indices[self._index_begin:self._index_end, :] = numpy.arange(self._index_end-self._index_begin, dtype=numpy.int32).reshape((-1, 1))
-        # When the line type changes the index needs to be increased by 2.
-        indices[self._index_begin:self._index_end, :] += numpy.cumsum(needed_points_list[line_mesh_mask.ravel(), 0], dtype = numpy.int32).reshape((-1, 1))
-        # Each line segment goes from it's starting point p to p+1, offset by the vertex index.
-        # The -1 is to compensate for the necessarily True value of needed_points_list[0,0] which causes an unwanted +1 in cumsum above.
-        indices[self._index_begin:self._index_end, :] += numpy.array([self._vertex_begin - 1, self._vertex_begin])
-
-        self._build_cache_line_mesh_mask = None
-        self._build_cache_needed_points = None
+        _cura_native_core.layer_polygon_build(
+            self,
+            vertex_offset,
+            index_offset,
+            vertices,
+            colors,
+            line_dimensions,
+            feedrates,
+            extruders,
+            line_types,
+            indices,
+        )
 
     def getColors(self):
-        return self._colors
+        return _cura_native_core.layer_polygon_get_colors(self)
 
     def mapLineTypeToColor(self, line_types: numpy.ndarray) -> numpy.ndarray:
-        return self._color_map[line_types]
+        return _cura_native_core.layer_polygon_map_line_type_to_color(self, line_types)
 
     def isInfillOrSkinType(self, line_types: numpy.ndarray) -> numpy.ndarray:
-        return self._is_infill_or_skin_type_map[line_types]
+        return _cura_native_core.layer_polygon_is_infill_or_skin_type(self, line_types)
 
     def lineMeshVertexCount(self) -> int:
-        return self._vertex_end - self._vertex_begin
+        return _cura_native_core.layer_polygon_line_mesh_vertex_count(self)
 
     def lineMeshElementCount(self) -> int:
-        return self._index_end - self._index_begin
+        return _cura_native_core.layer_polygon_line_mesh_element_count(self)
 
     @property
     def extruder(self):
-        return self._extruder
+        return _cura_native_core.layer_polygon_get_extruder(self)
 
     @property
     def types(self):
-        return self._types
+        return _cura_native_core.layer_polygon_get_types(self)
 
     @property
     def lineLengths(self):
@@ -204,35 +134,35 @@ class LayerPolygon:
 
     @property
     def data(self):
-        return self._data
+        return _cura_native_core.layer_polygon_get_data(self)
 
     @property
     def elementCount(self):
-        return (self._index_end - self._index_begin) * 2  # The range of vertices multiplied by 2 since each vertex is used twice
+        return _cura_native_core.layer_polygon_get_element_count(self)
 
     @property
     def lineWidths(self):
-        return self._line_widths
+        return _cura_native_core.layer_polygon_get_line_widths(self)
 
     @property
     def lineThicknesses(self):
-        return self._line_thicknesses
+        return _cura_native_core.layer_polygon_get_line_thicknesses(self)
 
     @property
     def lineFeedrates(self):
-        return self._line_feedrates
+        return _cura_native_core.layer_polygon_get_line_feedrates(self)
 
     @property
     def jumpMask(self):
-        return self._jump_mask
+        return _cura_native_core.layer_polygon_get_jump_mask(self)
 
     @property
     def meshLineCount(self):
-        return self._mesh_line_count
+        return _cura_native_core.layer_polygon_get_mesh_line_count(self)
 
     @property
     def jumpCount(self):
-        return self._jump_count
+        return _cura_native_core.layer_polygon_get_jump_count(self)
 
     def getNormals(self) -> numpy.ndarray:
         return _cura_native_core.layer_polygon_get_normals(self)
@@ -261,6 +191,6 @@ class LayerPolygon:
                 theme.getColor("layerview_move_while_retracting").getRgbF(),  # MoveWhileRetracting
                 theme.getColor("layerview_move_while_unretracting").getRgbF(),  # MoveWhileUnretracting
                 theme.getColor("layerview_move_retraction").getRgbF(),  # StationaryRetractUnretract
-            ])
+            ], dtype = numpy.float32)
 
         return cls.__color_map

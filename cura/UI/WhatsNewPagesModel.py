@@ -47,7 +47,7 @@ class WhatsNewPagesModel(WelcomePagesModel):
                     highest = max(highest, page_no)
                     result[page_no] = os.path.join(folder_path, filename)
         except FileNotFoundError:
-            Logger.logException("w", "Could not find 'whats_new' folder for resource-type {0}".format(resource_type))
+            Logger.log("d", "Skipping optional 'whats_new' folder for resource-type %s", resource_type)
         return result, highest
 
     @staticmethod

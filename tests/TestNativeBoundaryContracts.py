@@ -15,6 +15,7 @@ from cura.Native.NativeContracts import (
 )
 from cura.Native import _convex_hull_core
 from cura import Layer as LayerModule
+from cura import LayerData as LayerDataModule
 from cura import LayerDataBuilder as LayerDataBuilderModule
 from cura import LayerPolygon as LayerPolygonModule
 from cura.Machines.Models import SettingVisibilityPresetsModel as SettingVisibilityPresetsModelModule
@@ -169,7 +170,7 @@ def test_start_slice_job_backend_plugin_payload_matches_golden():
     builder.addCube(10, 10, 10)
     node.setMeshData(builder.build())
     root.addChild(node)
-    node.callDecoration = MagicMock(side_effect = lambda name, *args, **kwargs: {
+    node.callDecoration = MagicMock(side_effect=lambda name, *args, **kwargs: {
         "isSliceable": True,
         "isNonPrintingMesh": False,
         "isAntiOverhangMesh": False,
@@ -177,7 +178,7 @@ def test_start_slice_job_backend_plugin_payload_matches_golden():
         "getActiveExtruderPosition": 0,
         "packTexture": None,
     }.get(name))
-    root.callDecoration = MagicMock(return_value = None)
+    root.callDecoration = MagicMock(return_value=None)
 
     scene = MagicMock()
     scene.getRoot.return_value = root
@@ -210,7 +211,7 @@ def test_start_slice_job_backend_plugin_payload_matches_golden():
     app.getBackendPlugins.return_value = [disabled_plugin, enabled_plugin]
 
     slice_message = _FakeArcusMessage()
-    with patch("plugins.CuraEngineBackend.StartSliceJob.CuraApplication.getInstance", return_value = app), \
+    with patch("plugins.CuraEngineBackend.StartSliceJob.CuraApplication.getInstance", return_value=app), \
             patch("plugins.CuraEngineBackend.StartSliceJob.Job.yieldThread"):
         job = StartSliceJob(slice_message)
         job.setBuildPlate(0)
@@ -240,7 +241,7 @@ def test_start_slice_job_run_measured_is_a_native_handoff():
     controller.getScene.return_value = scene
     application.getController.return_value = controller
 
-    with patch("plugins.CuraEngineBackend.StartSliceJob.CuraApplication.getInstance", return_value = application), \
+    with patch("plugins.CuraEngineBackend.StartSliceJob.CuraApplication.getInstance", return_value=application), \
             patch("plugins.CuraEngineBackend.StartSliceJob._cura_native_core.run_start_slice_job") as native_run:
         job = StartSliceJob(_FakeArcusMessage())
         job.setBuildPlate(0)
@@ -271,7 +272,7 @@ def test_cura_engine_backend_slice_is_a_native_handoff():
 def test_cura_engine_backend_auto_slice_state_is_a_native_handoff():
     backend = type("BackendShell", (), {})()
 
-    with patch.object(CuraEngineBackendModule._cura_native_core, "determine_backend_auto_slicing", return_value = True) as native_auto:
+    with patch.object(CuraEngineBackendModule._cura_native_core, "determine_backend_auto_slicing", return_value=True) as native_auto:
         result = CuraEngineBackendModule.CuraEngineBackend.determineAutoSlicing(backend)
 
     native_auto.assert_called_once_with(backend)
@@ -346,12 +347,64 @@ def test_process_sliced_layers_job_is_a_native_handoff():
     native_active_view.assert_called_once_with(job)
 
 
+def test_layer_data_builder_layer_management_is_a_native_handoff():
+    builder = object.__new__(LayerDataBuilderModule.LayerDataBuilder)
+    sentinel_layer = object()
+    sentinel_layers = {4: sentinel_layer}
+    sentinel_counts = {4: 12}
+
+    with patch.object(LayerDataBuilderModule._cura_native_core, "layer_data_builder_add_layer") as native_add, \
+            patch.object(LayerDataBuilderModule._cura_native_core, "layer_data_builder_get_layer", return_value = sentinel_layer) as native_get, \
+            patch.object(LayerDataBuilderModule._cura_native_core, "layer_data_builder_get_layers", return_value = sentinel_layers) as native_get_layers, \
+            patch.object(LayerDataBuilderModule._cura_native_core, "layer_data_builder_get_element_counts", return_value = sentinel_counts) as native_get_counts:
+        LayerDataBuilderModule.LayerDataBuilder.addLayer(builder, 4)
+        result = LayerDataBuilderModule.LayerDataBuilder.getLayer(builder, 4)
+        assert LayerDataBuilderModule.LayerDataBuilder.getLayers(builder) is sentinel_layers
+        assert LayerDataBuilderModule.LayerDataBuilder.getElementCounts(builder) is sentinel_counts
+
+    assert result is sentinel_layer
+    native_add.assert_called_once_with(builder, 4)
+    native_get.assert_called_once_with(builder, 4)
+    native_get_layers.assert_called_once_with(builder)
+    native_get_counts.assert_called_once_with(builder)
+
+
+def test_layer_data_builder_dimension_updates_are_native_handoffs():
+    builder = object.__new__(LayerDataBuilderModule.LayerDataBuilder)
+
+    with patch.object(LayerDataBuilderModule._cura_native_core, "layer_data_builder_set_layer_height") as native_height, \
+            patch.object(LayerDataBuilderModule._cura_native_core, "layer_data_builder_set_layer_thickness") as native_thickness:
+        LayerDataBuilderModule.LayerDataBuilder.setLayerHeight(builder, 5, 0.2)
+        LayerDataBuilderModule.LayerDataBuilder.setLayerThickness(builder, 5, 0.4)
+
+    native_height.assert_called_once_with(builder, 5, 0.2)
+    native_thickness.assert_called_once_with(builder, 5, 0.4)
+
+
+def test_layer_data_accessors_are_native_handoffs():
+    layer_data = LayerDataModule.LayerData(layers = {}, element_counts = {})
+    sentinel_layer = object()
+    sentinel_layers = {3: sentinel_layer}
+    sentinel_counts = {3: 8}
+
+    with patch.object(LayerDataModule._cura_native_core, "layer_data_get_layer", return_value = sentinel_layer) as native_get_layer, \
+            patch.object(LayerDataModule._cura_native_core, "layer_data_get_layers", return_value = sentinel_layers) as native_get_layers, \
+            patch.object(LayerDataModule._cura_native_core, "layer_data_get_element_counts", return_value = sentinel_counts) as native_get_counts:
+        assert LayerDataModule.LayerData.getLayer(layer_data, 3) is sentinel_layer
+        assert LayerDataModule.LayerData.getLayers(layer_data) is sentinel_layers
+        assert LayerDataModule.LayerData.getElementCounts(layer_data) is sentinel_counts
+
+    native_get_layer.assert_called_once_with(layer_data, 3)
+    native_get_layers.assert_called_once_with(layer_data)
+    native_get_counts.assert_called_once_with(layer_data)
+
+
 def test_layer_data_builder_build_is_a_native_handoff():
     builder = object.__new__(LayerDataBuilderModule.LayerDataBuilder)
     builder._layers = {0: object()}
-    material_color_map = numpy.array([[0.1, 0.2, 0.3, 1.0]], dtype = numpy.float32)
+    material_color_map = numpy.array([[0.1, 0.2, 0.3, 1.0]], dtype=numpy.float32)
 
-    with patch.object(LayerDataBuilderModule._cura_native_core, "build_layer_data", return_value = {"layer_data": True}) as native_build:
+    with patch.object(LayerDataBuilderModule._cura_native_core, "build_layer_data", return_value={"layer_data": True}) as native_build:
         result = LayerDataBuilderModule.LayerDataBuilder.build(builder, material_color_map, 0.5)
 
     assert result == {"layer_data": True}
@@ -361,27 +414,60 @@ def test_layer_data_builder_build_is_a_native_handoff():
 def test_layer_data_builder_build_measured_is_a_native_handoff():
     builder = object.__new__(LayerDataBuilderModule.LayerDataBuilder)
     builder._layers = {0: object()}
-    material_color_map = numpy.array([[0.1, 0.2, 0.3, 1.0]], dtype = numpy.float32)
+    material_color_map = numpy.array([[0.1, 0.2, 0.3, 1.0]], dtype=numpy.float32)
 
-    with patch.object(LayerDataBuilderModule._cura_native_core, "build_layer_data", return_value = {"layer_data": True}) as native_build:
+    with patch.object(LayerDataBuilderModule._cura_native_core, "build_layer_data", return_value={"layer_data": True}) as native_build:
         result = LayerDataBuilderModule.LayerDataBuilder._buildMeasured(builder, material_color_map, 0.5)
 
     assert result == {"layer_data": True}
     native_build.assert_called_once_with(builder, material_color_map, 0.5)
 
 
+def test_layer_data_builder_passes_non_contiguous_color_map_straight_to_native():
+    builder = object.__new__(LayerDataBuilderModule.LayerDataBuilder)
+    builder._layers = {0: object()}
+    material_color_map = numpy.arange(16, dtype=numpy.float64).reshape((2, 8))[:, ::2]
+
+    with patch.object(LayerDataBuilderModule._cura_native_core, "build_layer_data", return_value={"layer_data": True}) as native_build:
+        result = LayerDataBuilderModule.LayerDataBuilder.build(builder, material_color_map, 0.5)
+
+    assert result == {"layer_data": True}
+    native_build.assert_called_once_with(builder, material_color_map, 0.5)
+    assert material_color_map.flags.c_contiguous is False
+    assert material_color_map.dtype == numpy.float64
+
+
 def test_layer_preview_mesh_methods_are_native_handoffs():
     layer = object.__new__(LayerModule.Layer)
+    sentinel_polygons = [object()]
 
-    with patch.object(LayerModule._cura_native_core, "layer_line_mesh_vertex_count", return_value = 11) as native_vertices, \
-            patch.object(LayerModule._cura_native_core, "layer_line_mesh_element_count", return_value = 13) as native_elements, \
-            patch.object(LayerModule._cura_native_core, "build_preview_layer_mesh_or_jumps", side_effect = [{"mesh": True}, {"jumps": True}, {"shell": True}]) as native_build:
+    with patch.object(LayerModule._cura_native_core, "layer_get_height", return_value = 0.25) as native_get_height, \
+            patch.object(LayerModule._cura_native_core, "layer_get_thickness", return_value = 0.4) as native_get_thickness, \
+            patch.object(LayerModule._cura_native_core, "layer_get_polygons", return_value = sentinel_polygons) as native_get_polygons, \
+            patch.object(LayerModule._cura_native_core, "layer_get_element_count", return_value = 17) as native_get_element_count, \
+            patch.object(LayerModule._cura_native_core, "layer_set_height") as native_height, \
+            patch.object(LayerModule._cura_native_core, "layer_set_thickness") as native_thickness, \
+            patch.object(LayerModule._cura_native_core, "layer_line_mesh_vertex_count", return_value=11) as native_vertices, \
+            patch.object(LayerModule._cura_native_core, "layer_line_mesh_element_count", return_value=13) as native_elements, \
+            patch.object(LayerModule._cura_native_core, "build_preview_layer_mesh_or_jumps", side_effect=[{"mesh": True}, {"jumps": True}, {"shell": True}]) as native_build:
+        assert LayerModule.Layer.height.fget(layer) == 0.25
+        assert LayerModule.Layer.thickness.fget(layer) == 0.4
+        assert LayerModule.Layer.polygons.fget(layer) is sentinel_polygons
+        assert LayerModule.Layer.elementCount.fget(layer) == 17
+        LayerModule.Layer.setHeight(layer, 0.25)
+        LayerModule.Layer.setThickness(layer, 0.4)
         assert LayerModule.Layer.lineMeshVertexCount(layer) == 11
         assert LayerModule.Layer.lineMeshElementCount(layer) == 13
         assert LayerModule.Layer.createMesh(layer) == {"mesh": True}
         assert LayerModule.Layer.createJumps(layer) == {"jumps": True}
         assert LayerModule.Layer.createMeshOrJumps(layer, True) == {"shell": True}
 
+    native_get_height.assert_called_once_with(layer)
+    native_get_thickness.assert_called_once_with(layer)
+    native_get_polygons.assert_called_once_with(layer)
+    native_get_element_count.assert_called_once_with(layer)
+    native_height.assert_called_once_with(layer, 0.25)
+    native_thickness.assert_called_once_with(layer, 0.4)
     native_vertices.assert_called_once_with(layer)
     native_elements.assert_called_once_with(layer)
     assert native_build.call_args_list[0].args == (layer, True)
@@ -389,19 +475,120 @@ def test_layer_preview_mesh_methods_are_native_handoffs():
     assert native_build.call_args_list[2].args == (layer, True)
 
 
+def test_layer_build_is_a_native_handoff():
+    layer = object.__new__(LayerModule.Layer)
+    vertices = object()
+    colors = object()
+    line_dimensions = object()
+    feedrates = object()
+    extruders = object()
+    line_types = object()
+    indices = object()
+
+    with patch.object(LayerModule._cura_native_core, "layer_build", return_value=(11, 13)) as native_build:
+        result = LayerModule.Layer.build(layer, 3, 5, vertices, colors, line_dimensions, feedrates, extruders, line_types, indices)
+
+    assert result == (11, 13)
+    native_build.assert_called_once_with(layer, 3, 5, vertices, colors, line_dimensions, feedrates, extruders, line_types, indices)
+
+
 def test_layer_polygon_preview_helpers_are_native_handoffs():
     polygon = object.__new__(LayerPolygonModule.LayerPolygon)
+    line_types = numpy.array([[1], [8]], dtype=numpy.int32)
+    sentinel_colors = numpy.array([[1.0, 0.0, 0.0, 1.0]], dtype=numpy.float32)
+    sentinel_flags = numpy.array([[True], [False]], dtype=numpy.bool_)
+    sentinel_types = numpy.array([[1], [8]], dtype=numpy.int32)
+    sentinel_points = numpy.array([[0.0, 0.0, 0.0]], dtype=numpy.float32)
+    sentinel_line_widths = numpy.array([[0.4]], dtype=numpy.float32)
+    sentinel_line_thicknesses = numpy.array([[0.2]], dtype=numpy.float32)
+    sentinel_line_feedrates = numpy.array([[20.0]], dtype=numpy.float32)
+    sentinel_jump_mask = numpy.array([[False]], dtype=numpy.bool_)
 
     with patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_build_cache") as native_cache, \
-            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_line_lengths", return_value = numpy.array([1.5], dtype = numpy.float32)) as native_lengths, \
-            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_get_normals", return_value = numpy.array([[0.0, 0.0, 1.0]], dtype = numpy.float32)) as native_normals:
+            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_get_extruder", return_value = 2) as native_extruder, \
+            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_get_types", return_value = sentinel_types) as native_types, \
+            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_get_data", return_value = sentinel_points) as native_data, \
+            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_get_element_count", return_value = 10) as native_element_count, \
+            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_get_line_widths", return_value = sentinel_line_widths) as native_line_widths, \
+            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_get_line_thicknesses", return_value = sentinel_line_thicknesses) as native_line_thicknesses, \
+            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_get_line_feedrates", return_value = sentinel_line_feedrates) as native_line_feedrates, \
+            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_get_jump_mask", return_value = sentinel_jump_mask) as native_jump_mask, \
+            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_get_mesh_line_count", return_value = 7) as native_mesh_line_count, \
+            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_get_jump_count", return_value = 3) as native_jump_count, \
+            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_get_colors", return_value = sentinel_colors) as native_colors, \
+            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_map_line_type_to_color", return_value=numpy.array([[0.5, 0.5, 0.5, 1.0]], dtype=numpy.float32)) as native_map, \
+            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_is_infill_or_skin_type", return_value=sentinel_flags) as native_flags, \
+            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_line_mesh_vertex_count", return_value=7) as native_vertices, \
+            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_line_mesh_element_count", return_value=5) as native_elements, \
+            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_line_lengths", return_value=numpy.array([1.5], dtype=numpy.float32)) as native_lengths, \
+            patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_get_normals", return_value=numpy.array([[0.0, 0.0, 1.0]], dtype=numpy.float32)) as native_normals:
         LayerPolygonModule.LayerPolygon.buildCache(polygon)
-        assert numpy.array_equal(LayerPolygonModule.LayerPolygon.lineLengths.fget(polygon), numpy.array([1.5], dtype = numpy.float32))
-        assert numpy.array_equal(LayerPolygonModule.LayerPolygon.getNormals(polygon), numpy.array([[0.0, 0.0, 1.0]], dtype = numpy.float32))
+        assert LayerPolygonModule.LayerPolygon.extruder.fget(polygon) == 2
+        assert numpy.array_equal(LayerPolygonModule.LayerPolygon.types.fget(polygon), sentinel_types)
+        assert numpy.array_equal(LayerPolygonModule.LayerPolygon.data.fget(polygon), sentinel_points)
+        assert LayerPolygonModule.LayerPolygon.elementCount.fget(polygon) == 10
+        assert numpy.array_equal(LayerPolygonModule.LayerPolygon.lineWidths.fget(polygon), sentinel_line_widths)
+        assert numpy.array_equal(LayerPolygonModule.LayerPolygon.lineThicknesses.fget(polygon), sentinel_line_thicknesses)
+        assert numpy.array_equal(LayerPolygonModule.LayerPolygon.lineFeedrates.fget(polygon), sentinel_line_feedrates)
+        assert numpy.array_equal(LayerPolygonModule.LayerPolygon.jumpMask.fget(polygon), sentinel_jump_mask)
+        assert LayerPolygonModule.LayerPolygon.meshLineCount.fget(polygon) == 7
+        assert LayerPolygonModule.LayerPolygon.jumpCount.fget(polygon) == 3
+        assert numpy.array_equal(LayerPolygonModule.LayerPolygon.getColors(polygon), sentinel_colors)
+        assert numpy.array_equal(LayerPolygonModule.LayerPolygon.mapLineTypeToColor(polygon, line_types), numpy.array([[0.5, 0.5, 0.5, 1.0]], dtype=numpy.float32))
+        assert numpy.array_equal(LayerPolygonModule.LayerPolygon.isInfillOrSkinType(polygon, line_types), sentinel_flags)
+        assert LayerPolygonModule.LayerPolygon.lineMeshVertexCount(polygon) == 7
+        assert LayerPolygonModule.LayerPolygon.lineMeshElementCount(polygon) == 5
+        assert numpy.array_equal(LayerPolygonModule.LayerPolygon.lineLengths.fget(polygon), numpy.array([1.5], dtype=numpy.float32))
+        assert numpy.array_equal(LayerPolygonModule.LayerPolygon.getNormals(polygon), numpy.array([[0.0, 0.0, 1.0]], dtype=numpy.float32))
 
     native_cache.assert_called_once_with(polygon)
+    native_extruder.assert_called_once_with(polygon)
+    native_types.assert_called_once_with(polygon)
+    native_data.assert_called_once_with(polygon)
+    native_element_count.assert_called_once_with(polygon)
+    native_line_widths.assert_called_once_with(polygon)
+    native_line_thicknesses.assert_called_once_with(polygon)
+    native_line_feedrates.assert_called_once_with(polygon)
+    native_jump_mask.assert_called_once_with(polygon)
+    native_mesh_line_count.assert_called_once_with(polygon)
+    native_jump_count.assert_called_once_with(polygon)
+    native_colors.assert_called_once_with(polygon)
+    native_map.assert_called_once_with(polygon, line_types)
+    native_flags.assert_called_once_with(polygon, line_types)
+    native_vertices.assert_called_once_with(polygon)
+    native_elements.assert_called_once_with(polygon)
     native_lengths.assert_called_once_with(polygon)
     native_normals.assert_called_once_with(polygon)
+
+
+def test_layer_polygon_build_is_a_native_handoff():
+    polygon = object.__new__(LayerPolygonModule.LayerPolygon)
+    vertices = object()
+    colors = object()
+    line_dimensions = object()
+    feedrates = object()
+    extruders = object()
+    line_types = object()
+    indices = object()
+
+    with patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_build") as native_build:
+        LayerPolygonModule.LayerPolygon.build(polygon, 3, 5, vertices, colors, line_dimensions, feedrates, extruders, line_types, indices)
+
+    native_build.assert_called_once_with(polygon, 3, 5, vertices, colors, line_dimensions, feedrates, extruders, line_types, indices)
+
+
+def test_layer_polygon_constructor_is_a_native_handoff():
+    line_types = numpy.array([[1], [8]], dtype=numpy.uint8)
+    points = numpy.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=numpy.float32)
+    line_widths = numpy.array([[0.4], [0.1]], dtype=numpy.float32)
+    line_thicknesses = numpy.array([[0.2], [0.05]], dtype=numpy.float32)
+    line_feedrates = numpy.array([[25.0], [10.0]], dtype=numpy.float32)
+
+    with patch.object(LayerPolygonModule._cura_native_core, "layer_polygon_initialize") as native_initialize:
+        polygon = LayerPolygonModule.LayerPolygon(2, line_types, points, line_widths, line_thicknesses, line_feedrates)
+
+    assert polygon.extruder == 2
+    native_initialize.assert_called_once_with(polygon)
 
 
 def test_setting_visibility_model_shell_is_native_handoff():
@@ -425,7 +612,7 @@ def test_setting_visibility_model_shell_is_native_handoff():
 
 
 def test_objects_model_shell_is_native_handoff():
-    with patch.object(ObjectsModelModule.ListModel, "__init__", return_value = None), \
+    with patch.object(ObjectsModelModule.ListModel, "__init__", return_value=None), \
             patch.object(ObjectsModelModule._cura_native_core, "objects_model_initialize") as native_initialize:
         created = ObjectsModelModule.ObjectsModel()
 
@@ -434,7 +621,7 @@ def test_objects_model_shell_is_native_handoff():
     shell = type("ObjectsModelShell", (), {})()
     with ExitStack() as stack:
         native_set_build_plate = stack.enter_context(patch.object(ObjectsModelModule._cura_native_core, "objects_model_set_active_build_plate"))
-        native_get_nodes = stack.enter_context(patch.object(ObjectsModelModule._cura_native_core, "objects_model_get_nodes", return_value = ["node"]))
+        native_get_nodes = stack.enter_context(patch.object(ObjectsModelModule._cura_native_core, "objects_model_get_nodes", return_value=["node"]))
         native_scene_changed = stack.enter_context(patch.object(ObjectsModelModule._cura_native_core, "objects_model_on_scene_changed"))
         native_schedule = stack.enter_context(patch.object(ObjectsModelModule._cura_native_core, "objects_model_schedule_update"))
         native_update = stack.enter_context(patch.object(ObjectsModelModule._cura_native_core, "objects_model_update"))
@@ -458,12 +645,12 @@ def test_cura_engine_backend_lifecycle_helpers_are_native_handoffs():
     with ExitStack() as stack:
         native_initialize = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_initialize"))
         native_close = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_close"))
-        native_get_command = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_get_engine_command", return_value = ["engine"]))
+        native_get_command = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_get_engine_command", return_value=["engine"]))
         native_start_engine = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_start_engine"))
         native_begin_threads = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_begin_log_threads"))
         native_terminate_old = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_ensure_old_process_terminated"))
         native_flush_log = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_flush_backend_log"))
-        native_run_process = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_run_engine_process", return_value = object()))
+        native_run_process = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_run_engine_process", return_value=object()))
         native_store_thread = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_store_output_log_thread"))
         native_log_line = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_log_line"))
         native_start_plugins = stack.enter_context(patch.object(CuraEngineBackendModule._cura_native_core, "backend_start_plugins"))
@@ -551,11 +738,11 @@ def test_um3_manager_public_entrypoints_are_native_handoffs():
         native_local_add = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_add_manual_device"))
         native_local_remove = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_remove_manual_device"))
         native_local_refresh = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_refresh_connections"))
-        native_local_get = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_get_discovered_devices", return_value = {"device": object()}))
-        native_local_get_stored = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_get_stored_manual_addresses", return_value = ["10.0.0.8"]))
+        native_local_get = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_get_discovered_devices", return_value={"device": object()}))
+        native_local_get_stored = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_get_stored_manual_addresses", return_value=["10.0.0.8"]))
         native_local_store = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_store_manual_address"))
         native_local_remove_stored = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_remove_stored_manual_address"))
-        native_local_types = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_get_printer_type_identifiers", return_value = {"S5": "ultimaker_s5"}))
+        native_local_types = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_get_printer_type_identifiers", return_value={"S5": "ultimaker_s5"}))
         native_local_discovered = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_on_device_discovered"))
         native_local_removed = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_on_discovered_device_removed"))
         native_local_manual_response = stack.enter_context(patch.object(LocalClusterOutputDeviceManagerModule._cura_native_core, "local_cluster_output_device_manager_on_check_manual_device_response"))
@@ -567,7 +754,7 @@ def test_um3_manager_public_entrypoints_are_native_handoffs():
         native_cloud_clusters = stack.enter_context(patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_get_remote_clusters"))
         native_cloud_create_stacks = stack.enter_context(patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_create_machine_stacks"))
         native_cloud_update_outdated = stack.enter_context(patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_update_outdated_machine"))
-        native_cloud_create_machine = stack.enter_context(patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_create_machine_from_discovered_device", return_value = True))
+        native_cloud_create_machine = stack.enter_context(patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_create_machine_from_discovered_device", return_value=True))
         native_cloud_connect_active = stack.enter_context(patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_connect_to_active_machine"))
         native_cloud_set_metadata = stack.enter_context(patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_set_output_device_metadata"))
         native_cloud_connect_abstract = stack.enter_context(patch.object(CloudOutputDeviceManagerModule._cura_native_core, "cloud_output_device_manager_connect_to_abstract_output_device"))
@@ -649,7 +836,7 @@ def test_um3_manager_public_entrypoints_are_native_handoffs():
 def test_um3_output_device_plugin_shell_entrypoints_are_native_handoffs():
     plugin = type("PluginShell", (), {})()
 
-    with patch.object(UM3OutputDevicePluginModule.OutputDevicePlugin, "__init__", return_value = None), \
+    with patch.object(UM3OutputDevicePluginModule.OutputDevicePlugin, "__init__", return_value=None), \
             patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_initialize") as native_initialize:
         created = UM3OutputDevicePluginModule.UM3OutputDevicePlugin()
 
@@ -663,7 +850,7 @@ def test_um3_output_device_plugin_shell_entrypoints_are_native_handoffs():
         native_refresh = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_refresh_connections"))
         native_add_manual = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_add_manual_device"))
         native_remove_manual = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_remove_manual_device"))
-        native_get_discovered = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_get_discovered_devices", return_value = {"device": object()}))
+        native_get_discovered = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_get_discovered_devices", return_value={"device": object()}))
         native_associate = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_associate_active_machine_with_printer_device"))
 
         UM3OutputDevicePluginModule.UM3OutputDevicePlugin.start(plugin)
@@ -698,9 +885,9 @@ def test_zero_conf_client_entrypoints_are_native_handoffs():
             patch.object(ZeroConfClientModule._cura_native_core, "zero_conf_client_stop") as native_stop, \
             patch.object(ZeroConfClientModule._cura_native_core, "zero_conf_client_queue_service") as native_queue, \
             patch.object(ZeroConfClientModule._cura_native_core, "zero_conf_client_handle_on_service_changed_requests") as native_handle, \
-            patch.object(ZeroConfClientModule._cura_native_core, "zero_conf_client_on_service_changed", return_value = True) as native_changed, \
-            patch.object(ZeroConfClientModule._cura_native_core, "zero_conf_client_on_service_added", return_value = True) as native_added, \
-            patch.object(ZeroConfClientModule._cura_native_core, "zero_conf_client_on_service_removed", return_value = True) as native_removed:
+            patch.object(ZeroConfClientModule._cura_native_core, "zero_conf_client_on_service_changed", return_value=True) as native_changed, \
+            patch.object(ZeroConfClientModule._cura_native_core, "zero_conf_client_on_service_added", return_value=True) as native_added, \
+            patch.object(ZeroConfClientModule._cura_native_core, "zero_conf_client_on_service_removed", return_value=True) as native_removed:
         ZeroConfClientModule.ZeroConfClient.start(zero_conf_client)
         ZeroConfClientModule.ZeroConfClient.stop(zero_conf_client)
         ZeroConfClientModule.ZeroConfClient._queueService(zero_conf_client, zeroconf, service_type, name, state_change)

@@ -20,25 +20,25 @@ class Layer:
 
     @property
     def height(self):
-        return self._height
+        return _cura_native_core.layer_get_height(self)
 
     @property
     def thickness(self):
-        return self._thickness
+        return _cura_native_core.layer_get_thickness(self)
 
     @property
     def polygons(self) -> List[LayerPolygon]:
-        return self._polygons
+        return _cura_native_core.layer_get_polygons(self)
 
     @property
     def elementCount(self):
-        return self._element_count
+        return _cura_native_core.layer_get_element_count(self)
 
     def setHeight(self, height: float) -> None:
-        self._height = height
+        _cura_native_core.layer_set_height(self, height)
 
     def setThickness(self, thickness: float) -> None:
-        self._thickness = thickness
+        _cura_native_core.layer_set_thickness(self, thickness)
 
     def lineMeshVertexCount(self) -> int:
         return _cura_native_core.layer_line_mesh_vertex_count(self)
@@ -47,16 +47,18 @@ class Layer:
         return _cura_native_core.layer_line_mesh_element_count(self)
 
     def build(self, vertex_offset, index_offset, vertices, colors, line_dimensions, feedrates, extruders, line_types, indices):
-        result_vertex_offset = vertex_offset
-        result_index_offset = index_offset
-        self._element_count = 0
-        for polygon in self._polygons:
-            polygon.build(result_vertex_offset, result_index_offset, vertices, colors, line_dimensions, feedrates, extruders, line_types, indices)
-            result_vertex_offset += polygon.lineMeshVertexCount()
-            result_index_offset += polygon.lineMeshElementCount()
-            self._element_count += polygon.elementCount
-
-        return result_vertex_offset, result_index_offset
+        return _cura_native_core.layer_build(
+            self,
+            vertex_offset,
+            index_offset,
+            vertices,
+            colors,
+            line_dimensions,
+            feedrates,
+            extruders,
+            line_types,
+            indices,
+        )
 
     def createMesh(self) -> MeshData:
         return self.createMeshOrJumps(True)

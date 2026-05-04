@@ -34,59 +34,59 @@ PRODUCTION_PYTHON_SURFACES: Dict[str, PythonSurface] = {
     ),
     "convex_hull_scene_entry": PythonSurface(
         path = "cura/Scene/ConvexHullDecorator.py",
-        classification = "native_facade",
+        classification = "migration_candidate",
         owner = "scene",
         python_work = ("QObject decorator shell", "cache invalidation"),
-        native_task = "",
-        completion_gate = "C++ owns production convex-hull scene entry, group traversal, mesh extraction, hull computation, offset, adhesion margin, and head/fans Minkowski"
+        native_task = "native.convex_hull_scene_entry",
+        completion_gate = "C++ owns production convex-hull scene entry, group traversal, mesh extraction, hull computation, offset, adhesion margin, and head/fans Minkowski; the remaining migration work is removing the Python decorator/runtime shell outside Marketplace translation"
     ),
     "start_slice_job": PythonSurface(
         path = "plugins/CuraEngineBackend/StartSliceJob.py",
-        classification = "native_facade",
+        classification = "migration_candidate",
         owner = "slicing",
         python_work = ("Job shell", "performance timing"),
-        native_task = "",
-        completion_gate = "C++ owns CuraEngine job preflight, payload construction, and crash/account metadata assignment"
+        native_task = "native.start_slice_job_entry",
+        completion_gate = "C++ owns CuraEngine job preflight, payload construction, and crash/account metadata assignment; the remaining migration work is removing the Python Job entry shell outside Marketplace translation"
     ),
     "curaengine_backend": PythonSurface(
         path = "plugins/CuraEngineBackend/CuraEngineBackend.py",
-        classification = "native_facade",
+        classification = "migration_candidate",
         owner = "slicing",
         python_work = ("QObject backend shell", "snapshot/error UI hooks"),
-        native_task = "",
-        completion_gate = "C++ owns backend engine-path bootstrap, initialization signal wiring, engine command construction, backend process launch/log threads, slice scheduling, slice-job completion handling, engine send pipeline, socket/protocol bootstrap, reconnect handling, gcode/UUID bookkeeping, slicing-finished post-processing, backend lifecycle control, backend plugin lifecycle, timer control, and stack rewiring end to end"
+        native_task = "native.curaengine_backend_shell",
+        completion_gate = "C++ owns backend engine-path bootstrap, initialization signal wiring, engine command construction, backend process launch/log threads, slice scheduling, slice-job completion handling, engine send pipeline, socket/protocol bootstrap, reconnect handling, gcode/UUID bookkeeping, slicing-finished post-processing, backend lifecycle control, backend plugin lifecycle, timer control, and stack rewiring end to end; the remaining migration work is removing the Python QObject/runtime shell outside Marketplace translation"
     ),
     "process_sliced_layers_job": PythonSurface(
         path = "plugins/CuraEngineBackend/ProcessSlicedLayersJob.py",
-        classification = "native_facade",
+        classification = "migration_candidate",
         owner = "preview",
         python_work = ("Job shell", "progress message shell"),
-        native_task = "",
-        completion_gate = "C++ owns optimized-layer decoding, preview job execution, and SimulationView progress/update handling for the ProcessSlicedLayersJob entry point"
+        native_task = "native.process_sliced_layers_job_entry",
+        completion_gate = "C++ owns optimized-layer decoding, preview job execution, and SimulationView progress/update handling for the ProcessSlicedLayersJob entry point; the remaining migration work is removing the Python Job/progress shell outside Marketplace translation"
     ),
     "preview_layer_data_builder": PythonSurface(
         path = "cura/LayerDataBuilder.py",
-        classification = "native_facade",
+        classification = "migration_candidate",
         owner = "preview",
         python_work = ("MeshBuilder shell", "layer registry shell"),
-        native_task = "",
-        completion_gate = "C++ owns LayerDataBuilder.build(), preview layer-data packing, element counts, and render-data attribute output"
+        native_task = "native.preview_layer_data_builder_entry",
+        completion_gate = "C++ owns LayerDataBuilder.build(), preview layer-data packing, element counts, and render-data attribute output; the remaining migration work is removing the Python builder/runtime shell outside Marketplace translation"
     ),
     "preview_layer_mesh": PythonSurface(
         path = "cura/Layer.py",
-        classification = "native_facade",
+        classification = "migration_candidate",
         owner = "preview",
         python_work = ("Layer data shell", "property storage"),
-        native_task = "",
-        completion_gate = "C++ owns per-layer preview mesh and jump-mesh construction plus runtime line-mesh counting without Python Layer builders"
+        native_task = "native.preview_layer_mesh_entry",
+        completion_gate = "C++ owns per-layer preview mesh and jump-mesh construction plus runtime line-mesh counting without Python Layer builders; the remaining migration work is removing the Python Layer runtime shell outside Marketplace translation"
     ),
     "preview_layer_polygon": PythonSurface(
         path = "cura/LayerPolygon.py",
-        classification = "native_facade",
+        classification = "migration_candidate",
         owner = "preview",
         python_work = ("polygon state shell", "theme color-map access"),
-        native_task = "",
-        completion_gate = "C++ owns polygon cache preparation, preview mesh expansion, jump filtering, normals, and line statistics without Python LayerPolygon helpers"
+        native_task = "native.preview_layer_polygon_entry",
+        completion_gate = "C++ owns polygon cache preparation, preview mesh expansion, jump filtering, normals, and line statistics without Python LayerPolygon helpers; the remaining migration work is removing the Python LayerPolygon runtime shell outside Marketplace translation"
     ),
     "setting_visibility_model": PythonSurface(
         path = "cura/Machines/Models/SettingVisibilityPresetsModel.py",

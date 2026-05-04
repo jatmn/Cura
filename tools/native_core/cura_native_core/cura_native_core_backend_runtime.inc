@@ -2367,7 +2367,7 @@ PyObject* backend_on_quit(PyObject*, PyObject* args)
         Py_DECREF(process);
         return nullptr;
     }
-    const long return_code = PyLong_AsLong(return_code_object);
+    const long long return_code = PyLong_AsLongLong(return_code_object);
     Py_DECREF(return_code_object);
     if (PyErr_Occurred())
     {

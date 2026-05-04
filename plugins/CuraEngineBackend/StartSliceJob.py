@@ -2,14 +2,15 @@
 #  Cura is released under the terms of the LGPLv3 or higher.
 from enum import IntEnum
 from typing import List, Optional
+
 import pyArcus as Arcus  # For typing.
 
 from UM.Job import Job
-from UM.Scene.Scene import Scene #For typing.
+from UM.Scene.Scene import Scene  # For typing.
 
+from cura import PerformanceProfiler
 from cura.CuraApplication import CuraApplication
 from cura.Native import _cura_native_core
-from cura import PerformanceProfiler
 
 
 NON_PRINTING_MESH_SETTINGS = ["anti_overhang_mesh", "infill_mesh", "cutting_mesh"]
@@ -22,7 +23,7 @@ class StartJobResult(IntEnum):
     NothingToSlice = 4
     MaterialIncompatible = 5
     BuildPlateError = 6
-    ObjectSettingError = 7 #When an error occurs in per-object settings.
+    ObjectSettingError = 7  # When an error occurs in per-object settings.
     ObjectsWithDisabledExtruder = 8
 
 
@@ -50,7 +51,7 @@ class StartSliceJob(Job):
     def run(self) -> None:
         """Runs the job that initiates the slicing."""
 
-        with PerformanceProfiler.measure("slicing_prep.start_slice_job.run", build_plate = self._build_plate_number):
+        with PerformanceProfiler.measure("slicing_prep.start_slice_job.run", build_plate=self._build_plate_number):
             self._runMeasured()
 
     def _runMeasured(self) -> None:

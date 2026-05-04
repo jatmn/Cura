@@ -203,6 +203,508 @@ PyObject* layer_polygon_get_normals(PyObject*, PyObject* args)
     return layer_polygon_normals_internal(polygon);
 }
 
+int get_polygon_cached_span(PyObject* polygon, const char* begin_attribute, const char* end_attribute, long* out_span);
+
+PyObject* layer_polygon_build(PyObject*, PyObject* args)
+{
+    PyObject* polygon = nullptr;
+    PyObject* vertices = nullptr;
+    PyObject* colors = nullptr;
+    PyObject* line_dimensions = nullptr;
+    PyObject* feedrates = nullptr;
+    PyObject* extruders = nullptr;
+    PyObject* line_types = nullptr;
+    PyObject* indices = nullptr;
+    long vertex_offset = 0;
+    long index_offset = 0;
+    if (!PyArg_ParseTuple(args, "OllOOOOOOO:layer_polygon_build",
+                          &polygon,
+                          &vertex_offset,
+                          &index_offset,
+                          &vertices,
+                          &colors,
+                          &line_dimensions,
+                          &feedrates,
+                          &extruders,
+                          &line_types,
+                          &indices))
+    {
+        return nullptr;
+    }
+
+    if (layer_polygon_build_into_buffers_internal(
+            polygon,
+            static_cast<npy_intp>(vertex_offset),
+            static_cast<npy_intp>(index_offset),
+            vertices,
+            colors,
+            line_dimensions,
+            feedrates,
+            extruders,
+            line_types,
+            indices) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* layer_polygon_initialize(PyObject*, PyObject* args)
+{
+    PyObject* polygon = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_polygon_initialize", &polygon))
+    {
+        return nullptr;
+    }
+    if (layer_polygon_initialize_internal(polygon) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* layer_polygon_get_colors(PyObject*, PyObject* args)
+{
+    PyObject* polygon = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_polygon_get_colors", &polygon))
+    {
+        return nullptr;
+    }
+    return PyObject_GetAttrString(polygon, "_colors");
+}
+
+PyObject* layer_polygon_map_line_type_to_color(PyObject*, PyObject* args)
+{
+    PyObject* polygon = nullptr;
+    PyObject* line_types = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:layer_polygon_map_line_type_to_color", &polygon, &line_types))
+    {
+        return nullptr;
+    }
+    PyObject* color_map = PyObject_GetAttrString(polygon, "_color_map");
+    if (color_map == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* result = PyObject_GetItem(color_map, line_types);
+    Py_DECREF(color_map);
+    return result;
+}
+
+PyObject* layer_polygon_is_infill_or_skin_type(PyObject*, PyObject* args)
+{
+    PyObject* polygon = nullptr;
+    PyObject* line_types = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:layer_polygon_is_infill_or_skin_type", &polygon, &line_types))
+    {
+        return nullptr;
+    }
+    PyObject* line_type_map = PyObject_GetAttrString(polygon, "_is_infill_or_skin_type_map");
+    if (line_type_map == nullptr)
+    {
+        return nullptr;
+    }
+    PyObject* result = PyObject_GetItem(line_type_map, line_types);
+    Py_DECREF(line_type_map);
+    return result;
+}
+
+PyObject* layer_polygon_line_mesh_vertex_count(PyObject*, PyObject* args)
+{
+    PyObject* polygon = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_polygon_line_mesh_vertex_count", &polygon))
+    {
+        return nullptr;
+    }
+    long count = 0;
+    const int cached_result = get_polygon_cached_span(polygon, "_vertex_begin", "_vertex_end", &count);
+    if (cached_result != 0)
+    {
+        if (cached_result > 0)
+        {
+            PyErr_SetString(PyExc_AttributeError, "LayerPolygon cached vertex span is unavailable");
+        }
+        return nullptr;
+    }
+    return PyLong_FromLong(count);
+}
+
+PyObject* layer_polygon_line_mesh_element_count(PyObject*, PyObject* args)
+{
+    PyObject* polygon = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_polygon_line_mesh_element_count", &polygon))
+    {
+        return nullptr;
+    }
+    long count = 0;
+    const int cached_result = get_polygon_cached_span(polygon, "_index_begin", "_index_end", &count);
+    if (cached_result != 0)
+    {
+        if (cached_result > 0)
+        {
+            PyErr_SetString(PyExc_AttributeError, "LayerPolygon cached index span is unavailable");
+        }
+        return nullptr;
+    }
+    return PyLong_FromLong(count);
+}
+
+PyObject* layer_set_height(PyObject*, PyObject* args)
+{
+    PyObject* layer = nullptr;
+    PyObject* height = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:layer_set_height", &layer, &height))
+    {
+        return nullptr;
+    }
+    if (PyObject_SetAttrString(layer, "_height", height) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* layer_set_thickness(PyObject*, PyObject* args)
+{
+    PyObject* layer = nullptr;
+    PyObject* thickness = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:layer_set_thickness", &layer, &thickness))
+    {
+        return nullptr;
+    }
+    if (PyObject_SetAttrString(layer, "_thickness", thickness) != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* layer_data_builder_add_layer(PyObject*, PyObject* args)
+{
+    PyObject* builder = nullptr;
+    long layer_number = 0;
+    if (!PyArg_ParseTuple(args, "Ol:layer_data_builder_add_layer", &builder, &layer_number))
+    {
+        return nullptr;
+    }
+    PyObject* layer_object = get_layer_data_builder_layer_internal(builder, layer_number, true);
+    if (layer_object == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(layer_object);
+    Py_RETURN_NONE;
+}
+
+PyObject* layer_data_builder_get_layer(PyObject*, PyObject* args)
+{
+    PyObject* builder = nullptr;
+    long layer_number = 0;
+    if (!PyArg_ParseTuple(args, "Ol:layer_data_builder_get_layer", &builder, &layer_number))
+    {
+        return nullptr;
+    }
+    return get_layer_data_builder_layer_internal(builder, layer_number, false);
+}
+
+PyObject* layer_data_builder_set_layer_height(PyObject*, PyObject* args)
+{
+    PyObject* builder = nullptr;
+    PyObject* height = nullptr;
+    long layer_number = 0;
+    if (!PyArg_ParseTuple(args, "OlO:layer_data_builder_set_layer_height", &builder, &layer_number, &height))
+    {
+        return nullptr;
+    }
+    if (set_layer_data_builder_layer_attr_internal(builder, layer_number, height, "_height") != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* layer_data_builder_set_layer_thickness(PyObject*, PyObject* args)
+{
+    PyObject* builder = nullptr;
+    PyObject* thickness = nullptr;
+    long layer_number = 0;
+    if (!PyArg_ParseTuple(args, "OlO:layer_data_builder_set_layer_thickness", &builder, &layer_number, &thickness))
+    {
+        return nullptr;
+    }
+    if (set_layer_data_builder_layer_attr_internal(builder, layer_number, thickness, "_thickness") != 0)
+    {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* layer_data_builder_get_layers(PyObject*, PyObject* args)
+{
+    PyObject* builder = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_data_builder_get_layers", &builder))
+    {
+        return nullptr;
+    }
+    return get_layer_data_builder_layers_mapping(builder);
+}
+
+PyObject* layer_data_builder_get_element_counts(PyObject*, PyObject* args)
+{
+    PyObject* builder = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_data_builder_get_element_counts", &builder))
+    {
+        return nullptr;
+    }
+
+    PyObject* element_counts = PyObject_GetAttrString(builder, "_element_counts");
+    if (element_counts == nullptr)
+    {
+        return nullptr;
+    }
+    if (PyDict_Check(element_counts) == 0)
+    {
+        PyErr_SetString(PyExc_TypeError, "LayerDataBuilder._element_counts must be a dict");
+        Py_DECREF(element_counts);
+        return nullptr;
+    }
+    return element_counts;
+}
+
+PyObject* layer_data_get_layer(PyObject*, PyObject* args)
+{
+    PyObject* layer_data = nullptr;
+    PyObject* layer_key = nullptr;
+    if (!PyArg_ParseTuple(args, "OO:layer_data_get_layer", &layer_data, &layer_key))
+    {
+        return nullptr;
+    }
+
+    PyObject* layers_mapping = get_layer_data_dict_attr(layer_data, "_layers");
+    if (layers_mapping == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* layer_object = PyDict_GetItemWithError(layers_mapping, layer_key);
+    if (layer_object != nullptr)
+    {
+        Py_INCREF(layer_object);
+        Py_DECREF(layers_mapping);
+        return layer_object;
+    }
+    if (PyErr_Occurred())
+    {
+        Py_DECREF(layers_mapping);
+        return nullptr;
+    }
+
+    Py_DECREF(layers_mapping);
+    Py_INCREF(Py_None);
+    return Py_None;
+}
+
+PyObject* layer_data_get_layers(PyObject*, PyObject* args)
+{
+    PyObject* layer_data = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_data_get_layers", &layer_data))
+    {
+        return nullptr;
+    }
+    return get_layer_data_dict_attr(layer_data, "_layers");
+}
+
+PyObject* layer_data_get_element_counts(PyObject*, PyObject* args)
+{
+    PyObject* layer_data = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_data_get_element_counts", &layer_data))
+    {
+        return nullptr;
+    }
+    return get_layer_data_dict_attr(layer_data, "_element_counts");
+}
+
+int get_polygon_cached_span(PyObject* polygon, const char* begin_attribute, const char* end_attribute, long* out_span)
+{
+    PyObject* begin_object = PyObject_GetAttrString(polygon, begin_attribute);
+    PyObject* end_object = PyObject_GetAttrString(polygon, end_attribute);
+    if (begin_object == nullptr || end_object == nullptr)
+    {
+        PyErr_Clear();
+        Py_XDECREF(begin_object);
+        Py_XDECREF(end_object);
+        return 1;
+    }
+    if (PyLong_Check(begin_object) == 0 || PyLong_Check(end_object) == 0)
+    {
+        Py_DECREF(begin_object);
+        Py_DECREF(end_object);
+        return 1;
+    }
+
+    const long begin = PyLong_AsLong(begin_object);
+    const long end = PyLong_AsLong(end_object);
+    Py_DECREF(begin_object);
+    Py_DECREF(end_object);
+    if (PyErr_Occurred())
+    {
+        return -1;
+    }
+
+    *out_span = end - begin;
+    return 0;
+}
+
+PyObject* layer_get_height(PyObject*, PyObject* args)
+{
+    PyObject* layer = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_get_height", &layer))
+    {
+        return nullptr;
+    }
+    return PyObject_GetAttrString(layer, "_height");
+}
+
+PyObject* layer_get_thickness(PyObject*, PyObject* args)
+{
+    PyObject* layer = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_get_thickness", &layer))
+    {
+        return nullptr;
+    }
+    return PyObject_GetAttrString(layer, "_thickness");
+}
+
+PyObject* layer_get_polygons(PyObject*, PyObject* args)
+{
+    PyObject* layer = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_get_polygons", &layer))
+    {
+        return nullptr;
+    }
+    return PyObject_GetAttrString(layer, "_polygons");
+}
+
+PyObject* layer_get_element_count(PyObject*, PyObject* args)
+{
+    PyObject* layer = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_get_element_count", &layer))
+    {
+        return nullptr;
+    }
+    return PyObject_GetAttrString(layer, "_element_count");
+}
+
+PyObject* layer_polygon_get_extruder(PyObject*, PyObject* args)
+{
+    PyObject* polygon = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_polygon_get_extruder", &polygon))
+    {
+        return nullptr;
+    }
+    return PyObject_GetAttrString(polygon, "_extruder");
+}
+
+PyObject* layer_polygon_get_types(PyObject*, PyObject* args)
+{
+    PyObject* polygon = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_polygon_get_types", &polygon))
+    {
+        return nullptr;
+    }
+    return PyObject_GetAttrString(polygon, "_types");
+}
+
+PyObject* layer_polygon_get_data(PyObject*, PyObject* args)
+{
+    PyObject* polygon = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_polygon_get_data", &polygon))
+    {
+        return nullptr;
+    }
+    return PyObject_GetAttrString(polygon, "_data");
+}
+
+PyObject* layer_polygon_get_element_count(PyObject*, PyObject* args)
+{
+    PyObject* polygon = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_polygon_get_element_count", &polygon))
+    {
+        return nullptr;
+    }
+    long count = 0;
+    const int cached_result = get_polygon_cached_span(polygon, "_index_begin", "_index_end", &count);
+    if (cached_result != 0)
+    {
+        if (cached_result > 0)
+        {
+            PyErr_SetString(PyExc_AttributeError, "LayerPolygon cached index span is unavailable");
+        }
+        return nullptr;
+    }
+    return PyLong_FromLong(count * 2);
+}
+
+PyObject* layer_polygon_get_line_widths(PyObject*, PyObject* args)
+{
+    PyObject* polygon = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_polygon_get_line_widths", &polygon))
+    {
+        return nullptr;
+    }
+    return PyObject_GetAttrString(polygon, "_line_widths");
+}
+
+PyObject* layer_polygon_get_line_thicknesses(PyObject*, PyObject* args)
+{
+    PyObject* polygon = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_polygon_get_line_thicknesses", &polygon))
+    {
+        return nullptr;
+    }
+    return PyObject_GetAttrString(polygon, "_line_thicknesses");
+}
+
+PyObject* layer_polygon_get_line_feedrates(PyObject*, PyObject* args)
+{
+    PyObject* polygon = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_polygon_get_line_feedrates", &polygon))
+    {
+        return nullptr;
+    }
+    return PyObject_GetAttrString(polygon, "_line_feedrates");
+}
+
+PyObject* layer_polygon_get_jump_mask(PyObject*, PyObject* args)
+{
+    PyObject* polygon = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_polygon_get_jump_mask", &polygon))
+    {
+        return nullptr;
+    }
+    return PyObject_GetAttrString(polygon, "_jump_mask");
+}
+
+PyObject* layer_polygon_get_mesh_line_count(PyObject*, PyObject* args)
+{
+    PyObject* polygon = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_polygon_get_mesh_line_count", &polygon))
+    {
+        return nullptr;
+    }
+    return PyObject_GetAttrString(polygon, "_mesh_line_count");
+}
+
+PyObject* layer_polygon_get_jump_count(PyObject*, PyObject* args)
+{
+    PyObject* polygon = nullptr;
+    if (!PyArg_ParseTuple(args, "O:layer_polygon_get_jump_count", &polygon))
+    {
+        return nullptr;
+    }
+    return PyObject_GetAttrString(polygon, "_jump_count");
+}
+
 PyObject* layer_line_mesh_vertex_count(PyObject*, PyObject* args)
 {
     PyObject* layer = nullptr;
@@ -224,33 +726,23 @@ PyObject* layer_line_mesh_vertex_count(PyObject*, PyObject* args)
     for (Py_ssize_t polygon_index = 0; polygon_index < polygon_count; ++polygon_index)
     {
         PyObject* polygon = PySequence_Fast_GET_ITEM(polygon_sequence, polygon_index);
-        PyObject* begin_object = PyObject_GetAttrString(polygon, "_vertex_begin");
-        PyObject* end_object = PyObject_GetAttrString(polygon, "_vertex_end");
-        if (begin_object != nullptr && end_object != nullptr && PyLong_Check(begin_object) != 0 && PyLong_Check(end_object) != 0)
+        long count = 0;
+        const int cached_result = get_polygon_cached_span(polygon, "_vertex_begin", "_vertex_end", &count);
+        if (cached_result < 0)
         {
-            const long begin = PyLong_AsLong(begin_object);
-            const long end = PyLong_AsLong(end_object);
-            Py_DECREF(begin_object);
-            Py_DECREF(end_object);
+            Py_DECREF(polygon_sequence);
+            return nullptr;
+        }
+        if (cached_result > 0)
+        {
+            PyObject* count_object = PyObject_CallMethod(polygon, "lineMeshVertexCount", nullptr);
+            count = count_object != nullptr ? PyLong_AsLong(count_object) : 0;
+            Py_XDECREF(count_object);
             if (PyErr_Occurred())
             {
                 Py_DECREF(polygon_sequence);
                 return nullptr;
             }
-            total += end - begin;
-            continue;
-        }
-        PyErr_Clear();
-        Py_XDECREF(begin_object);
-        Py_XDECREF(end_object);
-
-        PyObject* count_object = PyObject_CallMethod(polygon, "lineMeshVertexCount", nullptr);
-        const long count = count_object != nullptr ? PyLong_AsLong(count_object) : 0;
-        Py_XDECREF(count_object);
-        if (PyErr_Occurred())
-        {
-            Py_DECREF(polygon_sequence);
-            return nullptr;
         }
         total += count;
     }
@@ -280,39 +772,68 @@ PyObject* layer_line_mesh_element_count(PyObject*, PyObject* args)
     for (Py_ssize_t polygon_index = 0; polygon_index < polygon_count; ++polygon_index)
     {
         PyObject* polygon = PySequence_Fast_GET_ITEM(polygon_sequence, polygon_index);
-        PyObject* begin_object = PyObject_GetAttrString(polygon, "_index_begin");
-        PyObject* end_object = PyObject_GetAttrString(polygon, "_index_end");
-        if (begin_object != nullptr && end_object != nullptr && PyLong_Check(begin_object) != 0 && PyLong_Check(end_object) != 0)
+        long count = 0;
+        const int cached_result = get_polygon_cached_span(polygon, "_index_begin", "_index_end", &count);
+        if (cached_result < 0)
         {
-            const long begin = PyLong_AsLong(begin_object);
-            const long end = PyLong_AsLong(end_object);
-            Py_DECREF(begin_object);
-            Py_DECREF(end_object);
+            Py_DECREF(polygon_sequence);
+            return nullptr;
+        }
+        if (cached_result > 0)
+        {
+            PyObject* count_object = PyObject_CallMethod(polygon, "lineMeshElementCount", nullptr);
+            count = count_object != nullptr ? PyLong_AsLong(count_object) : 0;
+            Py_XDECREF(count_object);
             if (PyErr_Occurred())
             {
                 Py_DECREF(polygon_sequence);
                 return nullptr;
             }
-            total += end - begin;
-            continue;
-        }
-        PyErr_Clear();
-        Py_XDECREF(begin_object);
-        Py_XDECREF(end_object);
-
-        PyObject* count_object = PyObject_CallMethod(polygon, "lineMeshElementCount", nullptr);
-        const long count = count_object != nullptr ? PyLong_AsLong(count_object) : 0;
-        Py_XDECREF(count_object);
-        if (PyErr_Occurred())
-        {
-            Py_DECREF(polygon_sequence);
-            return nullptr;
         }
         total += count;
     }
 
     Py_DECREF(polygon_sequence);
     return PyLong_FromLong(total);
+}
+
+PyObject* layer_build(PyObject*, PyObject* args)
+{
+    PyObject* layer = nullptr;
+    PyObject* vertices = nullptr;
+    PyObject* colors = nullptr;
+    PyObject* line_dimensions = nullptr;
+    PyObject* feedrates = nullptr;
+    PyObject* extruders = nullptr;
+    PyObject* line_types = nullptr;
+    PyObject* indices = nullptr;
+    long vertex_offset = 0;
+    long index_offset = 0;
+    if (!PyArg_ParseTuple(args, "OllOOOOOOO:layer_build",
+                          &layer,
+                          &vertex_offset,
+                          &index_offset,
+                          &vertices,
+                          &colors,
+                          &line_dimensions,
+                          &feedrates,
+                          &extruders,
+                          &line_types,
+                          &indices))
+    {
+        return nullptr;
+    }
+    return layer_build_internal(
+        layer,
+        static_cast<npy_intp>(vertex_offset),
+        static_cast<npy_intp>(index_offset),
+        vertices,
+        colors,
+        line_dimensions,
+        feedrates,
+        extruders,
+        line_types,
+        indices);
 }
 
 PyObject* build_preview_layer_mesh_or_jumps(PyObject*, PyObject* args)

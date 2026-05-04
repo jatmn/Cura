@@ -1258,6 +1258,52 @@ PyObject* raw_lookup_stack_property(PyObject* stack, PyObject* key, const char* 
     Py_RETURN_NONE;
 }
 
+PyObject* get_extruder_stack_next_stack(PyObject* extruder_stack);
+
+PyObject* inherited_lookup_stack_property(PyObject* stack, PyObject* key, const char* property, int skip_non_user_top_value = 0,
+                                          int include_definition = 1)
+{
+    PyObject* value = raw_lookup_stack_property(stack, key, property, skip_non_user_top_value, include_definition);
+    if (value == nullptr)
+    {
+        return nullptr;
+    }
+    if (value != Py_None || std::strcmp(property, "value") == 0 || std::strcmp(property, "state") == 0 ||
+        std::strcmp(property, "validationState") == 0)
+    {
+        return value;
+    }
+    Py_DECREF(value);
+
+    if (!PyObject_HasAttrString(stack, "getNextStack") && !PyObject_HasAttrString(stack, "_next_stack"))
+    {
+        Py_RETURN_NONE;
+    }
+
+    PyObject* next_stack = nullptr;
+    if (PyObject_HasAttrString(stack, "_next_stack"))
+    {
+        next_stack = get_extruder_stack_next_stack(stack);
+    }
+    else
+    {
+        next_stack = PyObject_CallMethod(stack, "getNextStack", nullptr);
+    }
+    if (next_stack == nullptr)
+    {
+        return nullptr;
+    }
+    if (next_stack == Py_None)
+    {
+        Py_DECREF(next_stack);
+        Py_RETURN_NONE;
+    }
+
+    PyObject* inherited = inherited_lookup_stack_property(next_stack, key, property, skip_non_user_top_value, include_definition);
+    Py_DECREF(next_stack);
+    return inherited;
+}
+
 int value_needs_python_fallback(PyObject* stack, PyObject* key, PyObject* value)
 {
     if (value == nullptr)
@@ -1472,7 +1518,7 @@ PyObject* get_extruder_stack_next_stack(PyObject* extruder_stack)
 
 PyObject* lookup_limit_to_extruder_property(PyObject* stack, PyObject* key)
 {
-    PyObject* limit = raw_lookup_stack_property(stack, key, "limit_to_extruder");
+    PyObject* limit = inherited_lookup_stack_property(stack, key, "limit_to_extruder");
     if (limit == nullptr || limit == Py_None)
     {
         return limit;
@@ -1485,7 +1531,14 @@ PyObject* lookup_limit_to_extruder_property(PyObject* stack, PyObject* key)
     }
     PyErr_Clear();
 
-    if (!PyUnicode_Check(limit) || !PyObject_HasAttrString(stack, "getProperty"))
+    if (PyCallable_Check(limit))
+    {
+        PyObject* evaluated = PyObject_CallFunctionObjArgs(limit, stack, nullptr);
+        Py_DECREF(limit);
+        return evaluated;
+    }
+
+    if (!PyObject_HasAttrString(stack, "getProperty"))
     {
         return limit;
     }
@@ -1548,7 +1601,7 @@ PyObject* native_resolve_stack_property(PyObject* stack, PyObject* key, const ch
 
     if (is_extruder_stack)
     {
-        PyObject* settable = raw_lookup_stack_property(stack, key, "settable_per_extruder");
+        PyObject* settable = inherited_lookup_stack_property(stack, key, "settable_per_extruder");
         if (settable == nullptr)
         {
             return nullptr;
@@ -1620,7 +1673,7 @@ PyObject* native_resolve_stack_property(PyObject* stack, PyObject* key, const ch
         const long limit = raw_limit_to_extruder_value(stack, key, &has_limit);
         if (has_limit && limit >= 0)
         {
-            PyObject* settable = raw_lookup_stack_property(stack, key, "settable_per_extruder");
+            PyObject* settable = inherited_lookup_stack_property(stack, key, "settable_per_extruder");
             if (settable == nullptr)
             {
                 return nullptr;
@@ -1664,7 +1717,7 @@ PyObject* native_resolve_stack_property(PyObject* stack, PyObject* key, const ch
         }
         if (has_limit && effective_limit >= 0)
         {
-            PyObject* settable = raw_lookup_stack_property(stack, key, "settable_per_extruder");
+            PyObject* settable = inherited_lookup_stack_property(stack, key, "settable_per_extruder");
             if (settable == nullptr)
             {
                 return nullptr;
@@ -1974,7 +2027,7 @@ int append_setting_message(PyObject* settings_message, PyObject* name, PyObject*
 
 int rounded_long_from_object(PyObject* object, long& result)
 {
-    PyObject* number = PyNumber_Float(object);
+    PyObject* number = PyUnicode_Check(object) ? PyFloat_FromString(object) : PyNumber_Float(object);
     if (number == nullptr)
     {
         return -1;
@@ -2056,6 +2109,11 @@ PyObject* append_global_inherits_stack_message(PyObject*, PyObject* args)
         {
             Py_DECREF(key_sequence);
             return nullptr;
+        }
+        if (limit == Py_None)
+        {
+            Py_DECREF(limit);
+            continue;
         }
         long extruder_position = 0;
         const int rounded = rounded_long_from_object(limit, extruder_position);
@@ -2275,7 +2333,8 @@ PyObject* append_all_extruder_settings_messages(PyObject*, PyObject* args)
     Py_RETURN_NONE;
 }
 
-int add_setting_relations(PyObject* relations_set, PyObject* relations, PyObject* requires_target_type)
+int add_setting_relations(PyObject* relations_set, PyObject* relations, PyObject* requires_target_type,
+                          PyObject* inherited_limits = nullptr, int has_original_limit = 0, long original_limit = -1)
 {
     PyObject* sequence = PySequence_Fast(relations, "relations must be a sequence");
     if (sequence == nullptr)
@@ -2330,8 +2389,51 @@ int add_setting_relations(PyObject* relations_set, PyObject* relations, PyObject
             return -1;
         }
         const int add_key_result = PySet_Add(relations_set, target_key);
+        if (add_key_result >= 0 && inherited_limits != nullptr && has_original_limit)
+        {
+            PyObject* existing_limit = PyDict_GetItemWithError(inherited_limits, target_key);
+            if (existing_limit == nullptr && PyErr_Occurred())
+            {
+                Py_DECREF(target_key);
+                Py_DECREF(target_relations);
+                Py_DECREF(sequence);
+                return -1;
+            }
+            if (existing_limit == nullptr)
+            {
+                PyObject* original_limit_value = PyLong_FromLong(original_limit);
+                const int set_limit_result = original_limit_value != nullptr ? PyDict_SetItem(inherited_limits, target_key, original_limit_value) : -1;
+                Py_XDECREF(original_limit_value);
+                if (set_limit_result < 0)
+                {
+                    Py_DECREF(target_key);
+                    Py_DECREF(target_relations);
+                    Py_DECREF(sequence);
+                    return -1;
+                }
+            }
+            else if (existing_limit != Py_None)
+            {
+                const long existing_limit_value = PyLong_AsLong(existing_limit);
+                if (PyErr_Occurred())
+                {
+                    Py_DECREF(target_key);
+                    Py_DECREF(target_relations);
+                    Py_DECREF(sequence);
+                    return -1;
+                }
+                if (existing_limit_value != original_limit && PyDict_SetItem(inherited_limits, target_key, Py_None) < 0)
+                {
+                    Py_DECREF(target_key);
+                    Py_DECREF(target_relations);
+                    Py_DECREF(sequence);
+                    return -1;
+                }
+            }
+        }
         Py_DECREF(target_key);
-        if (add_key_result < 0 || add_setting_relations(relations_set, target_relations, requires_target_type) < 0)
+        if (add_key_result < 0 ||
+            add_setting_relations(relations_set, target_relations, requires_target_type, inherited_limits, has_original_limit, original_limit) < 0)
         {
             Py_DECREF(target_relations);
             Py_DECREF(sequence);
@@ -2651,10 +2753,14 @@ PyObject* append_per_object_settings_message(PyObject*, PyObject* args)
     PyObject* top = PyObject_CallMethod(stack, "getTop", nullptr);
     PyObject* changed_keys_source = top != nullptr ? PyObject_CallMethod(top, "getAllKeys", nullptr) : nullptr;
     PyObject* changed_keys = changed_keys_source != nullptr ? PySet_New(changed_keys_source) : nullptr;
-    if (changed_keys_source == nullptr || changed_keys == nullptr)
+    PyObject* original_changed_keys = changed_keys_source != nullptr ? PySet_New(changed_keys_source) : nullptr;
+    PyObject* inherited_limits = changed_keys != nullptr ? PyDict_New() : nullptr;
+    if (changed_keys_source == nullptr || changed_keys == nullptr || original_changed_keys == nullptr || inherited_limits == nullptr)
     {
         Py_XDECREF(changed_keys_source);
         Py_XDECREF(changed_keys);
+        Py_XDECREF(original_changed_keys);
+        Py_XDECREF(inherited_limits);
         Py_XDECREF(top);
         Py_DECREF(stack);
         return nullptr;
@@ -2665,6 +2771,8 @@ PyObject* append_per_object_settings_message(PyObject*, PyObject* args)
     if (source_iterator == nullptr)
     {
         Py_DECREF(changed_keys);
+        Py_DECREF(original_changed_keys);
+        Py_DECREF(inherited_limits);
         Py_DECREF(top);
         Py_DECREF(stack);
         return nullptr;
@@ -2678,11 +2786,46 @@ PyObject* append_per_object_settings_message(PyObject*, PyObject* args)
         Py_XDECREF(instance);
         PyObject* relations = definition != nullptr ? PyObject_GetAttrString(definition, "relations") : nullptr;
         Py_XDECREF(definition);
-        if (relations == nullptr || add_setting_relations(changed_keys, relations, requires_target_type) < 0)
+        PyObject* limit = lookup_limit_to_extruder_property(stack, key);
+        long original_limit = -1;
+        int has_original_limit = 0;
+        if (limit == nullptr)
         {
             Py_XDECREF(relations);
             Py_DECREF(source_iterator);
             Py_DECREF(changed_keys);
+            Py_DECREF(original_changed_keys);
+            Py_DECREF(inherited_limits);
+            Py_DECREF(top);
+            Py_DECREF(stack);
+            return nullptr;
+        }
+        if (limit != Py_None)
+        {
+            const int rounded = rounded_long_from_object(limit, original_limit);
+            if (rounded < 0)
+            {
+                Py_DECREF(limit);
+                Py_XDECREF(relations);
+                Py_DECREF(source_iterator);
+                Py_DECREF(changed_keys);
+                Py_DECREF(original_changed_keys);
+                Py_DECREF(inherited_limits);
+                Py_DECREF(top);
+                Py_DECREF(stack);
+                return nullptr;
+            }
+            has_original_limit = rounded == 0 && original_limit >= 0;
+        }
+        Py_DECREF(limit);
+        if (relations == nullptr ||
+            add_setting_relations(changed_keys, relations, requires_target_type, inherited_limits, has_original_limit, original_limit) < 0)
+        {
+            Py_XDECREF(relations);
+            Py_DECREF(source_iterator);
+            Py_DECREF(changed_keys);
+            Py_DECREF(original_changed_keys);
+            Py_DECREF(inherited_limits);
             Py_DECREF(top);
             Py_DECREF(stack);
             return nullptr;
@@ -2694,6 +2837,8 @@ PyObject* append_per_object_settings_message(PyObject*, PyObject* args)
     if (PyErr_Occurred())
     {
         Py_DECREF(changed_keys);
+        Py_DECREF(original_changed_keys);
+        Py_DECREF(inherited_limits);
         Py_DECREF(stack);
         return nullptr;
     }
@@ -2703,6 +2848,8 @@ PyObject* append_per_object_settings_message(PyObject*, PyObject* args)
     {
         Py_XDECREF(extruder_key);
         Py_DECREF(changed_keys);
+        Py_DECREF(original_changed_keys);
+        Py_DECREF(inherited_limits);
         Py_DECREF(stack);
         return nullptr;
     }
@@ -2712,6 +2859,8 @@ PyObject* append_per_object_settings_message(PyObject*, PyObject* args)
     if (changed_iterator == nullptr)
     {
         Py_DECREF(changed_keys);
+        Py_DECREF(original_changed_keys);
+        Py_DECREF(inherited_limits);
         Py_DECREF(stack);
         return nullptr;
     }
@@ -2719,23 +2868,75 @@ PyObject* append_per_object_settings_message(PyObject*, PyObject* args)
     {
         PyObject* limit = lookup_limit_to_extruder_property(stack, key);
         long extruder = 0;
-        const int rounded = limit != nullptr ? rounded_long_from_object(limit, extruder) : -1;
+        int rounded = -1;
+        if (limit == Py_None)
+        {
+            rounded = 1;
+        }
+        else if (limit != nullptr)
+        {
+            rounded = rounded_long_from_object(limit, extruder);
+        }
         Py_XDECREF(limit);
         if (rounded < 0)
         {
             Py_DECREF(key);
             Py_DECREF(changed_iterator);
             Py_DECREF(changed_keys);
+            Py_DECREF(original_changed_keys);
+            Py_DECREF(inherited_limits);
             Py_DECREF(stack);
             return nullptr;
         }
-        const int has_original_limit = rounded == 0 && extruder >= 0 ? 1 : 0;
+        int has_original_limit = rounded == 0 && extruder >= 0 ? 1 : 0;
+        const int is_original_changed_key = PySet_Contains(original_changed_keys, key);
+        if (is_original_changed_key < 0)
+        {
+            Py_DECREF(key);
+            Py_DECREF(changed_iterator);
+            Py_DECREF(changed_keys);
+            Py_DECREF(original_changed_keys);
+            Py_DECREF(inherited_limits);
+            Py_DECREF(stack);
+            return nullptr;
+        }
+        if (!has_original_limit && !is_original_changed_key)
+        {
+            PyObject* inherited_limit = PyDict_GetItemWithError(inherited_limits, key);
+            if (inherited_limit == nullptr && PyErr_Occurred())
+            {
+                Py_DECREF(key);
+                Py_DECREF(changed_iterator);
+                Py_DECREF(changed_keys);
+                Py_DECREF(original_changed_keys);
+                Py_DECREF(inherited_limits);
+                Py_DECREF(stack);
+                return nullptr;
+            }
+            if (inherited_limit != nullptr && inherited_limit != Py_None)
+            {
+                extruder = PyLong_AsLong(inherited_limit);
+                if (PyErr_Occurred())
+                {
+                    Py_DECREF(key);
+                    Py_DECREF(changed_iterator);
+                    Py_DECREF(changed_keys);
+                    Py_DECREF(original_changed_keys);
+                    Py_DECREF(inherited_limits);
+                    Py_DECREF(stack);
+                    return nullptr;
+                }
+                has_original_limit = 1;
+            }
+        }
         PyObject* value = native_resolve_stack_property(stack, key, "value", 1, 0, has_original_limit, extruder);
         if (value == nullptr)
         {
             Py_DECREF(key);
             Py_DECREF(changed_iterator);
             Py_DECREF(changed_keys);
+            Py_DECREF(original_changed_keys);
+            Py_DECREF(inherited_limits);
             Py_DECREF(stack);
             return nullptr;
         }
@@ -2746,12 +2947,16 @@ PyObject* append_per_object_settings_message(PyObject*, PyObject* args)
         {
             Py_DECREF(changed_iterator);
             Py_DECREF(changed_keys);
+            Py_DECREF(original_changed_keys);
+            Py_DECREF(inherited_limits);
             Py_DECREF(stack);
             return nullptr;
         }
     }
     Py_DECREF(changed_iterator);
     Py_DECREF(changed_keys);
+    Py_DECREF(original_changed_keys);
+    Py_DECREF(inherited_limits);
     Py_DECREF(stack);
     if (PyErr_Occurred())
     {
@@ -2769,7 +2974,176 @@ int record_disabled_extruder(std::vector<long>& disabled_extruders, long extrude
     return 0;
 }
 
-int check_slice_node_extruders(PyObject* node, const std::vector<int>& extruders_enabled, std::vector<long>& disabled_extruders)
+const std::map<std::string, std::vector<const char*>> MESHGROUP_EXTRUDER_SETTINGS = {
+    {"wall_extruder_nr", {"wall_0_extruder_nr", "wall_x_extruder_nr"}},
+    {"wall_0_extruder_nr", {"wall_0_extruder_nr"}},
+    {"wall_x_extruder_nr", {"wall_x_extruder_nr"}},
+    {"top_bottom_extruder_nr", {"top_bottom_extruder_nr", "roofing_extruder_nr", "flooring_extruder_nr"}},
+    {"roofing_extruder_nr", {"roofing_extruder_nr"}},
+    {"flooring_extruder_nr", {"flooring_extruder_nr"}},
+    {"infill_extruder_nr", {"infill_extruder_nr"}},
+    {"support_extruder_nr", {"support_infill_extruder_nr", "support_extruder_nr_layer_0", "support_interface_extruder_nr",
+                             "support_roof_extruder_nr", "support_bottom_extruder_nr"}},
+    {"support_infill_extruder_nr", {"support_infill_extruder_nr"}},
+    {"support_extruder_nr_layer_0", {"support_extruder_nr_layer_0"}},
+    {"support_interface_extruder_nr", {"support_interface_extruder_nr", "support_roof_extruder_nr", "support_bottom_extruder_nr"}},
+    {"support_roof_extruder_nr", {"support_roof_extruder_nr"}},
+    {"support_bottom_extruder_nr", {"support_bottom_extruder_nr"}},
+    {"adhesion_extruder_nr", {"skirt_brim_extruder_nr", "raft_base_extruder_nr", "raft_interface_extruder_nr", "raft_surface_extruder_nr"}},
+    {"skirt_brim_extruder_nr", {"skirt_brim_extruder_nr"}},
+    {"raft_base_extruder_nr", {"raft_base_extruder_nr"}},
+    {"raft_interface_extruder_nr", {"raft_interface_extruder_nr"}},
+    {"raft_surface_extruder_nr", {"raft_surface_extruder_nr"}},
+};
+
+PyObject* get_mesh_group_parent(PyObject* node)
+{
+    PyObject* parent = call_node_method(node, "getParent");
+    if (parent == nullptr)
+    {
+        return nullptr;
+    }
+    if (parent == Py_None)
+    {
+        return parent;
+    }
+
+    PyObject* parent_is_group = call_node_decoration(parent, "isGroup");
+    const int parent_is_group_value = parent_is_group != nullptr ? as_bool(parent_is_group) : -1;
+    Py_XDECREF(parent_is_group);
+    if (parent_is_group_value < 0)
+    {
+        Py_DECREF(parent);
+        return nullptr;
+    }
+    if (!parent_is_group_value)
+    {
+        Py_DECREF(parent);
+        Py_RETURN_NONE;
+    }
+    return parent;
+}
+
+int check_slice_mesh_group_extruders(PyObject* group, const std::map<long, int>& extruders_enabled,
+                                     const std::map<long, long>& extruder_indices, std::vector<long>& disabled_extruders)
+{
+    PyObject* group_sequence = PySequence_Fast(group, "object group must be a sequence");
+    if (group_sequence == nullptr)
+    {
+        return -1;
+    }
+    if (PySequence_Fast_GET_SIZE(group_sequence) == 0)
+    {
+        Py_DECREF(group_sequence);
+        return 0;
+    }
+
+    PyObject* parent = get_mesh_group_parent(PySequence_Fast_GET_ITEM(group_sequence, 0));
+    if (parent == nullptr)
+    {
+        Py_DECREF(group_sequence);
+        return -1;
+    }
+    if (parent == Py_None)
+    {
+        Py_DECREF(parent);
+        Py_DECREF(group_sequence);
+        return 0;
+    }
+
+    PyObject* stack = call_node_decoration(parent, "getStack");
+    if (stack == nullptr)
+    {
+        Py_DECREF(parent);
+        Py_DECREF(group_sequence);
+        return -1;
+    }
+
+    PyObject* top_of_stack = PyObject_CallMethod(stack, "getTop", nullptr);
+    PyObject* changed_keys = top_of_stack != nullptr ? PyObject_CallMethod(top_of_stack, "getAllKeys", nullptr) : nullptr;
+    Py_XDECREF(top_of_stack);
+    PyObject* changed_keys_sequence = changed_keys != nullptr ? PySequence_Fast(changed_keys, "changed setting keys must be a sequence") : nullptr;
+    Py_XDECREF(changed_keys);
+    if (changed_keys_sequence == nullptr)
+    {
+        Py_DECREF(stack);
+        Py_DECREF(parent);
+        Py_DECREF(group_sequence);
+        return -1;
+    }
+
+    int has_disabled_extruder = 0;
+    const Py_ssize_t changed_key_count = PySequence_Fast_GET_SIZE(changed_keys_sequence);
+    for (Py_ssize_t index = 0; index < changed_key_count; ++index)
+    {
+        PyObject* changed_key = PySequence_Fast_GET_ITEM(changed_keys_sequence, index);
+        const char* changed_key_name = PyUnicode_AsUTF8(changed_key);
+        if (changed_key_name == nullptr)
+        {
+            Py_DECREF(changed_keys_sequence);
+            Py_DECREF(stack);
+            Py_DECREF(parent);
+            Py_DECREF(group_sequence);
+            return -1;
+        }
+
+        const auto features_iterator = MESHGROUP_EXTRUDER_SETTINGS.find(changed_key_name);
+        if (features_iterator == MESHGROUP_EXTRUDER_SETTINGS.end())
+        {
+            continue;
+        }
+
+        for (const char* feature_name : features_iterator->second)
+        {
+            PyObject* value = PyObject_CallMethod(stack, "getProperty", "ss", feature_name, "value");
+            if (value == nullptr)
+            {
+                Py_DECREF(changed_keys_sequence);
+                Py_DECREF(stack);
+                Py_DECREF(parent);
+                Py_DECREF(group_sequence);
+                return -1;
+            }
+            if (value == Py_None)
+            {
+                Py_DECREF(value);
+                continue;
+            }
+
+            long used_extruder = 0;
+            const int rounded = rounded_long_from_object(value, used_extruder);
+            Py_DECREF(value);
+            if (rounded != 0)
+            {
+                Py_DECREF(changed_keys_sequence);
+                Py_DECREF(stack);
+                Py_DECREF(parent);
+                Py_DECREF(group_sequence);
+                return -1;
+            }
+
+            const auto enabled_iterator = extruders_enabled.find(used_extruder);
+            if (enabled_iterator == extruders_enabled.end() || enabled_iterator->second)
+            {
+                continue;
+            }
+
+            const auto index_iterator = extruder_indices.find(used_extruder);
+            record_disabled_extruder(disabled_extruders,
+                                     index_iterator != extruder_indices.end() ? index_iterator->second : used_extruder);
+            has_disabled_extruder = 1;
+        }
+    }
+
+    Py_DECREF(changed_keys_sequence);
+    Py_DECREF(stack);
+    Py_DECREF(parent);
+    Py_DECREF(group_sequence);
+    return has_disabled_extruder;
+}
+
+int check_slice_node_extruders(PyObject* node, const std::map<long, int>& extruders_enabled,
+                               const std::map<long, long>& extruder_indices, std::vector<long>& disabled_extruders)
 {
     PyObject* anti_overhang = call_node_decoration(node, "isAntiOverhangMesh");
     if (anti_overhang == nullptr)
@@ -2825,32 +3199,27 @@ int check_slice_node_extruders(PyObject* node, const std::vector<int>& extruders
         }
     }
 
-    const Py_ssize_t extruder_count = static_cast<Py_ssize_t>(extruders_enabled.size());
     const Py_ssize_t used_count = PySequence_Fast_GET_SIZE(used_extruders);
     int has_disabled_extruder = 0;
     for (Py_ssize_t index = 0; index < used_count; ++index)
     {
         PyObject* used_object = PySequence_Fast_GET_ITEM(used_extruders, index);
-        const long used_extruder = PyLong_AsLong(used_object);
-        if (PyErr_Occurred())
+        long used_extruder = 0;
+        if (rounded_long_from_object(used_object, used_extruder) != 0)
         {
             Py_DECREF(used_extruders);
             return -1;
         }
-        if (used_extruder >= extruder_count)
+        const auto enabled_iterator = extruders_enabled.find(used_extruder);
+        if (enabled_iterator == extruders_enabled.end())
         {
             continue;
         }
-        const Py_ssize_t enabled_index = used_extruder >= 0 ? static_cast<Py_ssize_t>(used_extruder) : extruder_count + static_cast<Py_ssize_t>(used_extruder);
-        if (enabled_index < 0)
+        if (!enabled_iterator->second)
         {
-            Py_DECREF(used_extruders);
-            PyErr_SetString(PyExc_IndexError, "extruder index out of range");
-            return -1;
-        }
-        if (!extruders_enabled[static_cast<std::size_t>(enabled_index)])
-        {
-            record_disabled_extruder(disabled_extruders, used_extruder);
+            const auto index_iterator = extruder_indices.find(used_extruder);
+            record_disabled_extruder(disabled_extruders,
+                                     index_iterator != extruder_indices.end() ? index_iterator->second : used_extruder);
             has_disabled_extruder = 1;
         }
     }
@@ -2895,9 +3264,9 @@ PyObject* filter_slice_object_groups(PyObject*, PyObject* args)
         return nullptr;
     }
 
-    std::vector<int> extruders_enabled;
+    std::map<long, int> extruders_enabled;
+    std::map<long, long> extruder_indices;
     const Py_ssize_t extruder_count = PySequence_Fast_GET_SIZE(extruders_sequence);
-    extruders_enabled.reserve(static_cast<std::size_t>(extruder_count));
     for (Py_ssize_t index = 0; index < extruder_count; ++index)
     {
         PyObject* extruder = PySequence_Fast_GET_ITEM(extruders_sequence, index);
@@ -2928,7 +3297,34 @@ PyObject* filter_slice_object_groups(PyObject*, PyObject* args)
             Py_DECREF(groups_sequence);
             return nullptr;
         }
-        extruders_enabled.push_back(enabled);
+        long extruder_position = static_cast<long>(index);
+        if (extruders_from_global_stack)
+        {
+            PyObject* position_value = PyObject_CallMethod(extruder, "getMetaDataEntry", "ss", "position", "0");
+            if (position_value == nullptr)
+            {
+                if (!PyErr_ExceptionMatches(PyExc_AttributeError))
+                {
+                    Py_DECREF(extruders_sequence);
+                    Py_DECREF(groups_sequence);
+                    return nullptr;
+                }
+                PyErr_Clear();
+            }
+            else
+            {
+                if (position_value != Py_None && rounded_long_from_object(position_value, extruder_position) != 0)
+                {
+                    Py_DECREF(position_value);
+                    Py_DECREF(extruders_sequence);
+                    Py_DECREF(groups_sequence);
+                    return nullptr;
+                }
+                Py_DECREF(position_value);
+            }
+        }
+        extruders_enabled[extruder_position] = enabled;
+        extruder_indices[extruder_position] = static_cast<long>(index);
     }
     Py_DECREF(extruders_sequence);
 
@@ -2956,7 +3352,7 @@ PyObject* filter_slice_object_groups(PyObject*, PyObject* args)
         for (Py_ssize_t node_index = 0; node_index < node_count; ++node_index)
         {
             PyObject* node = PySequence_Fast_GET_ITEM(group_sequence, node_index);
-            const int node_has_disabled_extruder = check_slice_node_extruders(node, extruders_enabled, disabled_extruders);
+            const int node_has_disabled_extruder = check_slice_node_extruders(node, extruders_enabled, extruder_indices, disabled_extruders);
             if (node_has_disabled_extruder < 0)
             {
                 Py_DECREF(group_sequence);
@@ -2968,6 +3364,18 @@ PyObject* filter_slice_object_groups(PyObject*, PyObject* args)
             {
                 skip_group = 1;
             }
+        }
+        const int group_has_disabled_extruder = check_slice_mesh_group_extruders(group, extruders_enabled, extruder_indices, disabled_extruders);
+        if (group_has_disabled_extruder < 0)
+        {
+            Py_DECREF(group_sequence);
+            Py_DECREF(filtered_groups);
+            Py_DECREF(groups_sequence);
+            return nullptr;
+        }
+        if (group_has_disabled_extruder)
+        {
+            skip_group = 1;
         }
         Py_DECREF(group_sequence);
         if (!skip_group)
@@ -3014,6 +3422,35 @@ PyObject* filter_slice_object_groups(PyObject*, PyObject* args)
     Py_DECREF(disabled_list);
     Py_DECREF(filtered_groups);
     return result;
+}
+
+int append_grouped_object_node(PyObject* grouped_nodes, PyObject* group_order, PyObject* group_key, PyObject* node)
+{
+    PyObject* group = PyDict_GetItemWithError(grouped_nodes, group_key);
+    if (group == nullptr)
+    {
+        if (PyErr_Occurred())
+        {
+            return -1;
+        }
+
+        group = PyList_New(0);
+        if (group == nullptr)
+        {
+            return -1;
+        }
+        if (PyDict_SetItem(grouped_nodes, group_key, group) < 0 ||
+            PyList_Append(group_order, group_key) < 0 ||
+            PyList_Append(group, node) < 0)
+        {
+            Py_DECREF(group);
+            return -1;
+        }
+        Py_DECREF(group);
+        return 0;
+    }
+
+    return PyList_Append(group, node);
 }
 
 PyObject* remove_build_plate_layer_data(PyObject*, PyObject* args)
@@ -3433,9 +3870,14 @@ PyObject* build_slice_object_groups(PyObject*, PyObject* args)
         return object_groups;
     }
 
-    PyObject* group = PyList_New(0);
-    if (group == nullptr)
+    PyObject* grouped_nodes = PyDict_New();
+    PyObject* group_order = PyList_New(0);
+    PyObject* groups_with_printing_mesh = PyDict_New();
+    if (grouped_nodes == nullptr || group_order == nullptr || groups_with_printing_mesh == nullptr)
     {
+        Py_XDECREF(grouped_nodes);
+        Py_XDECREF(group_order);
+        Py_XDECREF(groups_with_printing_mesh);
         Py_DECREF(object_groups);
         return nullptr;
     }
@@ -3454,7 +3896,9 @@ PyObject* build_slice_object_groups(PyObject*, PyObject* args)
             const int matches_build_plate = node_state_matches_build_plate(node_state, build_plate, false);
             if (matches_build_plate < 0)
             {
-                Py_DECREF(group);
+                Py_DECREF(grouped_nodes);
+                Py_DECREF(group_order);
+                Py_DECREF(groups_with_printing_mesh);
                 Py_DECREF(object_groups);
                 return nullptr;
             }
@@ -3465,7 +3909,9 @@ PyObject* build_slice_object_groups(PyObject*, PyObject* args)
             const int has_printable_mesh = node_state_has_printable_mesh(scene_registry, node_state);
             if (has_printable_mesh < 0)
             {
-                Py_DECREF(group);
+                Py_DECREF(grouped_nodes);
+                Py_DECREF(group_order);
+                Py_DECREF(groups_with_printing_mesh);
                 Py_DECREF(object_groups);
                 return nullptr;
             }
@@ -3477,20 +3923,41 @@ PyObject* build_slice_object_groups(PyObject*, PyObject* args)
             {
                 continue;
             }
-            if (node_state.node != nullptr && PyList_Append(group, node_state.node) < 0)
+            PyObject* group_key = Py_None;
+            if (node_state.parent_handle != 0)
             {
-                Py_DECREF(group);
+                auto parent_entry = scene_registry->nodes.find(node_state.parent_handle);
+                if (parent_entry != scene_registry->nodes.end() && parent_entry->second.is_group && parent_entry->second.node != nullptr)
+                {
+                    group_key = parent_entry->second.node;
+                }
+            }
+            if (node_state.node != nullptr && append_grouped_object_node(grouped_nodes, group_order, group_key, node_state.node) < 0)
+            {
+                Py_DECREF(grouped_nodes);
+                Py_DECREF(group_order);
+                Py_DECREF(groups_with_printing_mesh);
                 Py_DECREF(object_groups);
                 return nullptr;
             }
             if (!node_state.is_non_printing)
             {
+                if (PyDict_SetItem(groups_with_printing_mesh, group_key, Py_True) < 0)
+                {
+                    Py_DECREF(grouped_nodes);
+                    Py_DECREF(group_order);
+                    Py_DECREF(groups_with_printing_mesh);
+                    Py_DECREF(object_groups);
+                    return nullptr;
+                }
                 has_printing_mesh = 1;
             }
         }
         if (PyErr_Occurred())
         {
-            Py_DECREF(group);
+            Py_DECREF(grouped_nodes);
+            Py_DECREF(group_order);
+            Py_DECREF(groups_with_printing_mesh);
             Py_DECREF(object_groups);
             return nullptr;
         }
@@ -3500,7 +3967,9 @@ PyObject* build_slice_object_groups(PyObject*, PyObject* args)
         PyObject* depth_iterator = call_iterator_class(depth_first_iterator_class, root);
         if (depth_iterator == nullptr)
         {
-            Py_DECREF(group);
+            Py_DECREF(grouped_nodes);
+            Py_DECREF(group_order);
+            Py_DECREF(groups_with_printing_mesh);
             Py_DECREF(object_groups);
             return nullptr;
         }
@@ -3515,7 +3984,9 @@ PyObject* build_slice_object_groups(PyObject*, PyObject* args)
             {
                 Py_DECREF(node);
                 Py_DECREF(depth_iterator);
-                Py_DECREF(group);
+                Py_DECREF(grouped_nodes);
+                Py_DECREF(group_order);
+                Py_DECREF(groups_with_printing_mesh);
                 Py_DECREF(object_groups);
                 return nullptr;
             }
@@ -3529,7 +4000,9 @@ PyObject* build_slice_object_groups(PyObject*, PyObject* args)
             {
                 Py_DECREF(node);
                 Py_DECREF(depth_iterator);
-                Py_DECREF(group);
+                Py_DECREF(grouped_nodes);
+                Py_DECREF(group_order);
+                Py_DECREF(groups_with_printing_mesh);
                 Py_DECREF(object_groups);
                 return nullptr;
             }
@@ -3547,7 +4020,9 @@ PyObject* build_slice_object_groups(PyObject*, PyObject* args)
             {
                 Py_DECREF(node);
                 Py_DECREF(depth_iterator);
-                Py_DECREF(group);
+                Py_DECREF(grouped_nodes);
+                Py_DECREF(group_order);
+                Py_DECREF(groups_with_printing_mesh);
                 Py_DECREF(object_groups);
                 return nullptr;
             }
@@ -3564,7 +4039,9 @@ PyObject* build_slice_object_groups(PyObject*, PyObject* args)
                 {
                     Py_DECREF(node);
                     Py_DECREF(depth_iterator);
-                    Py_DECREF(group);
+                    Py_DECREF(grouped_nodes);
+                    Py_DECREF(group_order);
+                    Py_DECREF(groups_with_printing_mesh);
                     Py_DECREF(object_groups);
                     return nullptr;
                 }
@@ -3577,7 +4054,9 @@ PyObject* build_slice_object_groups(PyObject*, PyObject* args)
             {
                 Py_DECREF(node);
                 Py_DECREF(depth_iterator);
-                Py_DECREF(group);
+                Py_DECREF(grouped_nodes);
+                Py_DECREF(group_order);
+                Py_DECREF(groups_with_printing_mesh);
                 Py_DECREF(object_groups);
                 return nullptr;
             }
@@ -3587,35 +4066,103 @@ PyObject* build_slice_object_groups(PyObject*, PyObject* args)
                 continue;
             }
 
-            if (PyList_Append(group, node) < 0)
+            PyObject* parent = get_mesh_group_parent(node);
+            if (parent == nullptr)
             {
                 Py_DECREF(node);
                 Py_DECREF(depth_iterator);
-                Py_DECREF(group);
+                Py_DECREF(grouped_nodes);
+                Py_DECREF(group_order);
+                Py_DECREF(groups_with_printing_mesh);
+                Py_DECREF(object_groups);
+                return nullptr;
+            }
+            PyObject* group_key = parent == Py_None ? Py_None : parent;
+            const int append_result = append_grouped_object_node(grouped_nodes, group_order, group_key, node);
+            if (append_result < 0)
+            {
+                Py_DECREF(parent);
+                Py_DECREF(node);
+                Py_DECREF(depth_iterator);
+                Py_DECREF(grouped_nodes);
+                Py_DECREF(group_order);
+                Py_DECREF(groups_with_printing_mesh);
                 Py_DECREF(object_groups);
                 return nullptr;
             }
             if (!non_printing_value)
             {
+                if (PyDict_SetItem(groups_with_printing_mesh, group_key, Py_True) < 0)
+                {
+                    Py_DECREF(parent);
+                    Py_DECREF(node);
+                    Py_DECREF(depth_iterator);
+                    Py_DECREF(grouped_nodes);
+                    Py_DECREF(group_order);
+                    Py_DECREF(groups_with_printing_mesh);
+                    Py_DECREF(object_groups);
+                    return nullptr;
+                }
                 has_printing_mesh = 1;
             }
+            Py_DECREF(parent);
             Py_DECREF(node);
         }
         Py_DECREF(depth_iterator);
         if (PyErr_Occurred())
         {
-            Py_DECREF(group);
+            Py_DECREF(grouped_nodes);
+            Py_DECREF(group_order);
+            Py_DECREF(groups_with_printing_mesh);
             Py_DECREF(object_groups);
             return nullptr;
         }
     }
-    if (has_printing_mesh && PyList_GET_SIZE(group) > 0 && PyList_Append(object_groups, group) < 0)
+    if (has_printing_mesh)
     {
-        Py_DECREF(group);
-        Py_DECREF(object_groups);
-        return nullptr;
+        const Py_ssize_t group_count = PyList_GET_SIZE(group_order);
+        for (Py_ssize_t index = 0; index < group_count; ++index)
+        {
+            PyObject* group_key = PyList_GET_ITEM(group_order, index);
+            PyObject* group = PyDict_GetItemWithError(grouped_nodes, group_key);
+            if (group == nullptr)
+            {
+                if (!PyErr_Occurred())
+                {
+                    PyErr_SetString(PyExc_KeyError, "missing grouped nodes entry");
+                }
+                Py_DECREF(grouped_nodes);
+                Py_DECREF(group_order);
+                Py_DECREF(groups_with_printing_mesh);
+                Py_DECREF(object_groups);
+                return nullptr;
+            }
+            const int group_has_printing_mesh = PyDict_Contains(groups_with_printing_mesh, group_key);
+            if (group_has_printing_mesh < 0)
+            {
+                Py_DECREF(grouped_nodes);
+                Py_DECREF(group_order);
+                Py_DECREF(groups_with_printing_mesh);
+                Py_DECREF(object_groups);
+                return nullptr;
+            }
+            if (!group_has_printing_mesh)
+            {
+                continue;
+            }
+            if (PyList_GET_SIZE(group) > 0 && PyList_Append(object_groups, group) < 0)
+            {
+                Py_DECREF(grouped_nodes);
+                Py_DECREF(group_order);
+                Py_DECREF(groups_with_printing_mesh);
+                Py_DECREF(object_groups);
+                return nullptr;
+            }
+        }
     }
-    Py_DECREF(group);
+    Py_DECREF(grouped_nodes);
+    Py_DECREF(group_order);
+    Py_DECREF(groups_with_printing_mesh);
     if (PyErr_Occurred())
     {
         Py_DECREF(object_groups);
@@ -3828,8 +4375,7 @@ PyObject* append_slice_object_messages(PyObject*, PyObject* args)
 
         if (PySequence_Fast_GET_SIZE(group_sequence) > 0)
         {
-            PyObject* first = PySequence_Fast_GET_ITEM(group_sequence, 0);
-            PyObject* parent = call_node_method(first, "getParent");
+            PyObject* parent = get_mesh_group_parent(PySequence_Fast_GET_ITEM(group_sequence, 0));
             if (parent == nullptr)
             {
                 Py_DECREF(group_message);
@@ -3839,10 +4385,10 @@ PyObject* append_slice_object_messages(PyObject*, PyObject* args)
             }
             if (parent != Py_None)
             {
-                PyObject* parent_is_group = call_node_decoration(parent, "isGroup");
-                const int parent_is_group_value = parent_is_group != nullptr ? as_bool(parent_is_group) : -1;
-                Py_XDECREF(parent_is_group);
-                if (parent_is_group_value < 0)
+                PyObject* parent_settings_args = PyTuple_Pack(3, group_message, parent, requires_target_type);
+                PyObject* parent_settings_result = parent_settings_args != nullptr ? append_per_object_settings_message(nullptr, parent_settings_args) : nullptr;
+                Py_XDECREF(parent_settings_args);
+                if (parent_settings_result == nullptr)
                 {
                     Py_DECREF(parent);
                     Py_DECREF(group_message);
@@ -3850,21 +4396,7 @@ PyObject* append_slice_object_messages(PyObject*, PyObject* args)
                     Py_DECREF(groups_sequence);
                     return nullptr;
                 }
-                if (parent_is_group_value)
-                {
-                    PyObject* parent_settings_args = PyTuple_Pack(3, group_message, parent, requires_target_type);
-                    PyObject* parent_settings_result = parent_settings_args != nullptr ? append_per_object_settings_message(nullptr, parent_settings_args) : nullptr;
-                    Py_XDECREF(parent_settings_args);
-                    if (parent_settings_result == nullptr)
-                    {
-                        Py_DECREF(parent);
-                        Py_DECREF(group_message);
-                        Py_DECREF(group_sequence);
-                        Py_DECREF(groups_sequence);
-                        return nullptr;
-                    }
-                    Py_DECREF(parent_settings_result);
-                }
+                Py_DECREF(parent_settings_result);
             }
             Py_DECREF(parent);
         }
@@ -4512,7 +5044,14 @@ PyObject* build_extruder_settings_cache(PyObject*, PyObject* args)
     }
     Py_DECREF(global_tokens);
 
-    PyObject* sequence = PySequence_Fast(active_extruder_stacks, "active extruder stacks must be a sequence");
+    PyObject* extruder_list = PyObject_GetAttrString(global_stack, "extruderList");
+    PyObject* sequence = extruder_list != nullptr ? PySequence_Fast(extruder_list, "extruderList must be a sequence") : nullptr;
+    Py_XDECREF(extruder_list);
+    if (sequence == nullptr)
+    {
+        PyErr_Clear();
+        sequence = PySequence_Fast(active_extruder_stacks, "active extruder stacks must be a sequence");
+    }
     if (sequence == nullptr)
     {
         Py_DECREF(result);

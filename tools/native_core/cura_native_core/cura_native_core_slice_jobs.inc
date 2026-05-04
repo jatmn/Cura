@@ -257,23 +257,30 @@ PyObject* run_process_sliced_layers_job(PyObject*, PyObject* args)
         {
             abs_layer_number += (min_layer_number + negative_layers);
         }
-        PyObject* abs_layer_number_object = PyLong_FromLong(abs_layer_number);
-        PyObject* add_layer_result = abs_layer_number_object != nullptr ? PyObject_CallMethod(layer_data, "addLayer", "O", abs_layer_number_object) : nullptr;
-        PyObject* this_layer = add_layer_result != nullptr ? PyObject_CallMethod(layer_data, "getLayer", "O", abs_layer_number_object) : nullptr;
+        PyObject* this_layer = get_layer_data_builder_layer_internal(layer_data, abs_layer_number, true);
         PyObject* height_object = PyObject_GetAttrString(layer, "height");
         PyObject* thickness_object = PyObject_GetAttrString(layer, "thickness");
-        PyObject* set_height_result = (abs_layer_number_object != nullptr && height_object != nullptr) ? PyObject_CallMethod(layer_data, "setLayerHeight", "OO", abs_layer_number_object, height_object) : nullptr;
-        PyObject* set_thickness_result = (abs_layer_number_object != nullptr && thickness_object != nullptr) ? PyObject_CallMethod(layer_data, "setLayerThickness", "OO", abs_layer_number_object, thickness_object) : nullptr;
         const double layer_height = height_object != nullptr ? PyFloat_AsDouble(height_object) : 0.0;
-        Py_XDECREF(add_layer_result);
+        const int set_height_result = height_object != nullptr ? set_layer_data_builder_layer_attr_internal(layer_data, abs_layer_number, height_object, "_height") : -1;
+        const int set_thickness_result = thickness_object != nullptr ? set_layer_data_builder_layer_attr_internal(layer_data, abs_layer_number, thickness_object, "_thickness") : -1;
         Py_XDECREF(height_object);
         Py_XDECREF(thickness_object);
-        Py_XDECREF(set_height_result);
-        Py_XDECREF(set_thickness_result);
-        Py_XDECREF(abs_layer_number_object);
         if (this_layer == nullptr || PyErr_Occurred())
         {
             Py_XDECREF(this_layer);
+            Py_DECREF(layer_polygon_type);
+            Py_DECREF(mesh);
+            Py_DECREF(layer_data);
+            Py_DECREF(layer_sequence);
+            Py_DECREF(layers);
+            Py_DECREF(new_node);
+            Py_DECREF(application);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+        if (set_height_result != 0 || set_thickness_result != 0)
+        {
+            Py_DECREF(this_layer);
             Py_DECREF(layer_polygon_type);
             Py_DECREF(mesh);
             Py_DECREF(layer_data);
@@ -1562,6 +1569,29 @@ PyObject* run_start_slice_job(PyObject*, PyObject* args)
         {
             break;
         }
+        PyObject* cancelled = PyObject_CallMethod(job, "isCancelled", nullptr);
+        const int is_cancelled = cancelled != nullptr ? PyObject_IsTrue(cancelled) : -1;
+        Py_XDECREF(cancelled);
+        if (is_cancelled < 0)
+        {
+            Py_DECREF(machine_error_checker);
+            Py_DECREF(stack);
+            Py_DECREF(application);
+            Py_DECREF(scene);
+            Py_DECREF(slice_message);
+            Py_DECREF(build_plate_number);
+            return nullptr;
+        }
+        if (is_cancelled)
+        {
+            Py_DECREF(machine_error_checker);
+            Py_DECREF(stack);
+            Py_DECREF(application);
+            Py_DECREF(scene);
+            Py_DECREF(slice_message);
+            Py_DECREF(build_plate_number);
+            Py_RETURN_NONE;
+        }
         sleep_for_error_checker();
     }
 
@@ -1890,6 +1920,23 @@ PyObject* run_start_slice_job(PyObject*, PyObject* args)
         requires_target,
         depth_first_iterator_class,
         one_at_a_time_iterator_class);
+    if (call_logger_log("d", "Preparing native slice message payload...") != 0)
+    {
+        Py_DECREF(one_at_a_time_iterator_class);
+        Py_DECREF(backend_plugins);
+        Py_DECREF(initial_extruder_nr);
+        Py_DECREF(active_extruder_stacks);
+        Py_DECREF(current_stack);
+        Py_DECREF(requires_target);
+        Py_DECREF(depth_first_iterator_class);
+        Py_DECREF(scene_root);
+        Py_DECREF(stack);
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
     PyObject* prepare_result = prepare_args != nullptr ? prepare_slice_message(nullptr, prepare_args) : nullptr;
     Py_XDECREF(prepare_args);
     Py_DECREF(one_at_a_time_iterator_class);
@@ -1903,6 +1950,15 @@ PyObject* run_start_slice_job(PyObject*, PyObject* args)
     Py_DECREF(stack);
     if (prepare_result == nullptr)
     {
+        Py_DECREF(application);
+        Py_DECREF(scene);
+        Py_DECREF(slice_message);
+        Py_DECREF(build_plate_number);
+        return nullptr;
+    }
+    if (call_logger_log("d", "Native slice message payload prepared.") != 0)
+    {
+        Py_DECREF(prepare_result);
         Py_DECREF(application);
         Py_DECREF(scene);
         Py_DECREF(slice_message);
@@ -2202,7 +2258,12 @@ PyObject* handle_start_slice_job_completion(PyObject*, PyObject* args)
         Py_DECREF(job_result);
         return nullptr;
     }
-    if (is_cancelled || has_job_error || is_error_result)
+    if (is_cancelled)
+    {
+        Py_DECREF(job_result);
+        Py_RETURN_NONE;
+    }
+    if (has_job_error || is_error_result)
     {
         Py_DECREF(job_result);
         if (set_backend_state(backend, "Error") != 0 || emit_backend_error(backend, job) != 0)
@@ -2853,6 +2914,14 @@ PyObject* handle_start_slice_job_completion(PyObject*, PyObject* args)
 
     PyObject* socket = PyObject_GetAttrString(backend, "_socket");
     PyObject* slice_message = PyObject_CallMethod(job, "getSliceMessage", nullptr);
+    if (call_logger_log("d", "Sending native slice message to backend socket...") != 0)
+    {
+        Py_XDECREF(socket);
+        Py_XDECREF(slice_message);
+        Py_DECREF(application);
+        Py_DECREF(job_result);
+        return nullptr;
+    }
     PyObject* send_result = (socket != nullptr && slice_message != nullptr) ? PyObject_CallMethod(socket, "sendMessage", "O", slice_message) : nullptr;
     Py_XDECREF(socket);
     Py_XDECREF(slice_message);
@@ -2865,6 +2934,12 @@ PyObject* handle_start_slice_job_completion(PyObject*, PyObject* args)
     const int immediate_success = PyObject_IsTrue(send_result);
     Py_DECREF(send_result);
     if (immediate_success < 0)
+    {
+        Py_DECREF(application);
+        Py_DECREF(job_result);
+        return nullptr;
+    }
+    if (call_logger_log("d", "Backend socket sendMessage returned.") != 0)
     {
         Py_DECREF(application);
         Py_DECREF(job_result);

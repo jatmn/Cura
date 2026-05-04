@@ -18,29 +18,22 @@ class LayerDataBuilder(MeshBuilder):
         self._element_counts = {}  # type: Dict[int, int]
 
     def addLayer(self, layer: int) -> None:
-        if layer not in self._layers:
-            self._layers[layer] = Layer(layer)
+        _cura_native_core.layer_data_builder_add_layer(self, layer)
 
     def getLayer(self, layer: int) -> Optional[Layer]:
-        return self._layers.get(layer)
+        return _cura_native_core.layer_data_builder_get_layer(self, layer)
 
     def getLayers(self) -> Dict[int, Layer]:
-        return self._layers
+        return _cura_native_core.layer_data_builder_get_layers(self)
 
     def getElementCounts(self) -> Dict[int, int]:
-        return self._element_counts
+        return _cura_native_core.layer_data_builder_get_element_counts(self)
 
     def setLayerHeight(self, layer: int, height: float) -> None:
-        if layer not in self._layers:
-            self.addLayer(layer)
-
-        self._layers[layer].setHeight(height)
+        _cura_native_core.layer_data_builder_set_layer_height(self, layer, height)
 
     def setLayerThickness(self, layer: int, thickness: float) -> None:
-        if layer not in self._layers:
-            self.addLayer(layer)
-
-        self._layers[layer].setThickness(thickness)
+        _cura_native_core.layer_data_builder_set_layer_thickness(self, layer, thickness)
 
     def build(self, material_color_map, line_type_brightness = 1.0):
         """Return the layer data as :py:class:`cura.LayerData.LayerData`.
