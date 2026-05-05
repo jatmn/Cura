@@ -8,7 +8,6 @@ from UM.Qt.ListModel import ListModel
 from UM.i18n import i18nCatalog
 from cura.Native import _cura_native_core
 from cura.PrintOrderManager import PrintOrderManager
-from cura import PerformanceProfiler
 
 if TYPE_CHECKING:
     from cura.Scene.CuraSceneNode import CuraSceneNode
@@ -45,8 +44,7 @@ class ObjectsModel(ListModel):
         _cura_native_core.objects_model_schedule_update(self)
 
     def _update(self, *args) -> None:
-        with PerformanceProfiler.measure("scene.objects_model.update"):
-            self._updateMeasured(*args)
+        _cura_native_core.objects_model_profiled_update(self)
 
     def _updateMeasured(self, *args) -> None:
         _cura_native_core.objects_model_update(self)

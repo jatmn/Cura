@@ -1,3 +1,4 @@
+import importlib
 from contextlib import ExitStack
 from unittest.mock import ANY, MagicMock, patch
 
@@ -22,13 +23,47 @@ import cura.Scene.ConvexHullDecorator as ConvexHullDecoratorModule
 from cura.Machines.Models import SettingVisibilityPresetsModel as SettingVisibilityPresetsModelModule
 from cura.UI import ObjectsModel as ObjectsModelModule
 from cura.Scene.ConvexHullDecorator import ConvexHullDecorator
+import plugins.AMFReader as AMFReaderPluginModule
+import plugins.CuraProfileReader as CuraProfileReaderPluginModule
+import plugins.CuraProfileWriter as CuraProfileWriterPluginModule
+import plugins.CuraEngineBackend as CuraEngineBackendPluginModule
+import plugins.FirmwareUpdater as FirmwareUpdaterPluginModule
+import plugins.GCodeGzReader as GCodeGzReaderPluginModule
+import plugins.GCodeGzWriter as GCodeGzWriterPluginModule
+import plugins.GCodeProfileReader as GCodeProfileReaderPluginModule
+import plugins.GCodeReader as GCodeReaderPluginModule
+import plugins.GCodeWriter as GCodeWriterPluginModule
+import plugins.ImageReader as ImageReaderPluginModule
+import plugins.LegacyProfileReader as LegacyProfileReaderPluginModule
+import plugins.MakerbotWriter as MakerbotWriterPluginModule
+import plugins.MachineSettingsAction as MachineSettingsActionPluginModule
+import plugins.MonitorStage as MonitorStagePluginModule
+import plugins.ModelChecker as ModelCheckerPluginModule
+import plugins.PaintTool as PaintToolPluginModule
+import plugins.PerObjectSettingsTool as PerObjectSettingsToolPluginModule
+import plugins.PostProcessingPlugin as PostProcessingPluginModule
+import plugins.PrepareStage as PrepareStagePluginModule
+import plugins.PreviewStage as PreviewStagePluginModule
+import plugins.SliceInfoPlugin as SliceInfoPluginModule
 from plugins.CuraEngineBackend import CuraEngineBackend as CuraEngineBackendModule
 from plugins.CuraEngineBackend import ProcessSlicedLayersJob as ProcessSlicedLayersJobModule
+import plugins.SolidView as SolidViewPluginModule
+import plugins.SupportEraser as SupportEraserPluginModule
+import plugins.TrimeshReader as TrimeshReaderPluginModule
+import plugins.UM3NetworkPrinting as UM3NetworkPrintingPluginModule
+import plugins.USBPrinting as USBPrintingPluginModule
+import plugins.UFPReader as UFPReaderPluginModule
+import plugins.UFPWriter as UFPWriterPluginModule
+import plugins.UltimakerMachineActions as UltimakerMachineActionsPluginModule
+import plugins.XRayView as XRayViewPluginModule
+import plugins.X3DReader as X3DReaderPluginModule
 from plugins.UM3NetworkPrinting.src.Cloud import CloudOutputDeviceManager as CloudOutputDeviceManagerModule
 from plugins.UM3NetworkPrinting.src.Network import LocalClusterOutputDeviceManager as LocalClusterOutputDeviceManagerModule
 from plugins.UM3NetworkPrinting.src.Network import ZeroConfClient as ZeroConfClientModule
 from plugins.UM3NetworkPrinting.src import UM3OutputDevicePlugin as UM3OutputDevicePluginModule
 from plugins.CuraEngineBackend.StartSliceJob import StartJobResult, StartSliceJob
+
+ThreeMFReaderPluginModule = importlib.import_module("plugins.3MFReader")
 
 
 class _FakeArcusMessage:
@@ -265,7 +300,6 @@ def test_start_slice_job_state_helpers_are_native_handoffs():
     slice_message = object()
 
     with patch("plugins.CuraEngineBackend.StartSliceJob.Job.__init__", return_value = None), \
-            patch("plugins.CuraEngineBackend.StartSliceJob.Job.cancel") as base_cancel, \
             patch("plugins.CuraEngineBackend.StartSliceJob._cura_native_core.start_slice_job_initialize") as native_initialize, \
             patch("plugins.CuraEngineBackend.StartSliceJob._cura_native_core.start_slice_job_get_slice_message", return_value = slice_message) as native_get_slice_message, \
             patch("plugins.CuraEngineBackend.StartSliceJob._cura_native_core.start_slice_job_get_associated_disabled_extruders", return_value = [1, 2]) as native_get_disabled, \
@@ -288,7 +322,6 @@ def test_start_slice_job_state_helpers_are_native_handoffs():
     native_get_disabled.assert_called_once_with(job)
     native_set_build_plate.assert_called_once_with(job, 5)
     native_get_build_plate.assert_called_once_with(job)
-    base_cancel.assert_called_once_with()
     native_cancel.assert_called_once_with(job)
     native_is_cancelled.assert_called_once_with(job)
     native_set_cancelled.assert_called_once_with(job, False)
@@ -348,6 +381,19 @@ def test_cura_engine_backend_small_control_handlers_are_native_handoffs():
     native_force_slice.assert_called_once_with(backend)
     native_setting_changed.assert_called_once_with(backend, instance, "value")
     native_message_action.assert_called_once_with(backend, message, "disable_extruders")
+
+
+def test_cura_engine_backend_slice_time_helpers_are_native_handoffs():
+    backend = type("BackendShell", (), {})()
+
+    with patch.object(CuraEngineBackendModule._cura_native_core, "backend_reset_slice_time_stats") as native_reset, \
+            patch.object(CuraEngineBackendModule._cura_native_core, "backend_reset_and_return_slice_time_stats", return_value = {"time_start_process": 1.0}) as native_snapshot:
+        CuraEngineBackendModule.CuraEngineBackend._resetLastSliceTimeStats(backend)
+        result = CuraEngineBackendModule.CuraEngineBackend.resetAndReturnLastSliceTimeStats(backend)
+
+    assert result == {"time_start_process": 1.0}
+    native_reset.assert_called_once_with(backend)
+    native_snapshot.assert_called_once_with(backend)
 
 
 def test_cura_engine_backend_snapshot_and_error_helpers_are_native_handoffs():
@@ -797,6 +843,15 @@ def test_objects_model_shell_is_native_handoff():
     native_update.assert_called_once_with(shell)
 
 
+def test_objects_model_profiled_update_is_a_native_handoff():
+    shell = type("ObjectsModelShell", (), {})()
+
+    with patch.object(ObjectsModelModule._cura_native_core, "objects_model_profiled_update") as native_profiled_update:
+        ObjectsModelModule.ObjectsModel._update(shell)
+
+    native_profiled_update.assert_called_once_with(shell)
+
+
 def test_convex_hull_decorator_setup_shell_is_native_handoff():
     with patch.object(ConvexHullDecoratorModule.SceneNodeDecorator, "__init__", return_value = None), \
             patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_initialize") as native_initialize:
@@ -878,6 +933,25 @@ def test_convex_hull_decorator_setup_shell_is_native_handoff():
     native_compute_head_full.assert_called_once_with(shell)
     native_add_adhesion_margin.assert_called_once_with(shell, poly)
     native_offset_hull.assert_called_once_with(shell, poly)
+
+
+def test_convex_hull_decorator_profiled_compute_2d_is_a_native_handoff():
+    shell = type("ConvexHullShell", (), {})()
+
+    with patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_profiled_compute_2d", return_value = "offset") as native_profiled_compute:
+        result = ConvexHullDecoratorModule.ConvexHullDecorator._compute2DConvexHull(shell)
+
+    assert result == "offset"
+    native_profiled_compute.assert_called_once_with(shell)
+
+
+def test_convex_hull_decorator_cache_reset_is_a_native_handoff():
+    shell = type("ConvexHullShell", (), {})()
+
+    with patch.object(ConvexHullDecoratorModule._cura_native_core, "convex_hull_decorator_init_cache") as native_cache_reset:
+        ConvexHullDecoratorModule.ConvexHullDecorator._init2DConvexHullCache(shell)
+
+    native_cache_reset.assert_called_once_with(shell)
 
 
 def test_cura_engine_backend_lifecycle_helpers_are_native_handoffs():
@@ -1089,6 +1163,7 @@ def test_um3_output_device_plugin_shell_entrypoints_are_native_handoffs():
         native_stop = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_stop"))
         native_start_discovery = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_start_discovery"))
         native_refresh = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_refresh_connections"))
+        native_can_add_manual = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_can_add_manual_device", return_value = "priority"))
         native_add_manual = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_add_manual_device"))
         native_remove_manual = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_remove_manual_device"))
         native_get_discovered = stack.enter_context(patch.object(UM3OutputDevicePluginModule._cura_native_core, "um3_output_device_plugin_get_discovered_devices", return_value={"device": object()}))
@@ -1099,6 +1174,7 @@ def test_um3_output_device_plugin_shell_entrypoints_are_native_handoffs():
         UM3OutputDevicePluginModule.UM3OutputDevicePlugin.stop(plugin)
         UM3OutputDevicePluginModule.UM3OutputDevicePlugin.startDiscovery(plugin)
         UM3OutputDevicePluginModule.UM3OutputDevicePlugin.refreshConnections(plugin)
+        assert UM3OutputDevicePluginModule.UM3OutputDevicePlugin.canAddManualDevice(plugin, "10.0.0.8") == "priority"
         UM3OutputDevicePluginModule.UM3OutputDevicePlugin.addManualDevice(plugin, "10.0.0.8", MagicMock())
         UM3OutputDevicePluginModule.UM3OutputDevicePlugin.removeManualDevice(plugin, "device-id", "10.0.0.8")
         assert UM3OutputDevicePluginModule.UM3OutputDevicePlugin.getDiscoveredDevices(plugin) == {"device": ANY}
@@ -1109,10 +1185,287 @@ def test_um3_output_device_plugin_shell_entrypoints_are_native_handoffs():
     native_stop.assert_called_once_with(plugin)
     native_start_discovery.assert_called_once_with(plugin)
     native_refresh.assert_called_once_with(plugin)
+    native_can_add_manual.assert_called_once_with(plugin, "10.0.0.8")
     assert native_add_manual.call_args.args[:2] == (plugin, "10.0.0.8")
     native_remove_manual.assert_called_once_with(plugin, "device-id", "10.0.0.8")
     native_get_discovered.assert_called_once_with(plugin)
     native_associate.assert_called_once_with(plugin, ANY)
+
+
+def test_bundled_plugin_entry_modules_route_metadata_and_registration_through_native_helpers():
+    app = object()
+
+    with ExitStack() as stack:
+        metadata = stack.enter_context(patch.object(CuraEngineBackendPluginModule._cura_native_core, "plugin_entry_empty_metadata", return_value = {"native": "meta"}))
+        backend_register = stack.enter_context(patch.object(CuraEngineBackendPluginModule._cura_native_core, "plugin_entry_register_cura_engine_backend", return_value = {"backend": object()}))
+        um3_register = stack.enter_context(patch.object(UM3NetworkPrintingPluginModule._cura_native_core, "plugin_entry_register_um3_network_printing", return_value = {"output_device": object(), "machine_action": object()}))
+        usb_register = stack.enter_context(patch.object(USBPrintingPluginModule._cura_native_core, "plugin_entry_register_usb_printing", return_value = {"output_device": object()}))
+
+        assert CuraEngineBackendPluginModule.getMetaData() == {"native": "meta"}
+        assert CuraEngineBackendPluginModule.register(app) == {"backend": ANY}
+        assert UM3NetworkPrintingPluginModule.getMetaData() == {"native": "meta"}
+        assert UM3NetworkPrintingPluginModule.register(app) == {"output_device": ANY, "machine_action": ANY}
+        assert USBPrintingPluginModule.getMetaData() == {"native": "meta"}
+        assert USBPrintingPluginModule.register(app) == {"output_device": ANY}
+
+    assert metadata.call_count == 3
+    backend_register.assert_called_once_with(app)
+    um3_register.assert_called_once_with(app)
+    usb_register.assert_called_once_with(app)
+
+
+def test_stage_view_and_post_processing_entry_modules_route_through_native_helpers():
+    app = object()
+
+    with ExitStack() as stack:
+        prepare_metadata = stack.enter_context(patch.object(PrepareStagePluginModule._cura_native_core, "plugin_entry_prepare_stage_metadata", return_value = {"stage": {"name": "Prepare", "weight": 10}}))
+        prepare_register = stack.enter_context(patch.object(PrepareStagePluginModule._cura_native_core, "plugin_entry_register_prepare_stage", return_value = {"stage": object()}))
+        solid_metadata = stack.enter_context(patch.object(SolidViewPluginModule._cura_native_core, "plugin_entry_solid_view_metadata", return_value = {"view": {"name": "Solid view", "weight": 0, "visible": False}}))
+        solid_register = stack.enter_context(patch.object(SolidViewPluginModule._cura_native_core, "plugin_entry_register_solid_view", return_value = {"view": object()}))
+        post_metadata = stack.enter_context(patch.object(PostProcessingPluginModule._cura_native_core, "plugin_entry_empty_metadata", return_value = {}))
+        post_register = stack.enter_context(patch.object(PostProcessingPluginModule._cura_native_core, "plugin_entry_register_post_processing_plugin", return_value = {"extension": object()}))
+
+        assert PrepareStagePluginModule.getMetaData() == {"stage": {"name": "Prepare", "weight": 10}}
+        assert PrepareStagePluginModule.register(app) == {"stage": ANY}
+        assert SolidViewPluginModule.getMetaData() == {"view": {"name": "Solid view", "weight": 0, "visible": False}}
+        assert SolidViewPluginModule.register(app) == {"view": ANY}
+        assert PostProcessingPluginModule.getMetaData() == {}
+        assert PostProcessingPluginModule.register(app) == {"extension": ANY}
+
+    prepare_metadata.assert_called_once_with()
+    prepare_register.assert_called_once_with(app)
+    solid_metadata.assert_called_once_with()
+    solid_register.assert_called_once_with(app)
+    post_metadata.assert_called_once_with()
+    post_register.assert_called_once_with(app)
+
+
+def test_profile_reader_writer_and_gcode_entry_modules_route_through_native_helpers():
+    app = object()
+
+    with ExitStack() as stack:
+        reader_metadata = stack.enter_context(patch.object(CuraProfileReaderPluginModule._cura_native_core, "plugin_entry_profile_reader_metadata", return_value = {"profile_reader": [{"extension": "curaprofile", "description": "Cura Profile"}]}))
+        reader_register = stack.enter_context(patch.object(CuraProfileReaderPluginModule._cura_native_core, "plugin_entry_register_cura_profile_reader", return_value = {"profile_reader": object()}))
+        writer_metadata = stack.enter_context(patch.object(CuraProfileWriterPluginModule._cura_native_core, "plugin_entry_profile_writer_metadata", return_value = {"profile_writer": [{"extension": "curaprofile", "description": "Cura Profile"}]}))
+        writer_register = stack.enter_context(patch.object(CuraProfileWriterPluginModule._cura_native_core, "plugin_entry_register_cura_profile_writer", return_value = {"profile_writer": object()}))
+        gcode_metadata = stack.enter_context(patch.object(GCodeWriterPluginModule._cura_native_core, "plugin_entry_gcode_writer_metadata", return_value = {"mesh_writer": {"output": [{"extension": "gcode", "description": "G-code File", "mime_type": "text/x-gcode", "mode": ANY}]}}))
+        gcode_register = stack.enter_context(patch.object(GCodeWriterPluginModule._cura_native_core, "plugin_entry_register_gcode_writer", return_value = {"mesh_writer": object()}))
+
+        assert CuraProfileReaderPluginModule.getMetaData() == {"profile_reader": [{"extension": "curaprofile", "description": "Cura Profile"}]}
+        assert CuraProfileReaderPluginModule.register(app) == {"profile_reader": ANY}
+        assert CuraProfileWriterPluginModule.getMetaData() == {"profile_writer": [{"extension": "curaprofile", "description": "Cura Profile"}]}
+        assert CuraProfileWriterPluginModule.register(app) == {"profile_writer": ANY}
+        assert GCodeWriterPluginModule.getMetaData() == {"mesh_writer": {"output": [{"extension": "gcode", "description": "G-code File", "mime_type": "text/x-gcode", "mode": ANY}]}}
+        assert GCodeWriterPluginModule.register(app) == {"mesh_writer": ANY}
+
+    reader_metadata.assert_called_once_with()
+    reader_register.assert_called_once_with(app)
+    writer_metadata.assert_called_once_with()
+    writer_register.assert_called_once_with(app)
+    gcode_metadata.assert_called_once_with()
+    gcode_register.assert_called_once_with(app)
+
+
+def test_preview_monitor_and_xray_entry_modules_route_through_native_helpers():
+    app = object()
+
+    with ExitStack() as stack:
+        preview_metadata = stack.enter_context(patch.object(PreviewStagePluginModule._cura_native_core, "plugin_entry_preview_stage_metadata", return_value = {"stage": {"name": "Preview", "weight": 20}}))
+        preview_register = stack.enter_context(patch.object(PreviewStagePluginModule._cura_native_core, "plugin_entry_register_preview_stage", return_value = {"stage": object()}))
+        monitor_metadata = stack.enter_context(patch.object(MonitorStagePluginModule._cura_native_core, "plugin_entry_monitor_stage_metadata", return_value = {"stage": {"name": "Monitor", "weight": 30}}))
+        monitor_register = stack.enter_context(patch.object(MonitorStagePluginModule._cura_native_core, "plugin_entry_register_monitor_stage", return_value = {"stage": object()}))
+        xray_metadata = stack.enter_context(patch.object(XRayViewPluginModule._cura_native_core, "plugin_entry_xray_view_metadata", return_value = {"view": {"name": "X-Ray view", "weight": 1}}))
+        xray_register = stack.enter_context(patch.object(XRayViewPluginModule._cura_native_core, "plugin_entry_register_xray_view", return_value = {"view": object()}))
+
+        assert PreviewStagePluginModule.getMetaData() == {"stage": {"name": "Preview", "weight": 20}}
+        assert PreviewStagePluginModule.register(app) == {"stage": ANY}
+        assert MonitorStagePluginModule.getMetaData() == {"stage": {"name": "Monitor", "weight": 30}}
+        assert MonitorStagePluginModule.register(app) == {"stage": ANY}
+        assert XRayViewPluginModule.getMetaData() == {"view": {"name": "X-Ray view", "weight": 1}}
+        assert XRayViewPluginModule.register(app) == {"view": ANY}
+
+    preview_metadata.assert_called_once_with()
+    preview_register.assert_called_once_with(app)
+    monitor_metadata.assert_called_once_with()
+    monitor_register.assert_called_once_with(app)
+    xray_metadata.assert_called_once_with()
+    xray_register.assert_called_once_with(app)
+
+
+def test_amf_x3d_and_image_reader_entry_modules_route_through_native_helpers():
+    app = object()
+
+    with ExitStack() as stack:
+        amf_metadata = stack.enter_context(patch.object(AMFReaderPluginModule._cura_native_core, "plugin_entry_amf_reader_metadata", return_value = {"mesh_reader": [{"extension": "amf", "description": "AMF File"}]}))
+        amf_register = stack.enter_context(patch.object(AMFReaderPluginModule._cura_native_core, "plugin_entry_register_amf_reader", return_value = {"mesh_reader": object()}))
+        x3d_metadata = stack.enter_context(patch.object(X3DReaderPluginModule._cura_native_core, "plugin_entry_x3d_reader_metadata", return_value = {"mesh_reader": [{"extension": "x3d", "description": "X3D File"}]}))
+        x3d_register = stack.enter_context(patch.object(X3DReaderPluginModule._cura_native_core, "plugin_entry_register_x3d_reader", return_value = {"mesh_reader": object()}))
+        image_metadata = stack.enter_context(patch.object(ImageReaderPluginModule._cura_native_core, "plugin_entry_image_reader_metadata", return_value = {"mesh_reader": [{"extension": "jpg", "description": "JPG Image"}]}))
+        image_register = stack.enter_context(patch.object(ImageReaderPluginModule._cura_native_core, "plugin_entry_register_image_reader", return_value = {"mesh_reader": object()}))
+
+        assert AMFReaderPluginModule.getMetaData() == {"mesh_reader": [{"extension": "amf", "description": "AMF File"}]}
+        assert AMFReaderPluginModule.register(app) == {"mesh_reader": ANY}
+        assert X3DReaderPluginModule.getMetaData() == {"mesh_reader": [{"extension": "x3d", "description": "X3D File"}]}
+        assert X3DReaderPluginModule.register(app) == {"mesh_reader": ANY}
+        assert ImageReaderPluginModule.getMetaData() == {"mesh_reader": [{"extension": "jpg", "description": "JPG Image"}]}
+        assert ImageReaderPluginModule.register(app) == {"mesh_reader": ANY}
+
+    amf_metadata.assert_called_once_with()
+    amf_register.assert_called_once_with(app)
+    x3d_metadata.assert_called_once_with()
+    x3d_register.assert_called_once_with(app)
+    image_metadata.assert_called_once_with()
+    image_register.assert_called_once_with(app)
+
+
+def test_gcode_reader_and_gzip_entry_modules_route_through_native_helpers():
+    app = object()
+
+    with ExitStack() as stack:
+        gcode_metadata = stack.enter_context(patch.object(GCodeReaderPluginModule._cura_native_core, "plugin_entry_gcode_reader_metadata", return_value = {"mesh_reader": [{"extension": "gcode", "description": "G-code File"}]}))
+        gcode_register = stack.enter_context(patch.object(GCodeReaderPluginModule._cura_native_core, "plugin_entry_register_gcode_reader", return_value = {"mesh_reader": object()}))
+        gcode_gz_reader_metadata = stack.enter_context(patch.object(GCodeGzReaderPluginModule._cura_native_core, "plugin_entry_gcode_gz_reader_metadata", return_value = {"mesh_reader": [{"extension": "gcode.gz", "description": "Compressed G-code File"}]}))
+        gcode_gz_reader_register = stack.enter_context(patch.object(GCodeGzReaderPluginModule._cura_native_core, "plugin_entry_register_gcode_gz_reader", return_value = {"mesh_reader": object()}))
+        gcode_gz_writer_metadata = stack.enter_context(patch.object(GCodeGzWriterPluginModule._cura_native_core, "plugin_entry_gcode_gz_writer_metadata", return_value = {"mesh_writer": {"output": [{"extension": "gcode.gz", "description": "Compressed G-code File", "mime_type": "application/gzip", "mode": ANY, "hide_in_file_dialog": True}]}}))
+        gcode_gz_writer_register = stack.enter_context(patch.object(GCodeGzWriterPluginModule._cura_native_core, "plugin_entry_register_gcode_gz_writer", return_value = {"mesh_writer": object()}))
+
+        assert GCodeReaderPluginModule.getMetaData() == {"mesh_reader": [{"extension": "gcode", "description": "G-code File"}]}
+        assert GCodeReaderPluginModule.register(app) == {"mesh_reader": ANY}
+        assert GCodeGzReaderPluginModule.getMetaData() == {"mesh_reader": [{"extension": "gcode.gz", "description": "Compressed G-code File"}]}
+        assert GCodeGzReaderPluginModule.register(app) == {"mesh_reader": ANY}
+        assert GCodeGzWriterPluginModule.getMetaData() == {"mesh_writer": {"output": [{"extension": "gcode.gz", "description": "Compressed G-code File", "mime_type": "application/gzip", "mode": ANY, "hide_in_file_dialog": True}]}}
+        assert GCodeGzWriterPluginModule.register(app) == {"mesh_writer": ANY}
+
+    gcode_metadata.assert_called_once_with()
+    gcode_register.assert_called_once_with(app)
+    gcode_gz_reader_metadata.assert_called_once_with()
+    gcode_gz_reader_register.assert_called_once_with(app)
+    gcode_gz_writer_metadata.assert_called_once_with()
+    gcode_gz_writer_register.assert_called_once_with(app)
+
+
+def test_makerbot_and_ufp_entry_modules_route_through_native_helpers():
+    app = object()
+
+    with ExitStack() as stack:
+        makerbot_metadata = stack.enter_context(patch.object(MakerbotWriterPluginModule._cura_native_core, "plugin_entry_makerbot_writer_metadata", return_value = {"mesh_writer": {"output": [{"extension": "makerbot", "description": "Makerbot Printfile", "mime_type": "application/x-makerbot", "mode": ANY}]}}))
+        makerbot_register = stack.enter_context(patch.object(MakerbotWriterPluginModule._cura_native_core, "plugin_entry_register_makerbot_writer", return_value = {"mesh_writer": object()}))
+        ufp_reader_metadata = stack.enter_context(patch.object(UFPReaderPluginModule._cura_native_core, "plugin_entry_ufp_reader_metadata", return_value = {"mesh_reader": [{"mime_type": "application/x-ufp", "extension": "ufp", "description": "UltiMaker Format Package"}]}))
+        ufp_reader_register = stack.enter_context(patch.object(UFPReaderPluginModule._cura_native_core, "plugin_entry_register_ufp_reader", return_value = {"mesh_reader": object()}))
+        ufp_writer_metadata = stack.enter_context(patch.object(UFPWriterPluginModule._cura_native_core, "plugin_entry_ufp_writer_metadata", return_value = {"mesh_writer": {"output": [{"mime_type": "application/x-ufp", "mode": ANY, "extension": "ufp", "description": "UltiMaker Format Package"}]}}))
+        ufp_writer_register = stack.enter_context(patch.object(UFPWriterPluginModule._cura_native_core, "plugin_entry_register_ufp_writer", return_value = {"mesh_writer": object()}))
+
+        assert MakerbotWriterPluginModule.getMetaData() == {"mesh_writer": {"output": [{"extension": "makerbot", "description": "Makerbot Printfile", "mime_type": "application/x-makerbot", "mode": ANY}]}}
+        assert MakerbotWriterPluginModule.register(app) == {"mesh_writer": ANY}
+        assert UFPReaderPluginModule.getMetaData() == {"mesh_reader": [{"mime_type": "application/x-ufp", "extension": "ufp", "description": "UltiMaker Format Package"}]}
+        assert UFPReaderPluginModule.register(app) == {"mesh_reader": ANY}
+        assert UFPWriterPluginModule.getMetaData() == {"mesh_writer": {"output": [{"mime_type": "application/x-ufp", "mode": ANY, "extension": "ufp", "description": "UltiMaker Format Package"}]}}
+        assert UFPWriterPluginModule.register(app) == {"mesh_writer": ANY}
+
+    makerbot_metadata.assert_called_once_with()
+    makerbot_register.assert_called_once_with(app)
+    ufp_reader_metadata.assert_called_once_with()
+    ufp_reader_register.assert_called_once_with(app)
+    ufp_writer_metadata.assert_called_once_with()
+    ufp_writer_register.assert_called_once_with(app)
+
+
+def test_machine_settings_action_model_checker_and_slice_info_entry_modules_route_through_native_helpers():
+    app = object()
+
+    with ExitStack() as stack:
+        empty_metadata = stack.enter_context(patch.object(MachineSettingsActionPluginModule._cura_native_core, "plugin_entry_empty_metadata", return_value = {}))
+        machine_settings_action_register = stack.enter_context(patch.object(MachineSettingsActionPluginModule._cura_native_core, "plugin_entry_register_machine_settings_action", return_value = {"machine_action": object()}))
+        model_checker_register = stack.enter_context(patch.object(ModelCheckerPluginModule._cura_native_core, "plugin_entry_register_model_checker", return_value = {"extension": object()}))
+        slice_info_register = stack.enter_context(patch.object(SliceInfoPluginModule._cura_native_core, "plugin_entry_register_slice_info_plugin", return_value = {"extension": object()}))
+
+        assert MachineSettingsActionPluginModule.getMetaData() == {}
+        assert MachineSettingsActionPluginModule.register(app) == {"machine_action": ANY}
+        assert ModelCheckerPluginModule.getMetaData() == {}
+        assert ModelCheckerPluginModule.register(app) == {"extension": ANY}
+        assert SliceInfoPluginModule.getMetaData() == {}
+        assert SliceInfoPluginModule.register(app) == {"extension": ANY}
+
+    assert empty_metadata.call_count == 3
+    machine_settings_action_register.assert_called_once_with(app)
+    model_checker_register.assert_called_once_with(app)
+    slice_info_register.assert_called_once_with(app)
+
+
+def test_firmware_updater_ultimaker_machine_actions_and_legacy_profile_reader_entry_modules_route_through_native_helpers():
+    app = object()
+
+    with ExitStack() as stack:
+        empty_metadata = stack.enter_context(patch.object(FirmwareUpdaterPluginModule._cura_native_core, "plugin_entry_empty_metadata", return_value = {}))
+        firmware_updater_register = stack.enter_context(patch.object(FirmwareUpdaterPluginModule._cura_native_core, "plugin_entry_register_firmware_updater", return_value = {"machine_action": [object()]}))
+        ultimaker_machine_actions_register = stack.enter_context(patch.object(UltimakerMachineActionsPluginModule._cura_native_core, "plugin_entry_register_ultimaker_machine_actions", return_value = {"machine_action": [object(), object()]}))
+        legacy_profile_reader_metadata = stack.enter_context(patch.object(LegacyProfileReaderPluginModule._cura_native_core, "plugin_entry_legacy_profile_reader_metadata", return_value = {"profile_reader": [{"extension": "ini", "description": "Cura 15.04 profiles"}]}))
+        legacy_profile_reader_register = stack.enter_context(patch.object(LegacyProfileReaderPluginModule._cura_native_core, "plugin_entry_register_legacy_profile_reader", return_value = {"profile_reader": object()}))
+
+        assert FirmwareUpdaterPluginModule.getMetaData() == {}
+        assert FirmwareUpdaterPluginModule.register(app) == {"machine_action": ANY}
+        assert UltimakerMachineActionsPluginModule.getMetaData() == {}
+        assert UltimakerMachineActionsPluginModule.register(app) == {"machine_action": ANY}
+        assert LegacyProfileReaderPluginModule.getMetaData() == {"profile_reader": [{"extension": "ini", "description": "Cura 15.04 profiles"}]}
+        assert LegacyProfileReaderPluginModule.register(app) == {"profile_reader": ANY}
+
+    assert empty_metadata.call_count == 2
+    firmware_updater_register.assert_called_once_with(app)
+    ultimaker_machine_actions_register.assert_called_once_with(app)
+    legacy_profile_reader_metadata.assert_called_once_with()
+    legacy_profile_reader_register.assert_called_once_with(app)
+
+
+def test_per_object_settings_paint_and_support_eraser_entry_modules_route_through_native_helpers():
+    app = object()
+
+    with ExitStack() as stack:
+        per_object_settings_metadata = stack.enter_context(patch.object(PerObjectSettingsToolPluginModule._cura_native_core, "plugin_entry_per_object_settings_tool_metadata", return_value = {"tool": {"name": "Per Model Settings", "description": "Configure Per Model Settings", "icon": "MeshType", "tool_panel": "PerObjectSettingsPanel.qml", "weight": 3}}))
+        per_object_settings_register = stack.enter_context(patch.object(PerObjectSettingsToolPluginModule._cura_native_core, "plugin_entry_register_per_object_settings_tool", return_value = {"tool": object()}))
+        paint_metadata = stack.enter_context(patch.object(PaintToolPluginModule._cura_native_core, "plugin_entry_paint_tool_metadata", return_value = {"tool": {"name": "Paint", "description": "Paint Model", "icon": "Brush", "tool_panel": "PaintTool.qml", "weight": 0}, "view": {"name": "Paint view", "weight": 0, "visible": False}}))
+        paint_register = stack.enter_context(patch.object(PaintToolPluginModule._cura_native_core, "plugin_entry_register_paint_tool", return_value = {"tool": object(), "view": object()}))
+        support_eraser_metadata = stack.enter_context(patch.object(SupportEraserPluginModule._cura_native_core, "plugin_entry_support_eraser_metadata", return_value = {"tool": {"name": "Support Blocker", "description": "Create a volume in which supports are not printed.", "icon": "SupportBlocker", "weight": 4}}))
+        support_eraser_register = stack.enter_context(patch.object(SupportEraserPluginModule._cura_native_core, "plugin_entry_register_support_eraser", return_value = {"tool": object()}))
+
+        assert PerObjectSettingsToolPluginModule.getMetaData() == {"tool": {"name": "Per Model Settings", "description": "Configure Per Model Settings", "icon": "MeshType", "tool_panel": "PerObjectSettingsPanel.qml", "weight": 3}}
+        assert PerObjectSettingsToolPluginModule.register(app) == {"tool": ANY}
+        assert PaintToolPluginModule.getMetaData() == {"tool": {"name": "Paint", "description": "Paint Model", "icon": "Brush", "tool_panel": "PaintTool.qml", "weight": 0}, "view": {"name": "Paint view", "weight": 0, "visible": False}}
+        assert PaintToolPluginModule.register(app) == {"tool": ANY, "view": ANY}
+        assert SupportEraserPluginModule.getMetaData() == {"tool": {"name": "Support Blocker", "description": "Create a volume in which supports are not printed.", "icon": "SupportBlocker", "weight": 4}}
+        assert SupportEraserPluginModule.register(app) == {"tool": ANY}
+
+    per_object_settings_metadata.assert_called_once_with()
+    per_object_settings_register.assert_called_once_with(app)
+    paint_metadata.assert_called_once_with()
+    paint_register.assert_called_once_with(app)
+    support_eraser_metadata.assert_called_once_with()
+    support_eraser_register.assert_called_once_with(app)
+
+
+def test_trimesh_gcode_profile_and_3mf_reader_entry_modules_route_through_native_helpers():
+    app = object()
+
+    with ExitStack() as stack:
+        trimesh_metadata = stack.enter_context(patch.object(TrimeshReaderPluginModule._cura_native_core, "plugin_entry_trimesh_reader_metadata", return_value = {"mesh_reader": [{"extension": "ctm", "description": "Open Compressed Triangle Mesh"}]}))
+        trimesh_register = stack.enter_context(patch.object(TrimeshReaderPluginModule._cura_native_core, "plugin_entry_register_trimesh_reader", return_value = {"mesh_reader": object()}))
+        gcode_profile_metadata = stack.enter_context(patch.object(GCodeProfileReaderPluginModule._cura_native_core, "plugin_entry_gcode_profile_reader_metadata", return_value = {"profile_reader": [{"extension": "gcode", "description": "G-code File"}]}))
+        gcode_profile_register = stack.enter_context(patch.object(GCodeProfileReaderPluginModule._cura_native_core, "plugin_entry_register_gcode_profile_reader", return_value = {"profile_reader": object()}))
+        three_mf_metadata = stack.enter_context(patch.object(ThreeMFReaderPluginModule._cura_native_core, "plugin_entry_3mf_reader_metadata", return_value = {"mesh_reader": [{"extension": "3mf", "description": "3MF File"}], "workspace_reader": [{"extension": "3mf", "description": "3MF File"}]}))
+        three_mf_register = stack.enter_context(patch.object(ThreeMFReaderPluginModule._cura_native_core, "plugin_entry_register_3mf_reader", return_value = {"mesh_reader": object(), "workspace_reader": object()}))
+
+        assert TrimeshReaderPluginModule.getMetaData() == {"mesh_reader": [{"extension": "ctm", "description": "Open Compressed Triangle Mesh"}]}
+        assert TrimeshReaderPluginModule.register(app) == {"mesh_reader": ANY}
+        assert GCodeProfileReaderPluginModule.getMetaData() == {"profile_reader": [{"extension": "gcode", "description": "G-code File"}]}
+        assert GCodeProfileReaderPluginModule.register(app) == {"profile_reader": ANY}
+        assert ThreeMFReaderPluginModule.getMetaData() == {"mesh_reader": [{"extension": "3mf", "description": "3MF File"}], "workspace_reader": [{"extension": "3mf", "description": "3MF File"}]}
+        assert ThreeMFReaderPluginModule.register(app) == {"mesh_reader": ANY, "workspace_reader": ANY}
+
+    trimesh_metadata.assert_called_once_with()
+    trimesh_register.assert_called_once_with(app)
+    gcode_profile_metadata.assert_called_once_with()
+    gcode_profile_register.assert_called_once_with(app)
+    three_mf_metadata.assert_called_once_with()
+    three_mf_register.assert_called_once_with(app)
 
 
 def test_zero_conf_client_entrypoints_are_native_handoffs():

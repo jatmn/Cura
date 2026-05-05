@@ -244,6 +244,27 @@ PyObject* um3_output_device_plugin_initialize(PyObject*, PyObject* args)
     Py_RETURN_NONE;
 }
 
+PyObject* um3_output_device_plugin_can_add_manual_device(PyObject*, PyObject* args)
+{
+    PyObject* plugin = nullptr;
+    PyObject* address = Py_None;
+    if (!PyArg_ParseTuple(args, "O|O:um3_output_device_plugin_can_add_manual_device", &plugin, &address))
+    {
+        return nullptr;
+    }
+
+    PyObject* manager_module = PyImport_ImportModule("UM.OutputDevice.OutputDeviceManager");
+    PyObject* attempt_type = manager_module != nullptr ? PyObject_GetAttrString(manager_module, "ManualDeviceAdditionAttempt") : nullptr;
+    PyObject* priority = attempt_type != nullptr ? PyObject_GetAttrString(attempt_type, "PRIORITY") : nullptr;
+    Py_XDECREF(attempt_type);
+    Py_XDECREF(manager_module);
+    if (priority == nullptr)
+    {
+        return nullptr;
+    }
+    return priority;
+}
+
 PyObject* um3_output_device_plugin_start(PyObject*, PyObject* args)
 {
     PyObject* plugin = nullptr;
@@ -5770,6 +5791,1643 @@ PyObject* plugin_api_descriptor(PyObject*, PyObject*)
                          "python_plugins_required", Py_False,
                          "legacy_python_plugins_supported", Py_True,
                          "registration", "side_by_side");
+}
+
+PyObject* plugin_entry_empty_metadata(PyObject*, PyObject*)
+{
+    return PyDict_New();
+}
+
+PyObject* plugin_entry_register_cura_engine_backend(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_cura_engine_backend", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* backend_class = import_attr("plugins.CuraEngineBackend.CuraEngineBackend", "CuraEngineBackend");
+    PyObject* backend_instance = backend_class != nullptr ? PyObject_CallObject(backend_class, nullptr) : nullptr;
+    Py_XDECREF(backend_class);
+    if (backend_instance == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "backend", backend_instance) != 0)
+    {
+        Py_DECREF(backend_instance);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(backend_instance);
+    return registered;
+}
+
+PyObject* plugin_entry_register_um3_network_printing(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_um3_network_printing", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* output_device_class = import_attr("plugins.UM3NetworkPrinting.src.UM3OutputDevicePlugin", "UM3OutputDevicePlugin");
+    PyObject* machine_action_class = output_device_class != nullptr
+        ? import_attr("plugins.UM3NetworkPrinting.src.UltimakerNetworkedPrinterAction", "UltimakerNetworkedPrinterAction")
+        : nullptr;
+    PyObject* output_device = output_device_class != nullptr ? PyObject_CallObject(output_device_class, nullptr) : nullptr;
+    PyObject* machine_action = output_device != nullptr && machine_action_class != nullptr ? PyObject_CallObject(machine_action_class, nullptr) : nullptr;
+    Py_XDECREF(output_device_class);
+    Py_XDECREF(machine_action_class);
+    if (output_device == nullptr || machine_action == nullptr)
+    {
+        Py_XDECREF(output_device);
+        Py_XDECREF(machine_action);
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr ||
+        PyDict_SetItemString(registered, "output_device", output_device) != 0 ||
+        PyDict_SetItemString(registered, "machine_action", machine_action) != 0)
+    {
+        Py_DECREF(output_device);
+        Py_DECREF(machine_action);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(output_device);
+    Py_DECREF(machine_action);
+    return registered;
+}
+
+PyObject* plugin_entry_register_usb_printing(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_usb_printing", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* manager_class = import_attr("plugins.USBPrinting.USBPrinterOutputDeviceManager", "USBPrinterOutputDeviceManager");
+    PyObject* manager = manager_class != nullptr ? PyObject_CallFunctionObjArgs(manager_class, app, nullptr) : nullptr;
+    Py_XDECREF(manager_class);
+    if (manager == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "output_device", manager) != 0)
+    {
+        Py_DECREF(manager);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(manager);
+    return registered;
+}
+
+PyObject* plugin_entry_prepare_stage_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.PrepareStage", "i18n_catalog");
+    PyObject* name = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inmenu", "Prepare") : nullptr;
+    Py_XDECREF(translate);
+    if (name == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue("{s:{s:O,s:i}}", "stage", "name", name, "weight", 10);
+    Py_DECREF(name);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_prepare_stage(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_prepare_stage", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* stage_class = import_attr("plugins.PrepareStage.PrepareStage", "PrepareStage");
+    PyObject* stage = stage_class != nullptr ? PyObject_CallObject(stage_class, nullptr) : nullptr;
+    Py_XDECREF(stage_class);
+    if (stage == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "stage", stage) != 0)
+    {
+        Py_DECREF(stage);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(stage);
+    return registered;
+}
+
+PyObject* plugin_entry_solid_view_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.SolidView", "i18n_catalog");
+    PyObject* name = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inmenu", "Solid view") : nullptr;
+    Py_XDECREF(translate);
+    if (name == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue("{s:{s:O,s:i,s:O}}", "view", "name", name, "weight", 0, "visible", Py_False);
+    Py_DECREF(name);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_solid_view(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_solid_view", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* view_class = import_attr("plugins.SolidView.SolidView", "SolidView");
+    PyObject* view = view_class != nullptr ? PyObject_CallObject(view_class, nullptr) : nullptr;
+    Py_XDECREF(view_class);
+    if (view == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "view", view) != 0)
+    {
+        Py_DECREF(view);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(view);
+    return registered;
+}
+
+PyObject* plugin_entry_register_post_processing_plugin(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_post_processing_plugin", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* extension_class = import_attr("plugins.PostProcessingPlugin.PostProcessingPlugin", "PostProcessingPlugin");
+    PyObject* extension = extension_class != nullptr ? PyObject_CallObject(extension_class, nullptr) : nullptr;
+    Py_XDECREF(extension_class);
+    if (extension == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "extension", extension) != 0)
+    {
+        Py_DECREF(extension);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(extension);
+    return registered;
+}
+
+PyObject* plugin_entry_profile_reader_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.CuraProfileReader", "catalog");
+    PyObject* description = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "Cura Profile") : nullptr;
+    Py_XDECREF(translate);
+    if (description == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue("{s:[{s:s,s:O}]}", "profile_reader", "extension", "curaprofile", "description", description);
+    Py_DECREF(description);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_cura_profile_reader(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_cura_profile_reader", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* reader_class = import_attr("plugins.CuraProfileReader.CuraProfileReader", "CuraProfileReader");
+    PyObject* reader = reader_class != nullptr ? PyObject_CallObject(reader_class, nullptr) : nullptr;
+    Py_XDECREF(reader_class);
+    if (reader == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "profile_reader", reader) != 0)
+    {
+        Py_DECREF(reader);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(reader);
+    return registered;
+}
+
+PyObject* plugin_entry_profile_writer_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.CuraProfileWriter", "catalog");
+    PyObject* description = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "Cura Profile") : nullptr;
+    Py_XDECREF(translate);
+    if (description == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue("{s:[{s:s,s:O}]}", "profile_writer", "extension", "curaprofile", "description", description);
+    Py_DECREF(description);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_cura_profile_writer(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_cura_profile_writer", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* writer_class = import_attr("plugins.CuraProfileWriter.CuraProfileWriter", "CuraProfileWriter");
+    PyObject* writer = writer_class != nullptr ? PyObject_CallObject(writer_class, nullptr) : nullptr;
+    Py_XDECREF(writer_class);
+    if (writer == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "profile_writer", writer) != 0)
+    {
+        Py_DECREF(writer);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(writer);
+    return registered;
+}
+
+PyObject* plugin_entry_gcode_writer_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.GCodeWriter", "catalog");
+    PyObject* description = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "G-code File") : nullptr;
+    Py_XDECREF(translate);
+    PyObject* writer_class = description != nullptr ? import_attr("plugins.GCodeWriter.GCodeWriter", "GCodeWriter") : nullptr;
+    PyObject* output_mode = writer_class != nullptr ? PyObject_GetAttrString(writer_class, "OutputMode") : nullptr;
+    PyObject* text_mode = output_mode != nullptr ? PyObject_GetAttrString(output_mode, "TextMode") : nullptr;
+    Py_XDECREF(output_mode);
+    Py_XDECREF(writer_class);
+    if (description == nullptr || text_mode == nullptr)
+    {
+        Py_XDECREF(description);
+        Py_XDECREF(text_mode);
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue(
+        "{s:{s:[{s:s,s:O,s:s,s:O}]}}",
+        "mesh_writer",
+        "output",
+        "extension", "gcode",
+        "description", description,
+        "mime_type", "text/x-gcode",
+        "mode", text_mode
+    );
+    Py_DECREF(description);
+    Py_DECREF(text_mode);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_gcode_writer(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_gcode_writer", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* writer_class = import_attr("plugins.GCodeWriter.GCodeWriter", "GCodeWriter");
+    PyObject* writer = writer_class != nullptr ? PyObject_CallObject(writer_class, nullptr) : nullptr;
+    Py_XDECREF(writer_class);
+    if (writer == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "mesh_writer", writer) != 0)
+    {
+        Py_DECREF(writer);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(writer);
+    return registered;
+}
+
+PyObject* plugin_entry_preview_stage_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.PreviewStage", "i18n_catalog");
+    PyObject* name = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inmenu", "Preview") : nullptr;
+    Py_XDECREF(translate);
+    if (name == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue("{s:{s:O,s:i}}", "stage", "name", name, "weight", 20);
+    Py_DECREF(name);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_preview_stage(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_preview_stage", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* stage_class = import_attr("plugins.PreviewStage.PreviewStage", "PreviewStage");
+    PyObject* stage = stage_class != nullptr ? PyObject_CallFunctionObjArgs(stage_class, app, nullptr) : nullptr;
+    Py_XDECREF(stage_class);
+    if (stage == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "stage", stage) != 0)
+    {
+        Py_DECREF(stage);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(stage);
+    return registered;
+}
+
+PyObject* plugin_entry_monitor_stage_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.MonitorStage", "i18n_catalog");
+    PyObject* name = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inmenu", "Monitor") : nullptr;
+    Py_XDECREF(translate);
+    if (name == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue("{s:{s:O,s:i}}", "stage", "name", name, "weight", 30);
+    Py_DECREF(name);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_monitor_stage(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_monitor_stage", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* stage_class = import_attr("plugins.MonitorStage.MonitorStage", "MonitorStage");
+    PyObject* stage = stage_class != nullptr ? PyObject_CallObject(stage_class, nullptr) : nullptr;
+    Py_XDECREF(stage_class);
+    if (stage == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "stage", stage) != 0)
+    {
+        Py_DECREF(stage);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(stage);
+    return registered;
+}
+
+PyObject* plugin_entry_xray_view_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.XRayView", "catalog");
+    PyObject* name = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "X-Ray view") : nullptr;
+    Py_XDECREF(translate);
+    if (name == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue("{s:{s:O,s:i}}", "view", "name", name, "weight", 1);
+    Py_DECREF(name);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_xray_view(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_xray_view", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* view_class = import_attr("plugins.XRayView.XRayView", "XRayView");
+    PyObject* view = view_class != nullptr ? PyObject_CallObject(view_class, nullptr) : nullptr;
+    Py_XDECREF(view_class);
+    if (view == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "view", view) != 0)
+    {
+        Py_DECREF(view);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(view);
+    return registered;
+}
+
+PyObject* plugin_entry_amf_reader_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.AMFReader", "i18n_catalog");
+    PyObject* description = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "AMF File") : nullptr;
+    Py_XDECREF(translate);
+    if (description == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue("{s:[{s:s,s:O}]}", "mesh_reader", "extension", "amf", "description", description);
+    Py_DECREF(description);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_amf_reader(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_amf_reader", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* reader_class = import_attr("plugins.AMFReader.AMFReader", "AMFReader");
+    PyObject* reader = reader_class != nullptr ? PyObject_CallObject(reader_class, nullptr) : nullptr;
+    Py_XDECREF(reader_class);
+    if (reader == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "mesh_reader", reader) != 0)
+    {
+        Py_DECREF(reader);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(reader);
+    return registered;
+}
+
+PyObject* plugin_entry_x3d_reader_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.X3DReader", "catalog");
+    PyObject* description = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "X3D File") : nullptr;
+    Py_XDECREF(translate);
+    if (description == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue("{s:[{s:s,s:O}]}", "mesh_reader", "extension", "x3d", "description", description);
+    Py_DECREF(description);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_x3d_reader(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_x3d_reader", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* reader_class = import_attr("plugins.X3DReader.X3DReader", "X3DReader");
+    PyObject* reader = reader_class != nullptr ? PyObject_CallObject(reader_class, nullptr) : nullptr;
+    Py_XDECREF(reader_class);
+    if (reader == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "mesh_reader", reader) != 0)
+    {
+        Py_DECREF(reader);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(reader);
+    return registered;
+}
+
+PyObject* plugin_entry_image_reader_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.ImageReader", "i18n_catalog");
+    PyObject* jpg = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "JPG Image") : nullptr;
+    PyObject* jpeg = jpg != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "JPEG Image") : nullptr;
+    PyObject* png = jpeg != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "PNG Image") : nullptr;
+    PyObject* bmp = png != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "BMP Image") : nullptr;
+    PyObject* gif = bmp != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "GIF Image") : nullptr;
+    Py_XDECREF(translate);
+    if (jpg == nullptr || jpeg == nullptr || png == nullptr || bmp == nullptr || gif == nullptr)
+    {
+        Py_XDECREF(jpg);
+        Py_XDECREF(jpeg);
+        Py_XDECREF(png);
+        Py_XDECREF(bmp);
+        Py_XDECREF(gif);
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue(
+        "{s:[{s:s,s:O},{s:s,s:O},{s:s,s:O},{s:s,s:O},{s:s,s:O}]}",
+        "mesh_reader",
+        "extension", "jpg", "description", jpg,
+        "extension", "jpeg", "description", jpeg,
+        "extension", "png", "description", png,
+        "extension", "bmp", "description", bmp,
+        "extension", "gif", "description", gif
+    );
+    Py_DECREF(jpg);
+    Py_DECREF(jpeg);
+    Py_DECREF(png);
+    Py_DECREF(bmp);
+    Py_DECREF(gif);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_image_reader(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_image_reader", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* reader_class = import_attr("plugins.ImageReader.ImageReader", "ImageReader");
+    PyObject* reader = reader_class != nullptr ? PyObject_CallObject(reader_class, nullptr) : nullptr;
+    Py_XDECREF(reader_class);
+    if (reader == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "mesh_reader", reader) != 0)
+    {
+        Py_DECREF(reader);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(reader);
+    return registered;
+}
+
+PyObject* plugin_entry_gcode_reader_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.GCodeReader", "i18n_catalog");
+    PyObject* gcode = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "G-code File") : nullptr;
+    PyObject* g = gcode != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "G File") : nullptr;
+    Py_XDECREF(translate);
+    if (gcode == nullptr || g == nullptr)
+    {
+        Py_XDECREF(gcode);
+        Py_XDECREF(g);
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue(
+        "{s:[{s:s,s:O},{s:s,s:O}]}",
+        "mesh_reader",
+        "extension", "gcode", "description", gcode,
+        "extension", "g", "description", g
+    );
+    Py_DECREF(gcode);
+    Py_DECREF(g);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_gcode_reader(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_gcode_reader", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* add_gcode = PyObject_CallMethod(app, "addNonSliceableExtension", "s", ".gcode");
+    PyObject* add_g = add_gcode != nullptr ? PyObject_CallMethod(app, "addNonSliceableExtension", "s", ".g") : nullptr;
+    Py_XDECREF(add_gcode);
+    if (add_g == nullptr)
+    {
+        Py_XDECREF(add_g);
+        return nullptr;
+    }
+    Py_DECREF(add_g);
+
+    PyObject* reader_class = import_attr("plugins.GCodeReader.GCodeReader", "GCodeReader");
+    PyObject* reader = reader_class != nullptr ? PyObject_CallObject(reader_class, nullptr) : nullptr;
+    Py_XDECREF(reader_class);
+    if (reader == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "mesh_reader", reader) != 0)
+    {
+        Py_DECREF(reader);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(reader);
+    return registered;
+}
+
+PyObject* plugin_entry_gcode_gz_reader_metadata(PyObject*, PyObject*)
+{
+    PyObject* platform = import_attr("plugins.GCodeGzReader", "Platform");
+    PyObject* is_osx = platform != nullptr ? PyObject_CallMethod(platform, "isOSX", nullptr) : nullptr;
+    const int on_osx = is_osx != nullptr ? PyObject_IsTrue(is_osx) : -1;
+    Py_XDECREF(is_osx);
+    Py_XDECREF(platform);
+    if (on_osx < 0)
+    {
+        return nullptr;
+    }
+
+    PyObject* translate = import_attr("plugins.GCodeGzReader", "i18n_catalog");
+    PyObject* description = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "Compressed G-code File") : nullptr;
+    Py_XDECREF(translate);
+    if (description == nullptr)
+    {
+        return nullptr;
+    }
+
+    const char* extension = on_osx ? "gz" : "gcode.gz";
+    PyObject* metadata = Py_BuildValue("{s:[{s:s,s:O}]}", "mesh_reader", "extension", extension, "description", description);
+    Py_DECREF(description);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_gcode_gz_reader(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_gcode_gz_reader", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* add_gz = PyObject_CallMethod(app, "addNonSliceableExtension", "s", ".gz");
+    if (add_gz == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(add_gz);
+
+    PyObject* reader_class = import_attr("plugins.GCodeGzReader.GCodeGzReader", "GCodeGzReader");
+    PyObject* reader = reader_class != nullptr ? PyObject_CallObject(reader_class, nullptr) : nullptr;
+    Py_XDECREF(reader_class);
+    if (reader == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "mesh_reader", reader) != 0)
+    {
+        Py_DECREF(reader);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(reader);
+    return registered;
+}
+
+PyObject* plugin_entry_gcode_gz_writer_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.GCodeGzWriter", "catalog");
+    PyObject* description = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "Compressed G-code File") : nullptr;
+    Py_XDECREF(translate);
+    PyObject* writer_class = description != nullptr ? import_attr("plugins.GCodeGzWriter.GCodeGzWriter", "GCodeGzWriter") : nullptr;
+    PyObject* output_mode = writer_class != nullptr ? PyObject_GetAttrString(writer_class, "OutputMode") : nullptr;
+    PyObject* binary_mode = output_mode != nullptr ? PyObject_GetAttrString(output_mode, "BinaryMode") : nullptr;
+    Py_XDECREF(output_mode);
+    Py_XDECREF(writer_class);
+    if (description == nullptr || binary_mode == nullptr)
+    {
+        Py_XDECREF(description);
+        Py_XDECREF(binary_mode);
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue(
+        "{s:{s:[{s:s,s:O,s:s,s:O,s:O}]}}",
+        "mesh_writer",
+        "output",
+        "extension", "gcode.gz",
+        "description", description,
+        "mime_type", "application/gzip",
+        "mode", binary_mode,
+        "hide_in_file_dialog", Py_True
+    );
+    Py_DECREF(description);
+    Py_DECREF(binary_mode);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_gcode_gz_writer(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_gcode_gz_writer", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* writer_class = import_attr("plugins.GCodeGzWriter.GCodeGzWriter", "GCodeGzWriter");
+    PyObject* writer = writer_class != nullptr ? PyObject_CallObject(writer_class, nullptr) : nullptr;
+    Py_XDECREF(writer_class);
+    if (writer == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "mesh_writer", writer) != 0)
+    {
+        Py_DECREF(writer);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(writer);
+    return registered;
+}
+
+PyObject* plugin_entry_makerbot_writer_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.MakerbotWriter", "catalog");
+    PyObject* makerbot = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "Makerbot Printfile") : nullptr;
+    PyObject* sketch = makerbot != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "Makerbot Sketch Printfile") : nullptr;
+    PyObject* replicator = sketch != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "Makerbot Replicator+ Printfile") : nullptr;
+    Py_XDECREF(translate);
+    PyObject* writer_class = replicator != nullptr ? import_attr("plugins.MakerbotWriter.MakerbotWriter", "MakerbotWriter") : nullptr;
+    PyObject* output_mode = writer_class != nullptr ? PyObject_GetAttrString(writer_class, "OutputMode") : nullptr;
+    PyObject* binary_mode = output_mode != nullptr ? PyObject_GetAttrString(output_mode, "BinaryMode") : nullptr;
+    Py_XDECREF(output_mode);
+    Py_XDECREF(writer_class);
+    if (makerbot == nullptr || sketch == nullptr || replicator == nullptr || binary_mode == nullptr)
+    {
+        Py_XDECREF(makerbot);
+        Py_XDECREF(sketch);
+        Py_XDECREF(replicator);
+        Py_XDECREF(binary_mode);
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue(
+        "{s:{s:[{s:s,s:O,s:s,s:O},{s:s,s:O,s:s,s:O},{s:s,s:O,s:s,s:O}]}}",
+        "mesh_writer",
+        "output",
+        "extension", "makerbot", "description", makerbot, "mime_type", "application/x-makerbot", "mode", binary_mode,
+        "extension", "makerbot", "description", sketch, "mime_type", "application/x-makerbot-sketch", "mode", binary_mode,
+        "extension", "makerbot", "description", replicator, "mime_type", "application/x-makerbot-replicator_plus", "mode", binary_mode
+    );
+    Py_DECREF(makerbot);
+    Py_DECREF(sketch);
+    Py_DECREF(replicator);
+    Py_DECREF(binary_mode);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_makerbot_writer(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_makerbot_writer", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* writer_class = import_attr("plugins.MakerbotWriter.MakerbotWriter", "MakerbotWriter");
+    PyObject* writer = writer_class != nullptr ? PyObject_CallObject(writer_class, nullptr) : nullptr;
+    Py_XDECREF(writer_class);
+    if (writer == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "mesh_writer", writer) != 0)
+    {
+        Py_DECREF(writer);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(writer);
+    return registered;
+}
+
+PyObject* plugin_entry_ufp_reader_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.UFPReader", "i18n_catalog");
+    PyObject* description = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "UltiMaker Format Package") : nullptr;
+    Py_XDECREF(translate);
+    if (description == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue(
+        "{s:[{s:s,s:s,s:O}]}",
+        "mesh_reader",
+        "mime_type", "application/x-ufp",
+        "extension", "ufp",
+        "description", description
+    );
+    Py_DECREF(description);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_ufp_reader(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_ufp_reader", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* sys_module = PyImport_ImportModule("sys");
+    PyObject* modules = sys_module != nullptr ? PyObject_GetAttrString(sys_module, "modules") : nullptr;
+    PyObject* key = modules != nullptr ? PyDict_GetItemString(modules, "UFPReader.UFPReader") : nullptr;
+    Py_XDECREF(modules);
+    Py_XDECREF(sys_module);
+    if (key == nullptr)
+    {
+        return PyDict_New();
+    }
+
+    PyObject* add_ufp = PyObject_CallMethod(app, "addNonSliceableExtension", "s", ".ufp");
+    if (add_ufp == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(add_ufp);
+
+    PyObject* reader_class = import_attr("plugins.UFPReader.UFPReader", "UFPReader");
+    PyObject* reader = reader_class != nullptr ? PyObject_CallObject(reader_class, nullptr) : nullptr;
+    Py_XDECREF(reader_class);
+    if (reader == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "mesh_reader", reader) != 0)
+    {
+        Py_DECREF(reader);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(reader);
+    return registered;
+}
+
+PyObject* plugin_entry_ufp_writer_metadata(PyObject*, PyObject*)
+{
+    PyObject* sys_module = PyImport_ImportModule("sys");
+    PyObject* modules = sys_module != nullptr ? PyObject_GetAttrString(sys_module, "modules") : nullptr;
+    PyObject* key = modules != nullptr ? PyDict_GetItemString(modules, "UFPWriter.UFPWriter") : nullptr;
+    Py_XDECREF(modules);
+    Py_XDECREF(sys_module);
+    if (key == nullptr)
+    {
+        return PyDict_New();
+    }
+
+    PyObject* translate = import_attr("plugins.UFPWriter", "i18n_catalog");
+    PyObject* description = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "UltiMaker Format Package") : nullptr;
+    Py_XDECREF(translate);
+    PyObject* mesh_writer = description != nullptr ? import_attr("plugins.UFPWriter", "MeshWriter") : nullptr;
+    PyObject* output_mode = mesh_writer != nullptr ? PyObject_GetAttrString(mesh_writer, "OutputMode") : nullptr;
+    PyObject* binary_mode = output_mode != nullptr ? PyObject_GetAttrString(output_mode, "BinaryMode") : nullptr;
+    Py_XDECREF(output_mode);
+    Py_XDECREF(mesh_writer);
+    if (description == nullptr || binary_mode == nullptr)
+    {
+        Py_XDECREF(description);
+        Py_XDECREF(binary_mode);
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue(
+        "{s:{s:[{s:s,s:O,s:s,s:O}]}}",
+        "mesh_writer",
+        "output",
+        "mime_type", "application/x-ufp",
+        "mode", binary_mode,
+        "extension", "ufp",
+        "description", description
+    );
+    Py_DECREF(description);
+    Py_DECREF(binary_mode);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_ufp_writer(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_ufp_writer", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* sys_module = PyImport_ImportModule("sys");
+    PyObject* modules = sys_module != nullptr ? PyObject_GetAttrString(sys_module, "modules") : nullptr;
+    PyObject* key = modules != nullptr ? PyDict_GetItemString(modules, "UFPWriter.UFPWriter") : nullptr;
+    Py_XDECREF(modules);
+    Py_XDECREF(sys_module);
+    if (key == nullptr)
+    {
+        return PyDict_New();
+    }
+
+    PyObject* writer_class = import_attr("plugins.UFPWriter.UFPWriter", "UFPWriter");
+    PyObject* writer = writer_class != nullptr ? PyObject_CallObject(writer_class, nullptr) : nullptr;
+    Py_XDECREF(writer_class);
+    if (writer == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "mesh_writer", writer) != 0)
+    {
+        Py_DECREF(writer);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(writer);
+    return registered;
+}
+
+PyObject* plugin_entry_register_machine_settings_action(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_machine_settings_action", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* action_class = import_attr("plugins.MachineSettingsAction.MachineSettingsAction", "MachineSettingsAction");
+    PyObject* action = action_class != nullptr ? PyObject_CallObject(action_class, nullptr) : nullptr;
+    Py_XDECREF(action_class);
+    if (action == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "machine_action", action) != 0)
+    {
+        Py_DECREF(action);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(action);
+    return registered;
+}
+
+PyObject* plugin_entry_register_model_checker(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_model_checker", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* checker_class = import_attr("plugins.ModelChecker.ModelChecker", "ModelChecker");
+    PyObject* checker = checker_class != nullptr ? PyObject_CallObject(checker_class, nullptr) : nullptr;
+    Py_XDECREF(checker_class);
+    if (checker == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "extension", checker) != 0)
+    {
+        Py_DECREF(checker);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(checker);
+    return registered;
+}
+
+PyObject* plugin_entry_register_slice_info_plugin(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_slice_info_plugin", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* extension_class = import_attr("plugins.SliceInfoPlugin.SliceInfo", "SliceInfo");
+    PyObject* extension = extension_class != nullptr ? PyObject_CallObject(extension_class, nullptr) : nullptr;
+    Py_XDECREF(extension_class);
+    if (extension == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "extension", extension) != 0)
+    {
+        Py_DECREF(extension);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(extension);
+    return registered;
+}
+
+PyObject* plugin_entry_register_firmware_updater(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_firmware_updater", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* action_class = import_attr("plugins.FirmwareUpdater.FirmwareUpdaterMachineAction", "FirmwareUpdaterMachineAction");
+    PyObject* action = action_class != nullptr ? PyObject_CallObject(action_class, nullptr) : nullptr;
+    Py_XDECREF(action_class);
+    if (action == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* action_list = PyList_New(1);
+    if (action_list == nullptr)
+    {
+        Py_DECREF(action);
+        return nullptr;
+    }
+    PyList_SET_ITEM(action_list, 0, action);
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "machine_action", action_list) != 0)
+    {
+        Py_DECREF(action_list);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(action_list);
+    return registered;
+}
+
+PyObject* plugin_entry_register_ultimaker_machine_actions(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_ultimaker_machine_actions", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* bed_level_class = import_attr("plugins.UltimakerMachineActions.BedLevelMachineAction", "BedLevelMachineAction");
+    PyObject* bed_level = bed_level_class != nullptr ? PyObject_CallObject(bed_level_class, nullptr) : nullptr;
+    Py_XDECREF(bed_level_class);
+    PyObject* umo_upgrade_class = bed_level != nullptr ? import_attr("plugins.UltimakerMachineActions.UMOUpgradeSelection", "UMOUpgradeSelection") : nullptr;
+    PyObject* umo_upgrade = umo_upgrade_class != nullptr ? PyObject_CallObject(umo_upgrade_class, nullptr) : nullptr;
+    Py_XDECREF(umo_upgrade_class);
+    if (bed_level == nullptr || umo_upgrade == nullptr)
+    {
+        Py_XDECREF(bed_level);
+        Py_XDECREF(umo_upgrade);
+        return nullptr;
+    }
+
+    PyObject* action_list = PyList_New(2);
+    if (action_list == nullptr)
+    {
+        Py_DECREF(bed_level);
+        Py_DECREF(umo_upgrade);
+        return nullptr;
+    }
+    PyList_SET_ITEM(action_list, 0, bed_level);
+    PyList_SET_ITEM(action_list, 1, umo_upgrade);
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "machine_action", action_list) != 0)
+    {
+        Py_DECREF(action_list);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(action_list);
+    return registered;
+}
+
+PyObject* plugin_entry_legacy_profile_reader_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.LegacyProfileReader", "catalog");
+    PyObject* description = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "Cura 15.04 profiles") : nullptr;
+    Py_XDECREF(translate);
+    if (description == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue(
+        "{s:[{s:s,s:O}]}",
+        "profile_reader",
+        "extension", "ini",
+        "description", description
+    );
+    Py_DECREF(description);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_legacy_profile_reader(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_legacy_profile_reader", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* reader_class = import_attr("plugins.LegacyProfileReader.LegacyProfileReader", "LegacyProfileReader");
+    PyObject* reader = reader_class != nullptr ? PyObject_CallObject(reader_class, nullptr) : nullptr;
+    Py_XDECREF(reader_class);
+    if (reader == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "profile_reader", reader) != 0)
+    {
+        Py_DECREF(reader);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(reader);
+    return registered;
+}
+
+PyObject* plugin_entry_per_object_settings_tool_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.PerObjectSettingsTool", "i18n_catalog");
+    PyObject* name = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@label", "Per Model Settings") : nullptr;
+    PyObject* description = name != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@info:tooltip", "Configure Per Model Settings") : nullptr;
+    Py_XDECREF(translate);
+    if (name == nullptr || description == nullptr)
+    {
+        Py_XDECREF(name);
+        Py_XDECREF(description);
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue(
+        "{s:{s:O,s:O,s:s,s:s,s:i}}",
+        "tool",
+        "name", name,
+        "description", description,
+        "icon", "MeshType",
+        "tool_panel", "PerObjectSettingsPanel.qml",
+        "weight", 3
+    );
+    Py_DECREF(name);
+    Py_DECREF(description);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_per_object_settings_tool(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_per_object_settings_tool", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* register_type = import_attr("plugins.PerObjectSettingsTool", "qmlRegisterType");
+    PyObject* handler_class = register_type != nullptr ? import_attr("plugins.PerObjectSettingsTool.PerObjectSettingVisibilityHandler", "PerObjectSettingVisibilityHandler") : nullptr;
+    PyObject* register_result = handler_class != nullptr ? PyObject_CallFunction(register_type, "Osiis", handler_class, "Cura", 1, 0, "PerObjectSettingVisibilityHandler") : nullptr;
+    Py_XDECREF(register_type);
+    Py_XDECREF(handler_class);
+    if (register_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(register_result);
+
+    PyObject* tool_class = import_attr("plugins.PerObjectSettingsTool.PerObjectSettingsTool", "PerObjectSettingsTool");
+    PyObject* tool = tool_class != nullptr ? PyObject_CallObject(tool_class, nullptr) : nullptr;
+    Py_XDECREF(tool_class);
+    if (tool == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "tool", tool) != 0)
+    {
+        Py_DECREF(tool);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(tool);
+    return registered;
+}
+
+PyObject* plugin_entry_paint_tool_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.PaintTool", "i18n_catalog");
+    PyObject* tool_name = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@action:button", "Paint") : nullptr;
+    PyObject* tool_description = tool_name != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@info:tooltip", "Paint Model") : nullptr;
+    PyObject* view_name = tool_description != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inmenu", "Paint view") : nullptr;
+    Py_XDECREF(translate);
+    if (tool_name == nullptr || tool_description == nullptr || view_name == nullptr)
+    {
+        Py_XDECREF(tool_name);
+        Py_XDECREF(tool_description);
+        Py_XDECREF(view_name);
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue(
+        "{s:{s:O,s:O,s:s,s:s,s:i},s:{s:O,s:i,s:O}}",
+        "tool",
+        "name", tool_name,
+        "description", tool_description,
+        "icon", "Brush",
+        "tool_panel", "PaintTool.qml",
+        "weight", 0,
+        "view",
+        "name", view_name,
+        "weight", 0,
+        "visible", Py_False
+    );
+    Py_DECREF(tool_name);
+    Py_DECREF(tool_description);
+    Py_DECREF(view_name);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_paint_tool(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_paint_tool", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* register_type = import_attr("plugins.PaintTool", "qmlRegisterUncreatableType");
+    PyObject* tool_class = register_type != nullptr ? import_attr("plugins.PaintTool.PaintTool", "PaintTool") : nullptr;
+    PyObject* brush = tool_class != nullptr ? PyObject_GetAttrString(tool_class, "Brush") : nullptr;
+    PyObject* paint = brush != nullptr ? PyObject_GetAttrString(tool_class, "Paint") : nullptr;
+    PyObject* brush_result = paint != nullptr ? PyObject_CallFunction(register_type, "Osiiss", brush, "Cura", 1, 0, "This is an enumeration class", "PaintToolBrush") : nullptr;
+    PyObject* paint_result = brush_result != nullptr ? PyObject_CallFunction(register_type, "Osiiss", paint, "Cura", 1, 0, "This is an enumeration class", "PaintToolState") : nullptr;
+    Py_XDECREF(register_type);
+    Py_XDECREF(brush);
+    Py_XDECREF(paint);
+    if (brush_result == nullptr || paint_result == nullptr)
+    {
+        Py_XDECREF(brush_result);
+        Py_XDECREF(paint_result);
+        Py_XDECREF(tool_class);
+        return nullptr;
+    }
+    Py_DECREF(brush_result);
+    Py_DECREF(paint_result);
+
+    PyObject* view_class = import_attr("plugins.PaintTool.PaintView", "PaintView");
+    PyObject* view = view_class != nullptr ? PyObject_CallObject(view_class, nullptr) : nullptr;
+    Py_XDECREF(view_class);
+    PyObject* tool = view != nullptr ? PyObject_CallFunctionObjArgs(tool_class, view, nullptr) : nullptr;
+    Py_XDECREF(tool_class);
+    if (view == nullptr || tool == nullptr)
+    {
+        Py_XDECREF(view);
+        Py_XDECREF(tool);
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "tool", tool) != 0 || PyDict_SetItemString(registered, "view", view) != 0)
+    {
+        Py_DECREF(tool);
+        Py_DECREF(view);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(tool);
+    Py_DECREF(view);
+    return registered;
+}
+
+PyObject* plugin_entry_support_eraser_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.SupportEraser", "i18n_catalog");
+    PyObject* name = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@label", "Support Blocker") : nullptr;
+    PyObject* description = name != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@info:tooltip", "Create a volume in which supports are not printed.") : nullptr;
+    Py_XDECREF(translate);
+    if (name == nullptr || description == nullptr)
+    {
+        Py_XDECREF(name);
+        Py_XDECREF(description);
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue(
+        "{s:{s:O,s:O,s:s,s:i}}",
+        "tool",
+        "name", name,
+        "description", description,
+        "icon", "SupportBlocker",
+        "weight", 4
+    );
+    Py_DECREF(name);
+    Py_DECREF(description);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_support_eraser(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_support_eraser", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* tool_class = import_attr("plugins.SupportEraser.SupportEraser", "SupportEraser");
+    PyObject* tool = tool_class != nullptr ? PyObject_CallObject(tool_class, nullptr) : nullptr;
+    Py_XDECREF(tool_class);
+    if (tool == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "tool", tool) != 0)
+    {
+        Py_DECREF(tool);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(tool);
+    return registered;
+}
+
+PyObject* plugin_entry_trimesh_reader_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.TrimeshReader", "i18n_catalog");
+    PyObject* ctm = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox 'Open' is part of the name of this file format.", "Open Compressed Triangle Mesh") : nullptr;
+    PyObject* dae = ctm != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "COLLADA Digital Asset Exchange") : nullptr;
+    PyObject* glb = dae != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "glTF Binary") : nullptr;
+    PyObject* gltf = glb != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "glTF Embedded JSON") : nullptr;
+    PyObject* ply = gltf != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "Stanford Triangle Format") : nullptr;
+    PyObject* zae = ply != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "Compressed COLLADA Digital Asset Exchange") : nullptr;
+    Py_XDECREF(translate);
+    if (ctm == nullptr || dae == nullptr || glb == nullptr || gltf == nullptr || ply == nullptr || zae == nullptr)
+    {
+        Py_XDECREF(ctm);
+        Py_XDECREF(dae);
+        Py_XDECREF(glb);
+        Py_XDECREF(gltf);
+        Py_XDECREF(ply);
+        Py_XDECREF(zae);
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue(
+        "{s:[{s:s,s:O},{s:s,s:O},{s:s,s:O},{s:s,s:O},{s:s,s:O},{s:s,s:O}]}",
+        "mesh_reader",
+        "extension", "ctm", "description", ctm,
+        "extension", "dae", "description", dae,
+        "extension", "glb", "description", glb,
+        "extension", "gltf", "description", gltf,
+        "extension", "ply", "description", ply,
+        "extension", "zae", "description", zae
+    );
+    Py_DECREF(ctm);
+    Py_DECREF(dae);
+    Py_DECREF(glb);
+    Py_DECREF(gltf);
+    Py_DECREF(ply);
+    Py_DECREF(zae);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_trimesh_reader(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_trimesh_reader", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* reader_class = import_attr("plugins.TrimeshReader.TrimeshReader", "TrimeshReader");
+    PyObject* reader = reader_class != nullptr ? PyObject_CallObject(reader_class, nullptr) : nullptr;
+    Py_XDECREF(reader_class);
+    if (reader == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "mesh_reader", reader) != 0)
+    {
+        Py_DECREF(reader);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(reader);
+    return registered;
+}
+
+PyObject* plugin_entry_gcode_profile_reader_metadata(PyObject*, PyObject*)
+{
+    PyObject* translate = import_attr("plugins.GCodeProfileReader", "catalog");
+    PyObject* description = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "G-code File") : nullptr;
+    Py_XDECREF(translate);
+    if (description == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue("{s:[{s:s,s:O}]}", "profile_reader", "extension", "gcode", "description", description);
+    Py_DECREF(description);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_gcode_profile_reader(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_gcode_profile_reader", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* reader_class = import_attr("plugins.GCodeProfileReader.GCodeProfileReader", "GCodeProfileReader");
+    PyObject* reader = reader_class != nullptr ? PyObject_CallObject(reader_class, nullptr) : nullptr;
+    Py_XDECREF(reader_class);
+    if (reader == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "profile_reader", reader) != 0)
+    {
+        Py_DECREF(reader);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(reader);
+    return registered;
+}
+
+PyObject* plugin_entry_3mf_reader_metadata(PyObject*, PyObject*)
+{
+    PyObject* sys_module = PyImport_ImportModule("sys");
+    PyObject* modules = sys_module != nullptr ? PyObject_GetAttrString(sys_module, "modules") : nullptr;
+    PyObject* key = modules != nullptr ? PyDict_GetItemString(modules, "3MFReader.ThreeMFReader") : nullptr;
+    Py_XDECREF(modules);
+    Py_XDECREF(sys_module);
+    if (key == nullptr)
+    {
+        return PyDict_New();
+    }
+
+    PyObject* translate = import_attr("plugins.3MFReader", "catalog");
+    PyObject* description = translate != nullptr ? PyObject_CallMethod(translate, "i18nc", "ss", "@item:inlistbox", "3MF File") : nullptr;
+    Py_XDECREF(translate);
+    if (description == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* metadata = Py_BuildValue(
+        "{s:[{s:s,s:O}],s:[{s:s,s:O}]}",
+        "mesh_reader",
+        "extension", "3mf",
+        "description", description,
+        "workspace_reader",
+        "extension", "3mf",
+        "description", description
+    );
+    Py_DECREF(description);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_3mf_reader(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_3mf_reader", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* sys_module = PyImport_ImportModule("sys");
+    PyObject* modules = sys_module != nullptr ? PyObject_GetAttrString(sys_module, "modules") : nullptr;
+    PyObject* key = modules != nullptr ? PyDict_GetItemString(modules, "3MFReader.ThreeMFReader") : nullptr;
+    Py_XDECREF(modules);
+    Py_XDECREF(sys_module);
+    if (key == nullptr)
+    {
+        return PyDict_New();
+    }
+
+    PyObject* mesh_reader_class = import_attr("plugins.3MFReader.ThreeMFReader", "ThreeMFReader");
+    PyObject* mesh_reader = mesh_reader_class != nullptr ? PyObject_CallObject(mesh_reader_class, nullptr) : nullptr;
+    Py_XDECREF(mesh_reader_class);
+    PyObject* workspace_reader_class = mesh_reader != nullptr ? import_attr("plugins.3MFReader.ThreeMFWorkspaceReader", "ThreeMFWorkspaceReader") : nullptr;
+    PyObject* workspace_reader = workspace_reader_class != nullptr ? PyObject_CallObject(workspace_reader_class, nullptr) : nullptr;
+    Py_XDECREF(workspace_reader_class);
+    if (mesh_reader == nullptr || workspace_reader == nullptr)
+    {
+        Py_XDECREF(mesh_reader);
+        Py_XDECREF(workspace_reader);
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "mesh_reader", mesh_reader) != 0 || PyDict_SetItemString(registered, "workspace_reader", workspace_reader) != 0)
+    {
+        Py_DECREF(mesh_reader);
+        Py_DECREF(workspace_reader);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(mesh_reader);
+    Py_DECREF(workspace_reader);
+    return registered;
 }
 
 PyObject* bridge_event(PyObject*, PyObject* args)

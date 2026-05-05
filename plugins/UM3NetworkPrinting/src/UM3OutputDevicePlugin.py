@@ -49,7 +49,7 @@ class UM3OutputDevicePlugin(OutputDevicePlugin):
     def canAddManualDevice(self, address: str = "") -> ManualDeviceAdditionAttempt:
         """Indicate that this plugin supports adding networked printers manually."""
 
-        return ManualDeviceAdditionAttempt.PRIORITY
+        return _cura_native_core.um3_output_device_plugin_can_add_manual_device(self, address)
 
     def addManualDevice(self, address: str, callback: Optional[Callable[[bool, str], None]] = None) -> None:
         """Add a networked printer manually based on its network address."""

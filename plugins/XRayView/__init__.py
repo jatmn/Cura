@@ -2,17 +2,13 @@
 # Cura is released under the terms of the LGPLv3 or higher.
 
 from . import XRayView
+from cura.Native import _cura_native_core
 
 from UM.i18n import i18nCatalog
 catalog = i18nCatalog("cura")
 
 def getMetaData():
-    return {
-        "view": {
-            "name": catalog.i18nc("@item:inlistbox", "X-Ray view"),
-            "weight": 1
-        }
-    }
+    return _cura_native_core.plugin_entry_xray_view_metadata()
 
 def register(app):
-    return { "view": XRayView.XRayView() }
+    return _cura_native_core.plugin_entry_register_xray_view(app)

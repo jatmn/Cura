@@ -11,28 +11,12 @@ except ImportError:
 
 from UM.i18n import i18nCatalog # To translate the file format description.
 from UM.Mesh.MeshWriter import MeshWriter # For the binary mode flag.
+from cura.Native import _cura_native_core
 
 i18n_catalog = i18nCatalog("cura")
 
 def getMetaData():
-    if "UFPWriter.UFPWriter" not in sys.modules:
-        return {}
-
-    return {
-        "mesh_writer": {
-            "output": [
-                {
-                    "mime_type": "application/x-ufp",
-                    "mode": MeshWriter.OutputMode.BinaryMode,
-                    "extension": "ufp",
-                    "description": i18n_catalog.i18nc("@item:inlistbox", "UltiMaker Format Package")
-                }
-            ]
-        }
-    }
+    return _cura_native_core.plugin_entry_ufp_writer_metadata()
 
 def register(app):
-    if "UFPWriter.UFPWriter" not in sys.modules:
-        return {}
-
-    return { "mesh_writer": UFPWriter.UFPWriter() }
+    return _cura_native_core.plugin_entry_register_ufp_writer(app)

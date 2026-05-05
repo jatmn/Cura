@@ -674,6 +674,28 @@ int convex_hull_decorator_disconnect_signal(PyObject* signal, PyObject* callback
     return 0;
 }
 
+int convex_hull_decorator_init_cache_internal(PyObject* decorator)
+{
+    PyObject* profiler_module = PyImport_ImportModule("cura.PerformanceProfiler");
+    PyObject* mark = profiler_module != nullptr ? PyObject_GetAttrString(profiler_module, "mark") : nullptr;
+    PyObject* mark_result = mark != nullptr ? PyObject_CallFunction(mark, "s", "scene.convex_hull.cache_invalidated") : nullptr;
+    Py_XDECREF(mark);
+    Py_XDECREF(profiler_module);
+    if (mark_result == nullptr)
+    {
+        return -1;
+    }
+    Py_DECREF(mark_result);
+
+    if (PyObject_SetAttrString(decorator, "_cached_offset_hull", Py_None) < 0 ||
+        PyObject_SetAttrString(decorator, "_cached_boundary_hull", Py_None) < 0 ||
+        PyObject_SetAttrString(decorator, "_cached_head_full_hull", Py_None) < 0)
+    {
+        return -1;
+    }
+    return 0;
+}
+
 PyObject* convex_hull_decorator_initialize(PyObject*, PyObject* args)
 {
     PyObject* decorator = nullptr;
@@ -727,7 +749,7 @@ PyObject* convex_hull_decorator_initialize(PyObject*, PyObject* args)
             Py_DECREF(cura_application_class);
             return nullptr;
         }
-        Py_DECREF(call_later_result);
+    Py_DECREF(call_later_result);
     }
 
     PyObject* raft_thickness = PyFloat_FromDouble(0.0);
@@ -804,6 +826,21 @@ PyObject* convex_hull_decorator_initialize(PyObject*, PyObject* args)
         return nullptr;
     }
     Py_DECREF(global_stack_result);
+    Py_RETURN_NONE;
+}
+
+PyObject* convex_hull_decorator_init_cache(PyObject*, PyObject* args)
+{
+    PyObject* decorator = nullptr;
+    if (!PyArg_ParseTuple(args, "O:convex_hull_decorator_init_cache", &decorator))
+    {
+        return nullptr;
+    }
+
+    if (convex_hull_decorator_init_cache_internal(decorator) != 0)
+    {
+        return nullptr;
+    }
     Py_RETURN_NONE;
 }
 
@@ -1982,6 +2019,48 @@ PyObject* convex_hull_decorator_compute_2d(PyObject*, PyObject* args)
         return nullptr;
     }
     return convex_hull_decorator_run_cached_stack_hull(decorator, "_cached_offset_hull", "offset", false);
+}
+
+PyObject* convex_hull_decorator_profiled_compute_2d(PyObject*, PyObject* args)
+{
+    PyObject* decorator = nullptr;
+    if (!PyArg_ParseTuple(args, "O:convex_hull_decorator_profiled_compute_2d", &decorator))
+    {
+        return nullptr;
+    }
+
+    PyObject* context_manager = enter_profiler_measure("scene.convex_hull.compute_2d");
+    if (context_manager == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* native_core = import_attr("cura.Native", "_cura_native_core");
+    PyObject* result = native_core != nullptr ? PyObject_CallMethod(native_core, "convex_hull_decorator_compute_2d", "O", decorator) : nullptr;
+    Py_XDECREF(native_core);
+    if (result == nullptr)
+    {
+        PyObject* type = nullptr;
+        PyObject* value = nullptr;
+        PyObject* traceback = nullptr;
+        PyErr_Fetch(&type, &value, &traceback);
+        exit_measure_context(context_manager,
+                             type != nullptr ? type : Py_None,
+                             value != nullptr ? value : Py_None,
+                             traceback != nullptr ? traceback : Py_None);
+        Py_DECREF(context_manager);
+        PyErr_Restore(type, value, traceback);
+        return nullptr;
+    }
+
+    const int exit_result = exit_measure_context(context_manager, Py_None, Py_None, Py_None);
+    Py_DECREF(context_manager);
+    if (exit_result != 0)
+    {
+        Py_DECREF(result);
+        return nullptr;
+    }
+    return result;
 }
 
 PyObject* convex_hull_decorator_get_convex_hull(PyObject*, PyObject* args)

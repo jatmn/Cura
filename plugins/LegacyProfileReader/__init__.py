@@ -1,20 +1,16 @@
 # Copyright (c) 2015 Ultimaker B.V.
 # Cura is released under the terms of the LGPLv3 or higher.
 
-from . import LegacyProfileReader
-
 from UM.i18n import i18nCatalog
+
+from cura.Native import _cura_native_core
+
 catalog = i18nCatalog("cura")
 
+
 def getMetaData():
-    return {
-        "profile_reader": [
-            {
-                "extension": "ini",
-                "description": catalog.i18nc("@item:inlistbox", "Cura 15.04 profiles")
-            }
-        ]
-    }
+    return _cura_native_core.plugin_entry_legacy_profile_reader_metadata()
+
 
 def register(app):
-    return { "profile_reader": LegacyProfileReader.LegacyProfileReader() }
+    return _cura_native_core.plugin_entry_register_legacy_profile_reader(app)

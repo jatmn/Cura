@@ -2,13 +2,12 @@
 # Cura is released under the terms of the LGPLv3 or higher.
 
 from . import USBPrinterOutputDeviceManager
+from cura.Native import _cura_native_core
 
 
 def getMetaData():
-    return {}
+    return _cura_native_core.plugin_entry_empty_metadata()
 
 
 def register(app):
-    # We are violating the QT API here (as we use a factory, which is technically not allowed).
-    # but we don't really have another means for doing this (and it seems to you know -work-)
-    return {"output_device": USBPrinterOutputDeviceManager.USBPrinterOutputDeviceManager(app)}
+    return _cura_native_core.plugin_entry_register_usb_printing(app)

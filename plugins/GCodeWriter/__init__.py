@@ -2,23 +2,13 @@
 # Cura is released under the terms of the LGPLv3 or higher.
 
 from . import GCodeWriter
+from cura.Native import _cura_native_core
 
 from UM.i18n import i18nCatalog
 catalog = i18nCatalog("cura")
 
 def getMetaData():
-    return {
-
-
-        "mesh_writer": {
-            "output": [{
-                "extension": "gcode",
-                "description": catalog.i18nc("@item:inlistbox", "G-code File"),
-                "mime_type": "text/x-gcode",
-                "mode": GCodeWriter.GCodeWriter.OutputMode.TextMode
-            }]
-        }
-    }
+    return _cura_native_core.plugin_entry_gcode_writer_metadata()
 
 def register(app):
-    return { "mesh_writer": GCodeWriter.GCodeWriter() }
+    return _cura_native_core.plugin_entry_register_gcode_writer(app)

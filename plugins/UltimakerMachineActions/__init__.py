@@ -1,14 +1,12 @@
 # Copyright (c) 2019 Ultimaker B.V.
 # Cura is released under the terms of the LGPLv3 or higher.
 
-from . import BedLevelMachineAction
-from . import UMOUpgradeSelection
+from cura.Native import _cura_native_core
+
 
 def getMetaData():
-    return {}
+    return _cura_native_core.plugin_entry_empty_metadata()
+
 
 def register(app):
-    return { "machine_action": [
-        BedLevelMachineAction.BedLevelMachineAction(),
-        UMOUpgradeSelection.UMOUpgradeSelection()
-    ]}
+    return _cura_native_core.plugin_entry_register_ultimaker_machine_actions(app)

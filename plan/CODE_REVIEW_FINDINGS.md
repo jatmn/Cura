@@ -22,6 +22,71 @@
   - Result: `179 passed`.
 - Final review status: no required findings remain for this batch.
 
+## 2026-05-04 Review 34
+
+- Scope reviewed: bundled plugin entry reduction for `plugins/MakerbotWriter/__init__.py`, `plugins/UFPReader/__init__.py`, and `plugins/UFPWriter/__init__.py`, plus the new native metadata/register helper coverage.
+- Required finding 1:
+  - File: `tests/TestCuraNativeCoreImplementation.py`
+  - Issue: `test_native_makerbot_and_ufp_entry_helpers_match_python_contracts()` patched `plugins.MakerbotWriter.MakerbotWriter.MakerbotWriter` with a callable return value, but `plugin_entry_makerbot_writer_metadata()` reads `MakerbotWriter.OutputMode.BinaryMode` from the imported class object itself. The focused review slice therefore exercised the real class-level `OutputMode` instead of the fake sentinel and failed the new metadata parity assertion.
+  - Validation failure: `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -k "makerbot or ufp or plugin_entry" -q` failed with `AssertionError` on `assert all(item["mode"] is makerbot_binary_mode ...)`.
+- Resolution:
+  - Reworked `test_native_makerbot_and_ufp_entry_helpers_match_python_contracts()` to inject a fake `plugins.MakerbotWriter.MakerbotWriter` module through `patch.dict(sys.modules, ...)`, with the fake `MakerbotWriter` class carrying the sentinel `OutputMode.BinaryMode` attribute that the native metadata helper actually imports.
+- Validation after fix:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`, then verified the runtime imports `cura/Native/_cura_native_core.cp314-win_amd64.pyd` and exposes the new Makerbot/UFP plugin-entry helpers.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -k "makerbot or ufp or plugin_entry" -q`.
+  - Result: `5 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -q`.
+  - Result: `256 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-04 Review 35
+
+- Scope reviewed: bundled plugin entry reduction for `plugins/MachineSettingsAction/__init__.py`, `plugins/ModelChecker/__init__.py`, and `plugins/SliceInfoPlugin/__init__.py`, plus the new native register-helper coverage.
+- Required findings: none.
+- Validation:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`, then verified the runtime imports `cura/Native/_cura_native_core.cp314-win_amd64.pyd` and exposes the new MachineSettingsAction/ModelChecker/SliceInfoPlugin registration helpers.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -k "machine_settings_action or model_checker or slice_info or plugin_entry" -q`.
+  - Result: `5 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -q`.
+  - Result: `259 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-04 Review 36
+
+- Scope reviewed: bundled plugin entry reduction for `plugins/FirmwareUpdater/__init__.py`, `plugins/UltimakerMachineActions/__init__.py`, and `plugins/LegacyProfileReader/__init__.py`, plus the new native metadata/register helper coverage.
+- Required findings: none.
+- Validation:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`, then verified the runtime imports `cura/Native/_cura_native_core.cp314-win_amd64.pyd` and exposes the new FirmwareUpdater/UltimakerMachineActions/LegacyProfileReader plugin-entry helpers.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -k "firmware_updater or ultimaker_machine_actions or legacy_profile_reader or plugin_entry" -q`.
+  - Result: `5 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -q`.
+  - Result: `262 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-04 Review 37
+
+- Scope reviewed: bundled plugin entry reduction for `plugins/PerObjectSettingsTool/__init__.py`, `plugins/PaintTool/__init__.py`, and `plugins/SupportEraser/__init__.py`, plus the new native metadata/register helper coverage.
+- Required findings: none.
+- Validation:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`, then verified the runtime imports `cura/Native/_cura_native_core.cp314-win_amd64.pyd` and exposes the new PerObjectSettingsTool/PaintTool/SupportEraser plugin-entry helpers.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -k "per_object_settings or paint_tool or support_eraser or plugin_entry" -q`.
+  - Result: `15 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -q`.
+  - Result: `265 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-04 Review 38
+
+- Scope reviewed: bundled plugin entry reduction for `plugins/TrimeshReader/__init__.py`, `plugins/GCodeProfileReader/__init__.py`, and `plugins/3MFReader/__init__.py`, plus the new native metadata/register helper coverage.
+- Required findings: none.
+- Validation:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`, then verified the runtime imports `cura/Native/_cura_native_core.cp314-win_amd64.pyd` and exposes the new TrimeshReader/GCodeProfileReader/3MFReader plugin-entry helpers.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -k "trimesh_reader or gcode_profile_reader or 3mf_reader or plugin_entry" -q`.
+  - Result: `5 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -q`.
+  - Result: `268 passed`.
+- Final review status: no required findings remain for this batch.
+
 ## 2026-05-04 Review 3
 
 - Scope reviewed: second preview-shell port batch covering native `LayerPolygon` initialization ownership, the Python constructor handoff, and the new boundary/implementation regression coverage.
@@ -308,4 +373,124 @@
   - Result: `18 passed`.
   - Ran `python scripts/run_pytest_from_conan.py tests/TestLayer.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -q`.
   - Result: `225 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-04 Review 26
+
+- Scope reviewed: profiled shell reduction for `cura/UI/ObjectsModel.py`, profiled shell reduction for `cura/Scene/ConvexHullDecorator.py`, and slice-time-stats helper reduction for `plugins/CuraEngineBackend/CuraEngineBackend.py`.
+- Required finding 1:
+  - File: `tools/native_core/cura_native_core/cura_native_core_methods.inc`
+  - Issue: after rebuilding `_cura_native_core`, the runtime module still did not expose `objects_model_profiled_update`, `convex_hull_decorator_profiled_compute_2d`, or the new backend slice-time-stats helpers. Tracing the import showed the tests were loading `cura/Native/_cura_native_core.cp314-win_amd64.pyd` while the rebuild had only refreshed the `cp312` artifact, so the new Python wrappers failed immediately with `AttributeError` in the first focused regression pass.
+  - Validation failure: `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestObjectsModel.py tests/TestConvexHullDecorator.py -k "slice_time or profiled_update or compute_2d or objects_model or convex_hull" -q` failed with 7 errors on the missing native attributes.
+- Resolution:
+  - Reconfigured and rebuilt the matching Python 3.14 native-core tree with `cmake -S tools\native_core -B build\native-core-py314 -DPython3_EXECUTABLE=C:\Users\jat\AppData\Local\Programs\Python\Python314\python.exe -Dpybind11_DIR=C:\temp\UlitMaker-Cura\build\generators\cura_venv\Lib\site-packages\pybind11\share\cmake\pybind11` and `cmake --build build\native-core-py314 --config Release`, which refreshed `cura/Native/_cura_native_core.cp314-win_amd64.pyd` with the new entrypoints.
+- Validation after fix:
+  - Verified the loaded module path and symbols with `python -c` and confirmed the runtime imports `cura/Native/_cura_native_core.cp314-win_amd64.pyd` and exposes all four new helpers.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestObjectsModel.py tests/TestConvexHullDecorator.py -k "slice_time or profiled_update or compute_2d or objects_model or convex_hull" -q`.
+  - Result: `25 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestObjectsModel.py tests/TestConvexHullDecorator.py -q`.
+  - Result: `280 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestConvexHullNativeCore.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestObjectsModel.py tests/TestConvexHullDecorator.py -q`.
+  - Result: `285 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-04 Review 27
+
+- Scope reviewed: cache-reset shell reduction for `cura/Scene/ConvexHullDecorator.py`, cancel-flow shell reduction for `plugins/CuraEngineBackend/StartSliceJob.py`, and manual-device capability reduction for `plugins/UM3NetworkPrinting/src/UM3OutputDevicePlugin.py`.
+- Required finding 1:
+  - File: `tests/TestCuraNativeCoreImplementation.py`
+  - Issue: `test_native_start_slice_job_helpers_manage_wrapper_state()` still asserted the pre-port mock signature for the base `Job.cancel()` call. The native helper now invokes `Job.cancel(job)`, so the focused review pass failed on the test harness instead of validating the new wrapper contract.
+  - Validation failure: `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestConvexHullDecorator.py tests/TestDeferredLoading.py -k "start_slice_job or convex_hull or um3_output_device_plugin or manual_device or cache_reset" -q` failed with `AssertionError: Expected: cancel() Actual: cancel(<StartSliceJob ...>)`.
+- Resolution:
+  - Updated `test_native_start_slice_job_helpers_manage_wrapper_state()` to assert `Job.cancel(job)`, which matches the new native wrapper contract and the real base-call signature.
+- Validation after fix:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`, then verified the runtime imports `cura/Native/_cura_native_core.cp314-win_amd64.pyd`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestConvexHullDecorator.py tests/TestDeferredLoading.py -k "start_slice_job or convex_hull or um3_output_device_plugin or manual_device or cache_reset" -q`.
+  - Result: `35 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestConvexHullDecorator.py tests/TestDeferredLoading.py -q`.
+  - Result: `266 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestConvexHullNativeCore.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestConvexHullDecorator.py tests/TestDeferredLoading.py -q`.
+  - Result: `271 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-04 Review 28
+
+- Scope reviewed: bundled plugin entry reduction for `plugins/CuraEngineBackend/__init__.py`, `plugins/UM3NetworkPrinting/__init__.py`, and `plugins/USBPrinting/__init__.py`, plus the new native plugin-entry helper coverage.
+- Required finding 1:
+  - File: `tests/TestNativeBoundaryContracts.py`
+  - Issue: `test_bundled_plugin_entry_modules_route_metadata_and_registration_through_native_helpers()` patched `plugin_entry_empty_metadata` three different ways through three different plugin modules, but all of those modules share the same imported `_cura_native_core` module object. The last patch won, so the first metadata assertion failed on the review slice.
+  - Validation failure: `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -k "plugin_entry or plugin_registration or um3_network_plugin_registration or native_plugin_api" -q` failed with `AssertionError: assert {'usb': 'meta'} == {'backend': 'meta'}`.
+- Required finding 2:
+  - File: `tests/TestCuraNativeCoreImplementation.py`
+  - Issue: the new plugin-entry implementation test was inserted before the tail assertions of `test_native_plugin_api_event_bridge_and_wrapper_handles_are_real_surfaces()`, leaving those existing assertions in the wrong test body. The focused review slice then failed with `NameError` because `event` and `wrapper` were no longer defined in the new test.
+  - Validation failure: the same focused command failed with `NameError: name 'event' is not defined`.
+- Resolution:
+  - Collapsed the shared metadata patch in `tests/TestNativeBoundaryContracts.py` to one helper mock with `call_count == 3`, which matches the single imported `_cura_native_core` module object used by all three plugin entry modules.
+  - Moved the `event` and `wrapper` assertions back into `test_native_plugin_api_event_bridge_and_wrapper_handles_are_real_surfaces()` so the new plugin-entry implementation test validates only the new registration helpers.
+- Validation after fix:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`, then verified the runtime imports `cura/Native/_cura_native_core.cp314-win_amd64.pyd` and exposes the four new plugin-entry helpers.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -k "plugin_entry or plugin_registration or um3_network_plugin_registration or native_plugin_api" -q`.
+  - Result: `5 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -q`.
+  - Result: `242 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py tests/TestDeferredLoading.py -q`.
+  - Result: `247 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-04 Review 29
+
+- Scope reviewed: bundled plugin entry reduction for `plugins/PrepareStage/__init__.py`, `plugins/SolidView/__init__.py`, and `plugins/PostProcessingPlugin/__init__.py`, plus the new native metadata/register helper coverage.
+- Required findings: none.
+- Validation:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`, then verified the runtime imports `cura/Native/_cura_native_core.cp314-win_amd64.pyd` and exposes the new stage/view/post-processing plugin-entry helpers.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -k "prepare_stage or solid_view or post_processing or plugin_entry" -q`.
+  - Result: `5 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -q`.
+  - Result: `244 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-04 Review 30
+
+- Scope reviewed: bundled plugin entry reduction for `plugins/CuraProfileReader/__init__.py`, `plugins/CuraProfileWriter/__init__.py`, and `plugins/GCodeWriter/__init__.py`, plus the new native metadata/register helper coverage.
+- Required findings: none.
+- Validation:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`, then verified the runtime imports `cura/Native/_cura_native_core.cp314-win_amd64.pyd` and exposes the new profile-reader/profile-writer/GCodeWriter plugin-entry helpers.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -k "profile_reader or profile_writer or gcode_writer or plugin_entry" -q`.
+  - Result: `4 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -q`.
+  - Result: `246 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-04 Review 31
+
+- Scope reviewed: bundled plugin entry reduction for `plugins/PreviewStage/__init__.py`, `plugins/MonitorStage/__init__.py`, and `plugins/XRayView/__init__.py`, plus the new native metadata/register helper coverage.
+- Required findings: none.
+- Validation:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`, then verified the runtime imports `cura/Native/_cura_native_core.cp314-win_amd64.pyd` and exposes the new PreviewStage/MonitorStage/XRayView plugin-entry helpers.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -k "preview_stage or monitor_stage or xray_view or plugin_entry" -q`.
+  - Result: `2 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -q`.
+  - Result: `248 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-04 Review 33
+
+- Scope reviewed: bundled plugin entry reduction for `plugins/GCodeReader/__init__.py`, `plugins/GCodeGzReader/__init__.py`, and `plugins/GCodeGzWriter/__init__.py`, plus the new native metadata/register helper coverage.
+- Required finding 1:
+  - File: `plugins/GCodeReader/__init__.py`
+  - Issue: the new entry-shim tests imported `plugins.GCodeReader`, which still eagerly imported `plugins.GCodeReader.GCodeReader` at module import time. That cascaded into `FlavorParser` construction and immediately crashed during test collection because `CuraApplication.getInstance()` was still `None`.
+  - Validation failure: `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -k "gcode_reader or gcode_gz_reader or gcode_gz_writer or plugin_entry" -q` failed during collection with `AttributeError: 'NoneType' object has no attribute 'hideMessageSignal'`.
+- Required finding 2:
+  - File: `tests/TestCuraNativeCoreImplementation.py`
+  - Issue: after removing the eager plugin-module import, the implementation test still patched `plugins.GCodeReader.GCodeReader.GCodeReader` directly. Resolving that patch imported the heavy reader submodule again and reproduced the same startup-only crash path inside the test harness.
+  - Validation failure: the next focused rerun failed in `test_native_gcode_reader_and_gzip_entry_helpers_match_python_contracts` while resolving the patch target, again with `AttributeError: 'NoneType' object has no attribute 'hideMessageSignal'`.
+- Resolution:
+  - Removed the eager `GCodeReader` submodule import from `plugins/GCodeReader/__init__.py` so the public plugin entry shim can be imported safely during test collection and startup-only metadata checks.
+  - Reworked `test_native_gcode_reader_and_gzip_entry_helpers_match_python_contracts()` to inject fake reader/writer modules through `patch.dict(sys.modules, ...)` instead of patching the heavy submodule path directly, which preserves the public contract coverage without re-importing the startup-only implementation module.
+- Validation after fix:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`, then verified the runtime imports `cura/Native/_cura_native_core.cp314-win_amd64.pyd` and exposes the new GCodeReader/GCodeGzReader/GCodeGzWriter plugin-entry helpers.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -k "gcode_reader or gcode_gz_reader or gcode_gz_writer or plugin_entry" -q`.
+  - Result: `5 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -q`.
+  - Result: `253 passed`.
 - Final review status: no required findings remain for this batch.

@@ -1,11 +1,12 @@
 # Copyright (c) 2016 Ultimaker B.V.
 # Cura is released under the terms of the LGPLv3 or higher.
 
-from . import MachineSettingsAction
+from cura.Native import _cura_native_core
 
 
 def getMetaData():
-    return {}
+    return _cura_native_core.plugin_entry_empty_metadata()
+
 
 def register(app):
-    return { "machine_action": MachineSettingsAction.MachineSettingsAction() }
+    return _cura_native_core.plugin_entry_register_machine_settings_action(app)

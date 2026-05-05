@@ -178,18 +178,10 @@ class CuraEngineBackend(QObject, Backend):
         _cura_native_core.backend_stop_plugins(self)
 
     def _resetLastSliceTimeStats(self) -> None:
-        self._time_start_process = None
-        self._time_send_message = None
-        self._time_end_slice = None
+        _cura_native_core.backend_reset_slice_time_stats(self)
 
     def resetAndReturnLastSliceTimeStats(self) -> Dict[str, float]:
-        last_slice_data = {
-            "time_start_process": self._time_start_process,
-            "time_send_message": self._time_send_message,
-            "time_end_slice": self._time_end_slice,
-        }
-        self._resetLastSliceTimeStats()
-        return last_slice_data
+        return _cura_native_core.backend_reset_and_return_slice_time_stats(self)
 
     def initialize(self) -> None:
         _cura_native_core.backend_initialize(self)

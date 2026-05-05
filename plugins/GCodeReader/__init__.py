@@ -1,27 +1,14 @@
 # Copyright (c) 2016 Aleph Objects, Inc.
 # Cura is released under the terms of the LGPLv3 or higher.
 
-from . import GCodeReader
+from cura.Native import _cura_native_core
 
 from UM.i18n import i18nCatalog
 i18n_catalog = i18nCatalog("cura")
 
 def getMetaData():
-    return {
-        "mesh_reader": [
-            {
-                "extension": "gcode",
-                "description": i18n_catalog.i18nc("@item:inlistbox", "G-code File")
-            },
-            {
-                "extension": "g",
-                "description": i18n_catalog.i18nc("@item:inlistbox", "G File")
-            }
-        ]
-    }
+    return _cura_native_core.plugin_entry_gcode_reader_metadata()
 
 
 def register(app):
-    app.addNonSliceableExtension(".gcode")
-    app.addNonSliceableExtension(".g")
-    return {"mesh_reader": GCodeReader.GCodeReader()}
+    return _cura_native_core.plugin_entry_register_gcode_reader(app)

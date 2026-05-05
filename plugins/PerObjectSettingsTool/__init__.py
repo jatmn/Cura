@@ -1,25 +1,17 @@
 # Copyright (c) 2015 Ultimaker B.V.
 # Uranium is released under the terms of the LGPLv3 or higher.
 
-from . import PerObjectSettingsTool
-from . import PerObjectSettingVisibilityHandler
 from PyQt6.QtQml import qmlRegisterType
-
 from UM.i18n import i18nCatalog
+
+from cura.Native import _cura_native_core
+
 i18n_catalog = i18nCatalog("cura")
 
+
 def getMetaData():
-    return {
-        "tool": {
-            "name": i18n_catalog.i18nc("@label", "Per Model Settings"),
-            "description": i18n_catalog.i18nc("@info:tooltip", "Configure Per Model Settings"),
-            "icon": "MeshType",
-            "tool_panel": "PerObjectSettingsPanel.qml",
-            "weight": 3
-        },
-    }
+    return _cura_native_core.plugin_entry_per_object_settings_tool_metadata()
+
 
 def register(app):
-    qmlRegisterType(PerObjectSettingVisibilityHandler.PerObjectSettingVisibilityHandler, "Cura", 1, 0,
-                    "PerObjectSettingVisibilityHandler")
-    return { "tool": PerObjectSettingsTool.PerObjectSettingsTool() }
+    return _cura_native_core.plugin_entry_register_per_object_settings_tool(app)

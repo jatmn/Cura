@@ -53,7 +53,6 @@ class StartSliceJob(Job):
         _cura_native_core.run_start_slice_job(self)
 
     def cancel(self) -> None:
-        super().cancel()
         _cura_native_core.start_slice_job_cancel(self)
 
     def isCancelled(self) -> bool:

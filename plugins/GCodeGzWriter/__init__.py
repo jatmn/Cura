@@ -3,23 +3,12 @@
 
 from UM.i18n import i18nCatalog
 
-from . import GCodeGzWriter
+from cura.Native import _cura_native_core
 
 catalog = i18nCatalog("cura")
 
 def getMetaData():
-    file_extension = "gcode.gz"
-    return {
-        "mesh_writer": {
-            "output": [{
-                "extension": file_extension,
-                "description": catalog.i18nc("@item:inlistbox", "Compressed G-code File"),
-                "mime_type": "application/gzip",
-                "mode": GCodeGzWriter.GCodeGzWriter.OutputMode.BinaryMode,
-                "hide_in_file_dialog": True,
-            }]
-        }
-    }
+    return _cura_native_core.plugin_entry_gcode_gz_writer_metadata()
 
 def register(app):
-    return { "mesh_writer": GCodeGzWriter.GCodeGzWriter() }
+    return _cura_native_core.plugin_entry_register_gcode_gz_writer(app)

@@ -9,37 +9,15 @@ try:
 except ImportError:
     Logger.log("w", "Could not import ThreeMFReader; libSavitar may be missing")
 
-from . import ThreeMFWorkspaceReader
-
 from UM.i18n import i18nCatalog
+from cura.Native import _cura_native_core
 
 catalog = i18nCatalog("cura")
 
 
 def getMetaData() -> Dict:
-    workspace_extension = "3mf"
-
-    metaData = {}
-    if "3MFReader.ThreeMFReader" in sys.modules:
-        metaData["mesh_reader"] = [
-            {
-                "extension": workspace_extension,
-                "description": catalog.i18nc("@item:inlistbox", "3MF File")
-            }
-        ]
-        metaData["workspace_reader"] = [
-            {
-                "extension": workspace_extension,
-                "description": catalog.i18nc("@item:inlistbox", "3MF File")
-            }
-        ]
-
-    return metaData
+    return _cura_native_core.plugin_entry_3mf_reader_metadata()
 
 
 def register(app):
-    if "3MFReader.ThreeMFReader" in sys.modules:
-        return {"mesh_reader": ThreeMFReader.ThreeMFReader(),
-                "workspace_reader": ThreeMFWorkspaceReader.ThreeMFWorkspaceReader()}
-    else:
-        return {}
+    return _cura_native_core.plugin_entry_register_3mf_reader(app)

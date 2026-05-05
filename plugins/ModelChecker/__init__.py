@@ -1,11 +1,12 @@
 # Copyright (c) 2018 Ultimaker B.V.
 # Cura is released under the terms of the LGPLv3 or higher.
 
-from . import ModelChecker
+from cura.Native import _cura_native_core
 
 
 def getMetaData():
-    return {}
+    return _cura_native_core.plugin_entry_empty_metadata()
+
 
 def register(app):
-    return { "extension": ModelChecker.ModelChecker() }
+    return _cura_native_core.plugin_entry_register_model_checker(app)

@@ -2,14 +2,12 @@
 # Cura is released under the terms of the LGPLv3 or higher.
 from .src import UM3OutputDevicePlugin
 from .src import UltimakerNetworkedPrinterAction
+from cura.Native import _cura_native_core
 
 
 def getMetaData():
-    return {}
+    return _cura_native_core.plugin_entry_empty_metadata()
 
 
 def register(app):
-    return {
-        "output_device": UM3OutputDevicePlugin.UM3OutputDevicePlugin(),
-        "machine_action": UltimakerNetworkedPrinterAction.UltimakerNetworkedPrinterAction()
-    }
+    return _cura_native_core.plugin_entry_register_um3_network_printing(app)

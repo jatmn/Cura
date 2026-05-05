@@ -1028,6 +1028,48 @@ PyObject* objects_model_update(PyObject*, PyObject* args)
     Py_RETURN_NONE;
 }
 
+PyObject* objects_model_profiled_update(PyObject*, PyObject* args)
+{
+    PyObject* model = nullptr;
+    if (!PyArg_ParseTuple(args, "O:objects_model_profiled_update", &model))
+    {
+        return nullptr;
+    }
+
+    PyObject* context_manager = enter_profiler_measure("scene.objects_model.update");
+    if (context_manager == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* native_core = import_attr("cura.Native", "_cura_native_core");
+    PyObject* result = native_core != nullptr ? PyObject_CallMethod(native_core, "objects_model_update", "O", model) : nullptr;
+    Py_XDECREF(native_core);
+    if (result == nullptr)
+    {
+        PyObject* type = nullptr;
+        PyObject* value = nullptr;
+        PyObject* traceback = nullptr;
+        PyErr_Fetch(&type, &value, &traceback);
+        exit_measure_context(context_manager,
+                             type != nullptr ? type : Py_None,
+                             value != nullptr ? value : Py_None,
+                             traceback != nullptr ? traceback : Py_None);
+        Py_DECREF(context_manager);
+        PyErr_Restore(type, value, traceback);
+        return nullptr;
+    }
+
+    const int exit_result = exit_measure_context(context_manager, Py_None, Py_None, Py_None);
+    Py_DECREF(context_manager);
+    if (exit_result != 0)
+    {
+        Py_DECREF(result);
+        return nullptr;
+    }
+    return result;
+}
+
 PyObject* build_objects_model_entries_from_nodes(PyObject*, PyObject* args)
 {
     PyObject* nodes = nullptr;

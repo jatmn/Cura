@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+import importlib
 import numpy
 import pytest
 import sys
@@ -14,12 +15,46 @@ from cura.LayerDataBuilder import LayerDataBuilder
 from cura.LayerPolygon import LayerPolygon
 import cura.Scene.ConvexHullDecorator as ConvexHullDecoratorModule
 from cura.Settings.SettingVisibilityPreset import SettingVisibilityPreset
+import plugins.AMFReader as AMFReaderPluginModule
+import plugins.CuraProfileReader as CuraProfileReaderPluginModule
+import plugins.CuraProfileWriter as CuraProfileWriterPluginModule
+import plugins.CuraEngineBackend as CuraEngineBackendPluginModule
+import plugins.FirmwareUpdater as FirmwareUpdaterPluginModule
+import plugins.GCodeGzReader as GCodeGzReaderPluginModule
+import plugins.GCodeGzWriter as GCodeGzWriterPluginModule
+import plugins.GCodeProfileReader as GCodeProfileReaderPluginModule
+import plugins.GCodeReader as GCodeReaderPluginModule
+import plugins.GCodeWriter as GCodeWriterPluginModule
+import plugins.ImageReader as ImageReaderPluginModule
+import plugins.LegacyProfileReader as LegacyProfileReaderPluginModule
+import plugins.MakerbotWriter as MakerbotWriterPluginModule
+import plugins.MachineSettingsAction as MachineSettingsActionPluginModule
+import plugins.MonitorStage as MonitorStagePluginModule
+import plugins.ModelChecker as ModelCheckerPluginModule
+import plugins.PaintTool as PaintToolPluginModule
+import plugins.PerObjectSettingsTool as PerObjectSettingsToolPluginModule
+import plugins.PrepareStage as PrepareStagePluginModule
+import plugins.PreviewStage as PreviewStagePluginModule
+import plugins.SliceInfoPlugin as SliceInfoPluginModule
 from plugins.CuraEngineBackend import CuraEngineBackend as CuraEngineBackendModule
 from plugins.CuraEngineBackend import ProcessSlicedLayersJob as ProcessSlicedLayersJobModule
 from plugins.CuraEngineBackend.StartSliceJob import StartJobResult, StartSliceJob
+import plugins.SolidView as SolidViewPluginModule
+import plugins.SupportEraser as SupportEraserPluginModule
+import plugins.TrimeshReader as TrimeshReaderPluginModule
+import plugins.UM3NetworkPrinting as UM3NetworkPrintingPluginModule
+import plugins.USBPrinting as USBPrintingPluginModule
+import plugins.UFPReader as UFPReaderPluginModule
+import plugins.UFPWriter as UFPWriterPluginModule
+import plugins.UltimakerMachineActions as UltimakerMachineActionsPluginModule
+import plugins.XRayView as XRayViewPluginModule
+import plugins.X3DReader as X3DReaderPluginModule
+from plugins.UM3NetworkPrinting.src import UM3OutputDevicePlugin as UM3OutputDevicePluginModule
 from plugins.UM3NetworkPrinting.src.Cloud import CloudOutputDeviceManager as CloudOutputDeviceManagerModule
 from plugins.UM3NetworkPrinting.src.Network import LocalClusterOutputDeviceManager as LocalClusterOutputDeviceManagerModule
 from plugins.UM3NetworkPrinting.src.Network import ZeroConfClient as ZeroConfClientModule
+
+ThreeMFReaderPluginModule = importlib.import_module("plugins.3MFReader")
 
 
 def test_cura_native_core_module_is_built_and_loaded():
@@ -266,6 +301,45 @@ def test_native_convex_hull_decorator_on_global_stack_changed_rewires_active_sta
     extruder_a.propertyChanged.connect.assert_called_once_with(decorator._onSettingValueChanged)
     extruder_b.propertyChanged.connect.assert_called_once_with(decorator._onSettingValueChanged)
     decorator._onChanged.assert_called_once_with()
+
+
+def test_native_convex_hull_decorator_profiled_compute_2d_profiles_native_entry():
+    observed = []
+
+    @contextmanager
+    def fake_measure(name, **kwargs):
+        observed.append((name, kwargs))
+        yield
+
+    decorator = type("ConvexHullShell", (), {})()
+
+    with patch("cura.PerformanceProfiler.measure", side_effect = fake_measure), \
+            patch.object(_cura_native_core, "convex_hull_decorator_compute_2d", return_value = "offset") as native_compute:
+        result = _cura_native_core.convex_hull_decorator_profiled_compute_2d(decorator)
+
+    assert result == "offset"
+    assert observed == [("scene.convex_hull.compute_2d", {})]
+    native_compute.assert_called_once_with(decorator)
+
+
+def test_native_convex_hull_decorator_init_cache_resets_cached_hulls_and_marks_profile():
+    observed = []
+
+    def fake_mark(name, **kwargs):
+        observed.append((name, kwargs))
+
+    decorator = type("ConvexHullShell", (), {})()
+    decorator._cached_offset_hull = "offset"
+    decorator._cached_boundary_hull = "boundary"
+    decorator._cached_head_full_hull = "head"
+
+    with patch("cura.PerformanceProfiler.mark", side_effect = fake_mark):
+        _cura_native_core.convex_hull_decorator_init_cache(decorator)
+
+    assert observed == [("scene.convex_hull.cache_invalidated", {})]
+    assert decorator._cached_offset_hull is None
+    assert decorator._cached_boundary_hull is None
+    assert decorator._cached_head_full_hull is None
 
 
 def test_native_convex_hull_decorator_get_setting_property_uses_mesh_or_extruder_stack():
@@ -3896,7 +3970,7 @@ def test_native_start_slice_job_helpers_manage_wrapper_state():
         assert job.getBuildPlate() == 6
 
         job.cancel()
-        native_cancel.assert_called_once_with()
+        native_cancel.assert_called_once_with(job)
         assert job.isCancelled() is True
 
         job.setIsCancelled(False)
@@ -5212,6 +5286,25 @@ def test_native_layer_data_builder_profiled_build_reports_layer_count():
     native_build.assert_called_once_with(builder, material_color_map, 0.5)
 
 
+def test_native_objects_model_profiled_update_profiles_native_entry():
+    observed = []
+
+    @contextmanager
+    def fake_measure(name, **kwargs):
+        observed.append((name, kwargs))
+        yield
+
+    model = type("ObjectsModelShell", (), {})()
+
+    with patch("cura.PerformanceProfiler.measure", side_effect = fake_measure), \
+            patch.object(_cura_native_core, "objects_model_update", return_value = None) as native_update:
+        result = _cura_native_core.objects_model_profiled_update(model)
+
+    assert result is None
+    assert observed == [("scene.objects_model.update", {})]
+    native_update.assert_called_once_with(model)
+
+
 def test_native_layer_data_accessors_manage_preview_storage():
     sentinel_layer = object()
     layer_data = LayerData(layers = {3: sentinel_layer}, element_counts = {3: 8})
@@ -5711,6 +5804,40 @@ def test_native_backend_lifecycle_helpers_manage_plugins_timer_and_stack_wiring(
     new_stack.propertyChanged.connect.assert_called_once_with(backend._onSettingChanged)
     backend._onChanged.assert_called()
     assert backend._global_container_stack is new_stack
+
+
+def test_native_backend_slice_time_stats_helpers_round_trip_and_reset():
+    backend = type("BackendShell", (), {})()
+    backend._time_start_process = 1.5
+    backend._time_send_message = 2.5
+    backend._time_end_slice = 3.5
+
+    snapshot = _cura_native_core.backend_reset_and_return_slice_time_stats(backend)
+
+    assert snapshot == {
+        "time_start_process": 1.5,
+        "time_send_message": 2.5,
+        "time_end_slice": 3.5,
+    }
+    assert backend._time_start_process is None
+    assert backend._time_send_message is None
+    assert backend._time_end_slice is None
+
+    backend._time_start_process = "stale"
+    backend._time_send_message = "stale"
+    backend._time_end_slice = "stale"
+    _cura_native_core.backend_reset_slice_time_stats(backend)
+    assert backend._time_start_process is None
+    assert backend._time_send_message is None
+    assert backend._time_end_slice is None
+
+
+def test_native_um3_output_device_plugin_can_add_manual_device_returns_priority():
+    plugin = type("PluginShell", (), {})()
+
+    result = _cura_native_core.um3_output_device_plugin_can_add_manual_device(plugin, "10.0.0.8")
+
+    assert result == UM3OutputDevicePluginModule.ManualDeviceAdditionAttempt.PRIORITY
 
 
 def test_native_backend_create_socket_resolves_protocol_and_listens():
@@ -8532,3 +8659,460 @@ def test_native_plugin_api_event_bridge_and_wrapper_handles_are_real_surfaces():
     assert event["thread_affinity"] == "python_qt_main_thread"
     assert event["payload"] == {"node": 42}
     assert wrapper == {"kind": "third_party_scene_node", "id": 42, "owner": "native_core"}
+
+
+def test_native_plugin_entry_helpers_build_bundled_registration_maps():
+    app = object()
+    backend = object()
+    um3_output_device = object()
+    um3_action = object()
+    usb_manager = object()
+
+    with patch("plugins.CuraEngineBackend.CuraEngineBackend.CuraEngineBackend", return_value = backend) as backend_class, \
+            patch("plugins.UM3NetworkPrinting.src.UM3OutputDevicePlugin.UM3OutputDevicePlugin", return_value = um3_output_device) as um3_class, \
+            patch("plugins.UM3NetworkPrinting.src.UltimakerNetworkedPrinterAction.UltimakerNetworkedPrinterAction", return_value = um3_action) as um3_action_class, \
+            patch("plugins.USBPrinting.USBPrinterOutputDeviceManager.USBPrinterOutputDeviceManager", return_value = usb_manager) as usb_class:
+        assert _cura_native_core.plugin_entry_empty_metadata() == {}
+        assert _cura_native_core.plugin_entry_register_cura_engine_backend(app) == {"backend": backend}
+        assert _cura_native_core.plugin_entry_register_um3_network_printing(app) == {"output_device": um3_output_device, "machine_action": um3_action}
+        assert _cura_native_core.plugin_entry_register_usb_printing(app) == {"output_device": usb_manager}
+
+    backend_class.assert_called_once_with()
+    um3_class.assert_called_once_with()
+    um3_action_class.assert_called_once_with()
+    usb_class.assert_called_once_with(app)
+
+
+def test_native_stage_view_and_post_processing_entry_helpers_match_python_contracts():
+    app = object()
+    stage = object()
+    view = object()
+    extension = object()
+
+    with patch.object(PrepareStagePluginModule.i18n_catalog, "i18nc", return_value = "Prepare") as prepare_translate, \
+            patch.object(SolidViewPluginModule.i18n_catalog, "i18nc", return_value = "Solid view") as solid_translate, \
+            patch("plugins.PrepareStage.PrepareStage.PrepareStage", return_value = stage) as stage_class, \
+            patch("plugins.SolidView.SolidView.SolidView", return_value = view) as view_class, \
+            patch("plugins.PostProcessingPlugin.PostProcessingPlugin.PostProcessingPlugin", return_value = extension) as extension_class:
+        assert _cura_native_core.plugin_entry_prepare_stage_metadata() == {"stage": {"name": "Prepare", "weight": 10}}
+        assert _cura_native_core.plugin_entry_register_prepare_stage(app) == {"stage": stage}
+        assert _cura_native_core.plugin_entry_solid_view_metadata() == {"view": {"name": "Solid view", "weight": 0, "visible": False}}
+        assert _cura_native_core.plugin_entry_register_solid_view(app) == {"view": view}
+        assert _cura_native_core.plugin_entry_register_post_processing_plugin(app) == {"extension": extension}
+
+    prepare_translate.assert_called_once_with("@item:inmenu", "Prepare")
+    solid_translate.assert_called_once_with("@item:inmenu", "Solid view")
+    stage_class.assert_called_once_with()
+    view_class.assert_called_once_with()
+    extension_class.assert_called_once_with()
+
+
+def test_native_profile_reader_writer_and_gcode_entry_helpers_match_python_contracts():
+    app = object()
+    profile_reader = object()
+    profile_writer = object()
+    mesh_writer = object()
+
+    with patch.object(CuraProfileReaderPluginModule.catalog, "i18nc", return_value = "Cura Profile") as reader_translate, \
+            patch.object(CuraProfileWriterPluginModule.catalog, "i18nc", return_value = "Cura Profile") as writer_translate, \
+            patch.object(GCodeWriterPluginModule.catalog, "i18nc", return_value = "G-code File") as gcode_translate, \
+            patch("plugins.CuraProfileReader.CuraProfileReader.CuraProfileReader", return_value = profile_reader) as reader_class, \
+            patch("plugins.CuraProfileWriter.CuraProfileWriter.CuraProfileWriter", return_value = profile_writer) as writer_class, \
+            patch("plugins.GCodeWriter.GCodeWriter.GCodeWriter", return_value = mesh_writer) as mesh_writer_class:
+        assert _cura_native_core.plugin_entry_profile_reader_metadata() == {"profile_reader": [{"extension": "curaprofile", "description": "Cura Profile"}]}
+        assert _cura_native_core.plugin_entry_register_cura_profile_reader(app) == {"profile_reader": profile_reader}
+        assert _cura_native_core.plugin_entry_profile_writer_metadata() == {"profile_writer": [{"extension": "curaprofile", "description": "Cura Profile"}]}
+        assert _cura_native_core.plugin_entry_register_cura_profile_writer(app) == {"profile_writer": profile_writer}
+        metadata = _cura_native_core.plugin_entry_gcode_writer_metadata()
+        assert metadata["mesh_writer"]["output"][0]["extension"] == "gcode"
+        assert metadata["mesh_writer"]["output"][0]["description"] == "G-code File"
+        assert metadata["mesh_writer"]["output"][0]["mime_type"] == "text/x-gcode"
+        assert metadata["mesh_writer"]["output"][0]["mode"] == GCodeWriterPluginModule.GCodeWriter.GCodeWriter.OutputMode.TextMode
+        assert _cura_native_core.plugin_entry_register_gcode_writer(app) == {"mesh_writer": mesh_writer}
+
+    reader_translate.assert_called_once_with("@item:inlistbox", "Cura Profile")
+    writer_translate.assert_called_once_with("@item:inlistbox", "Cura Profile")
+    gcode_translate.assert_called_once_with("@item:inlistbox", "G-code File")
+    reader_class.assert_called_once_with()
+    writer_class.assert_called_once_with()
+    mesh_writer_class.assert_called_once_with()
+
+
+def test_native_preview_monitor_and_xray_entry_helpers_match_python_contracts():
+    app = object()
+    preview_stage = object()
+    monitor_stage = object()
+    xray_view = object()
+
+    with patch.object(PreviewStagePluginModule.i18n_catalog, "i18nc", return_value = "Preview") as preview_translate, \
+            patch.object(MonitorStagePluginModule.i18n_catalog, "i18nc", return_value = "Monitor") as monitor_translate, \
+            patch.object(XRayViewPluginModule.catalog, "i18nc", return_value = "X-Ray view") as xray_translate, \
+            patch("plugins.PreviewStage.PreviewStage.PreviewStage", return_value = preview_stage) as preview_class, \
+            patch("plugins.MonitorStage.MonitorStage.MonitorStage", return_value = monitor_stage) as monitor_class, \
+            patch("plugins.XRayView.XRayView.XRayView", return_value = xray_view) as xray_class:
+        assert _cura_native_core.plugin_entry_preview_stage_metadata() == {"stage": {"name": "Preview", "weight": 20}}
+        assert _cura_native_core.plugin_entry_register_preview_stage(app) == {"stage": preview_stage}
+        assert _cura_native_core.plugin_entry_monitor_stage_metadata() == {"stage": {"name": "Monitor", "weight": 30}}
+        assert _cura_native_core.plugin_entry_register_monitor_stage(app) == {"stage": monitor_stage}
+        assert _cura_native_core.plugin_entry_xray_view_metadata() == {"view": {"name": "X-Ray view", "weight": 1}}
+        assert _cura_native_core.plugin_entry_register_xray_view(app) == {"view": xray_view}
+
+    preview_translate.assert_called_once_with("@item:inmenu", "Preview")
+    monitor_translate.assert_called_once_with("@item:inmenu", "Monitor")
+    xray_translate.assert_called_once_with("@item:inlistbox", "X-Ray view")
+    preview_class.assert_called_once_with(app)
+    monitor_class.assert_called_once_with()
+    xray_class.assert_called_once_with()
+
+
+def test_native_amf_x3d_and_image_reader_entry_helpers_match_python_contracts():
+    app = object()
+    amf_reader = object()
+    x3d_reader = object()
+    image_reader = object()
+
+    with patch.object(AMFReaderPluginModule.i18n_catalog, "i18nc", return_value = "AMF File") as amf_translate, \
+            patch.object(X3DReaderPluginModule.catalog, "i18nc", return_value = "X3D File") as x3d_translate, \
+            patch.object(ImageReaderPluginModule.i18n_catalog, "i18nc", side_effect = ["JPG Image", "JPEG Image", "PNG Image", "BMP Image", "GIF Image"]) as image_translate, \
+            patch("plugins.AMFReader.AMFReader.AMFReader", return_value = amf_reader) as amf_class, \
+            patch("plugins.X3DReader.X3DReader.X3DReader", return_value = x3d_reader) as x3d_class, \
+            patch("plugins.ImageReader.ImageReader.ImageReader", return_value = image_reader) as image_class:
+        assert _cura_native_core.plugin_entry_amf_reader_metadata() == {"mesh_reader": [{"extension": "amf", "description": "AMF File"}]}
+        assert _cura_native_core.plugin_entry_register_amf_reader(app) == {"mesh_reader": amf_reader}
+        assert _cura_native_core.plugin_entry_x3d_reader_metadata() == {"mesh_reader": [{"extension": "x3d", "description": "X3D File"}]}
+        assert _cura_native_core.plugin_entry_register_x3d_reader(app) == {"mesh_reader": x3d_reader}
+        metadata = _cura_native_core.plugin_entry_image_reader_metadata()
+        assert [item["extension"] for item in metadata["mesh_reader"]] == ["jpg", "jpeg", "png", "bmp", "gif"]
+        assert [item["description"] for item in metadata["mesh_reader"]] == ["JPG Image", "JPEG Image", "PNG Image", "BMP Image", "GIF Image"]
+        assert _cura_native_core.plugin_entry_register_image_reader(app) == {"mesh_reader": image_reader}
+
+    amf_translate.assert_called_once_with("@item:inlistbox", "AMF File")
+    x3d_translate.assert_called_once_with("@item:inlistbox", "X3D File")
+    assert image_translate.call_count == 5
+    amf_class.assert_called_once_with()
+    x3d_class.assert_called_once_with()
+    image_class.assert_called_once_with()
+
+
+def test_native_gcode_reader_and_gzip_entry_helpers_match_python_contracts():
+    app = MagicMock()
+    gcode_reader = object()
+    gcode_gz_reader = object()
+    gcode_gz_writer = object()
+    fake_gcode_reader_class = MagicMock(return_value = gcode_reader)
+    fake_gcode_gz_reader_class = MagicMock(return_value = gcode_gz_reader)
+    fake_gcode_gz_writer_class = MagicMock(return_value = gcode_gz_writer)
+    binary_mode = object()
+    fake_gcode_gz_writer_class.OutputMode = type("OutputMode", (), {"BinaryMode": binary_mode})
+    fake_gcode_reader_module = type(sys)("plugins.GCodeReader.GCodeReader")
+    fake_gcode_reader_module.GCodeReader = fake_gcode_reader_class
+    fake_gcode_gz_reader_module = type(sys)("plugins.GCodeGzReader.GCodeGzReader")
+    fake_gcode_gz_reader_module.GCodeGzReader = fake_gcode_gz_reader_class
+    fake_gcode_gz_writer_module = type(sys)("plugins.GCodeGzWriter.GCodeGzWriter")
+    fake_gcode_gz_writer_module.GCodeGzWriter = fake_gcode_gz_writer_class
+
+    with patch.object(GCodeReaderPluginModule.i18n_catalog, "i18nc", side_effect = ["G-code File", "G File"]) as gcode_translate, \
+            patch.object(GCodeGzReaderPluginModule.i18n_catalog, "i18nc", return_value = "Compressed G-code File") as gcode_gz_reader_translate, \
+            patch.object(GCodeGzReaderPluginModule.Platform, "isOSX", return_value = False) as is_osx, \
+            patch.object(GCodeGzWriterPluginModule.catalog, "i18nc", return_value = "Compressed G-code File") as gcode_gz_writer_translate, \
+            patch.dict(sys.modules, {
+                "plugins.GCodeReader.GCodeReader": fake_gcode_reader_module,
+                "plugins.GCodeGzReader.GCodeGzReader": fake_gcode_gz_reader_module,
+                "plugins.GCodeGzWriter.GCodeGzWriter": fake_gcode_gz_writer_module,
+            }):
+        assert _cura_native_core.plugin_entry_gcode_reader_metadata() == {
+            "mesh_reader": [
+                {"extension": "gcode", "description": "G-code File"},
+                {"extension": "g", "description": "G File"},
+            ]
+        }
+        assert _cura_native_core.plugin_entry_register_gcode_reader(app) == {"mesh_reader": gcode_reader}
+        assert _cura_native_core.plugin_entry_gcode_gz_reader_metadata() == {"mesh_reader": [{"extension": "gcode.gz", "description": "Compressed G-code File"}]}
+        assert _cura_native_core.plugin_entry_register_gcode_gz_reader(app) == {"mesh_reader": gcode_gz_reader}
+        metadata = _cura_native_core.plugin_entry_gcode_gz_writer_metadata()
+        assert metadata["mesh_writer"]["output"][0]["extension"] == "gcode.gz"
+        assert metadata["mesh_writer"]["output"][0]["description"] == "Compressed G-code File"
+        assert metadata["mesh_writer"]["output"][0]["mime_type"] == "application/gzip"
+        assert metadata["mesh_writer"]["output"][0]["mode"] is binary_mode
+        assert metadata["mesh_writer"]["output"][0]["hide_in_file_dialog"] is True
+        assert _cura_native_core.plugin_entry_register_gcode_gz_writer(app) == {"mesh_writer": gcode_gz_writer}
+
+    assert gcode_translate.call_count == 2
+    gcode_gz_reader_translate.assert_called_once_with("@item:inlistbox", "Compressed G-code File")
+    is_osx.assert_called_once_with()
+    gcode_gz_writer_translate.assert_called_once_with("@item:inlistbox", "Compressed G-code File")
+    assert [entry.args[0] for entry in app.addNonSliceableExtension.call_args_list[:3]] == [".gcode", ".g", ".gz"]
+    fake_gcode_reader_class.assert_called_once_with()
+    fake_gcode_gz_reader_class.assert_called_once_with()
+    fake_gcode_gz_writer_class.assert_called_once_with()
+
+
+def test_native_makerbot_and_ufp_entry_helpers_match_python_contracts():
+    app = MagicMock()
+    makerbot_writer = object()
+    ufp_reader = object()
+    ufp_writer = object()
+    fake_makerbot_writer_class = MagicMock(return_value = makerbot_writer)
+    fake_ufp_reader_class = MagicMock(return_value = ufp_reader)
+    fake_ufp_writer_class = MagicMock(return_value = ufp_writer)
+    makerbot_binary_mode = object()
+    fake_makerbot_writer_class.OutputMode = type("OutputMode", (), {"BinaryMode": makerbot_binary_mode})
+    fake_makerbot_writer_module = type(sys)("plugins.MakerbotWriter.MakerbotWriter")
+    fake_makerbot_writer_module.MakerbotWriter = fake_makerbot_writer_class
+    fake_ufp_reader_module = type(sys)("plugins.UFPReader.UFPReader")
+    fake_ufp_reader_module.UFPReader = fake_ufp_reader_class
+    fake_ufp_writer_module = type(sys)("plugins.UFPWriter.UFPWriter")
+    fake_ufp_writer_module.UFPWriter = fake_ufp_writer_class
+
+    with patch.object(MakerbotWriterPluginModule.catalog, "i18nc", side_effect = ["Makerbot Printfile", "Makerbot Sketch Printfile", "Makerbot Replicator+ Printfile"]) as makerbot_translate, \
+            patch.object(UFPReaderPluginModule.i18n_catalog, "i18nc", return_value = "UltiMaker Format Package") as ufp_reader_translate, \
+            patch.object(UFPWriterPluginModule.i18n_catalog, "i18nc", return_value = "UltiMaker Format Package") as ufp_writer_translate, \
+            patch.dict(sys.modules, {
+                "plugins.MakerbotWriter.MakerbotWriter": fake_makerbot_writer_module,
+                "UFPReader.UFPReader": fake_ufp_reader_module,
+                "plugins.UFPReader.UFPReader": fake_ufp_reader_module,
+                "UFPWriter.UFPWriter": fake_ufp_writer_module,
+                "plugins.UFPWriter.UFPWriter": fake_ufp_writer_module,
+            }):
+        metadata = _cura_native_core.plugin_entry_makerbot_writer_metadata()
+        assert [item["description"] for item in metadata["mesh_writer"]["output"]] == [
+            "Makerbot Printfile",
+            "Makerbot Sketch Printfile",
+            "Makerbot Replicator+ Printfile",
+        ]
+        assert all(item["extension"] == "makerbot" for item in metadata["mesh_writer"]["output"])
+        assert all(item["mode"] is makerbot_binary_mode for item in metadata["mesh_writer"]["output"])
+        assert _cura_native_core.plugin_entry_register_makerbot_writer(app) == {"mesh_writer": makerbot_writer}
+        assert _cura_native_core.plugin_entry_ufp_reader_metadata() == {"mesh_reader": [{"mime_type": "application/x-ufp", "extension": "ufp", "description": "UltiMaker Format Package"}]}
+        assert _cura_native_core.plugin_entry_register_ufp_reader(app) == {"mesh_reader": ufp_reader}
+        metadata = _cura_native_core.plugin_entry_ufp_writer_metadata()
+        assert metadata["mesh_writer"]["output"][0]["mime_type"] == "application/x-ufp"
+        assert metadata["mesh_writer"]["output"][0]["mode"] == UFPWriterPluginModule.MeshWriter.OutputMode.BinaryMode
+        assert metadata["mesh_writer"]["output"][0]["extension"] == "ufp"
+        assert metadata["mesh_writer"]["output"][0]["description"] == "UltiMaker Format Package"
+        assert _cura_native_core.plugin_entry_register_ufp_writer(app) == {"mesh_writer": ufp_writer}
+
+    assert makerbot_translate.call_count == 3
+    ufp_reader_translate.assert_called_once_with("@item:inlistbox", "UltiMaker Format Package")
+    ufp_writer_translate.assert_called_once_with("@item:inlistbox", "UltiMaker Format Package")
+    fake_makerbot_writer_class.assert_called_once_with()
+    fake_ufp_reader_class.assert_called_once_with()
+    fake_ufp_writer_class.assert_called_once_with()
+    assert [entry.args[0] for entry in app.addNonSliceableExtension.call_args_list[-1:]] == [".ufp"]
+
+
+def test_native_machine_settings_action_model_checker_and_slice_info_entry_helpers_match_python_contracts():
+    app = MagicMock()
+    machine_action = object()
+    model_checker = object()
+    slice_info = object()
+    fake_machine_settings_action_class = MagicMock(return_value = machine_action)
+    fake_model_checker_class = MagicMock(return_value = model_checker)
+    fake_slice_info_class = MagicMock(return_value = slice_info)
+    fake_machine_settings_action_module = type(sys)("plugins.MachineSettingsAction.MachineSettingsAction")
+    fake_machine_settings_action_module.MachineSettingsAction = fake_machine_settings_action_class
+    fake_model_checker_module = type(sys)("plugins.ModelChecker.ModelChecker")
+    fake_model_checker_module.ModelChecker = fake_model_checker_class
+    fake_slice_info_module = type(sys)("plugins.SliceInfoPlugin.SliceInfo")
+    fake_slice_info_module.SliceInfo = fake_slice_info_class
+
+    with patch.dict(sys.modules, {
+        "plugins.MachineSettingsAction.MachineSettingsAction": fake_machine_settings_action_module,
+        "plugins.ModelChecker.ModelChecker": fake_model_checker_module,
+        "plugins.SliceInfoPlugin.SliceInfo": fake_slice_info_module,
+    }):
+        assert _cura_native_core.plugin_entry_empty_metadata() == {}
+        assert MachineSettingsActionPluginModule.getMetaData() == {}
+        assert ModelCheckerPluginModule.getMetaData() == {}
+        assert SliceInfoPluginModule.getMetaData() == {}
+        assert _cura_native_core.plugin_entry_register_machine_settings_action(app) == {"machine_action": machine_action}
+        assert _cura_native_core.plugin_entry_register_model_checker(app) == {"extension": model_checker}
+        assert _cura_native_core.plugin_entry_register_slice_info_plugin(app) == {"extension": slice_info}
+
+    fake_machine_settings_action_class.assert_called_once_with()
+    fake_model_checker_class.assert_called_once_with()
+    fake_slice_info_class.assert_called_once_with()
+
+
+def test_native_firmware_updater_ultimaker_machine_actions_and_legacy_profile_reader_entry_helpers_match_python_contracts():
+    app = MagicMock()
+    firmware_action = object()
+    bed_level_action = object()
+    umo_upgrade_action = object()
+    legacy_profile_reader = object()
+    fake_firmware_updater_class = MagicMock(return_value = firmware_action)
+    fake_bed_level_class = MagicMock(return_value = bed_level_action)
+    fake_umo_upgrade_class = MagicMock(return_value = umo_upgrade_action)
+    fake_legacy_profile_reader_class = MagicMock(return_value = legacy_profile_reader)
+    fake_firmware_updater_module = type(sys)("plugins.FirmwareUpdater.FirmwareUpdaterMachineAction")
+    fake_firmware_updater_module.FirmwareUpdaterMachineAction = fake_firmware_updater_class
+    fake_bed_level_module = type(sys)("plugins.UltimakerMachineActions.BedLevelMachineAction")
+    fake_bed_level_module.BedLevelMachineAction = fake_bed_level_class
+    fake_umo_upgrade_module = type(sys)("plugins.UltimakerMachineActions.UMOUpgradeSelection")
+    fake_umo_upgrade_module.UMOUpgradeSelection = fake_umo_upgrade_class
+    fake_legacy_profile_reader_module = type(sys)("plugins.LegacyProfileReader.LegacyProfileReader")
+    fake_legacy_profile_reader_module.LegacyProfileReader = fake_legacy_profile_reader_class
+
+    with patch.object(LegacyProfileReaderPluginModule.catalog, "i18nc", return_value = "Cura 15.04 profiles") as legacy_profile_translate, \
+            patch.dict(sys.modules, {
+                "plugins.FirmwareUpdater.FirmwareUpdaterMachineAction": fake_firmware_updater_module,
+                "plugins.UltimakerMachineActions.BedLevelMachineAction": fake_bed_level_module,
+                "plugins.UltimakerMachineActions.UMOUpgradeSelection": fake_umo_upgrade_module,
+                "plugins.LegacyProfileReader.LegacyProfileReader": fake_legacy_profile_reader_module,
+            }):
+        assert _cura_native_core.plugin_entry_empty_metadata() == {}
+        assert FirmwareUpdaterPluginModule.getMetaData() == {}
+        assert UltimakerMachineActionsPluginModule.getMetaData() == {}
+        assert _cura_native_core.plugin_entry_register_firmware_updater(app) == {"machine_action": [firmware_action]}
+        assert _cura_native_core.plugin_entry_register_ultimaker_machine_actions(app) == {"machine_action": [bed_level_action, umo_upgrade_action]}
+        assert _cura_native_core.plugin_entry_legacy_profile_reader_metadata() == {"profile_reader": [{"extension": "ini", "description": "Cura 15.04 profiles"}]}
+        assert _cura_native_core.plugin_entry_register_legacy_profile_reader(app) == {"profile_reader": legacy_profile_reader}
+
+    legacy_profile_translate.assert_called_once_with("@item:inlistbox", "Cura 15.04 profiles")
+    fake_firmware_updater_class.assert_called_once_with()
+    fake_bed_level_class.assert_called_once_with()
+    fake_umo_upgrade_class.assert_called_once_with()
+    fake_legacy_profile_reader_class.assert_called_once_with()
+
+
+def test_native_per_object_settings_paint_and_support_eraser_entry_helpers_match_python_contracts():
+    app = MagicMock()
+    per_object_tool = object()
+    paint_tool = object()
+    paint_view = object()
+    support_eraser_tool = object()
+    brush_enum = object()
+    paint_enum = object()
+    fake_per_object_tool_class = MagicMock(return_value = per_object_tool)
+    fake_paint_tool_class = MagicMock(return_value = paint_tool)
+    fake_paint_tool_class.Brush = brush_enum
+    fake_paint_tool_class.Paint = paint_enum
+    fake_paint_view_class = MagicMock(return_value = paint_view)
+    fake_support_eraser_class = MagicMock(return_value = support_eraser_tool)
+    fake_visibility_handler_class = object()
+    fake_per_object_tool_module = type(sys)("plugins.PerObjectSettingsTool.PerObjectSettingsTool")
+    fake_per_object_tool_module.PerObjectSettingsTool = fake_per_object_tool_class
+    fake_visibility_handler_module = type(sys)("plugins.PerObjectSettingsTool.PerObjectSettingVisibilityHandler")
+    fake_visibility_handler_module.PerObjectSettingVisibilityHandler = fake_visibility_handler_class
+    fake_paint_tool_module = type(sys)("plugins.PaintTool.PaintTool")
+    fake_paint_tool_module.PaintTool = fake_paint_tool_class
+    fake_paint_view_module = type(sys)("plugins.PaintTool.PaintView")
+    fake_paint_view_module.PaintView = fake_paint_view_class
+    fake_support_eraser_module = type(sys)("plugins.SupportEraser.SupportEraser")
+    fake_support_eraser_module.SupportEraser = fake_support_eraser_class
+
+    with patch.object(PerObjectSettingsToolPluginModule.i18n_catalog, "i18nc", side_effect = ["Per Model Settings", "Configure Per Model Settings"]) as per_object_translate, \
+            patch.object(PaintToolPluginModule.i18n_catalog, "i18nc", side_effect = ["Paint", "Paint Model", "Paint view"]) as paint_translate, \
+            patch.object(SupportEraserPluginModule.i18n_catalog, "i18nc", side_effect = ["Support Blocker", "Create a volume in which supports are not printed."]) as support_translate, \
+            patch.object(PerObjectSettingsToolPluginModule, "qmlRegisterType") as register_type, \
+            patch.object(PaintToolPluginModule, "qmlRegisterUncreatableType") as register_uncreatable_type, \
+            patch.dict(sys.modules, {
+                "plugins.PerObjectSettingsTool.PerObjectSettingsTool": fake_per_object_tool_module,
+                "plugins.PerObjectSettingsTool.PerObjectSettingVisibilityHandler": fake_visibility_handler_module,
+                "plugins.PaintTool.PaintTool": fake_paint_tool_module,
+                "plugins.PaintTool.PaintView": fake_paint_view_module,
+                "plugins.SupportEraser.SupportEraser": fake_support_eraser_module,
+            }):
+        assert _cura_native_core.plugin_entry_per_object_settings_tool_metadata() == {
+            "tool": {
+                "name": "Per Model Settings",
+                "description": "Configure Per Model Settings",
+                "icon": "MeshType",
+                "tool_panel": "PerObjectSettingsPanel.qml",
+                "weight": 3,
+            }
+        }
+        assert _cura_native_core.plugin_entry_register_per_object_settings_tool(app) == {"tool": per_object_tool}
+        assert _cura_native_core.plugin_entry_paint_tool_metadata() == {
+            "tool": {
+                "name": "Paint",
+                "description": "Paint Model",
+                "icon": "Brush",
+                "tool_panel": "PaintTool.qml",
+                "weight": 0,
+            },
+            "view": {
+                "name": "Paint view",
+                "weight": 0,
+                "visible": False,
+            },
+        }
+        assert _cura_native_core.plugin_entry_register_paint_tool(app) == {"tool": paint_tool, "view": paint_view}
+        assert _cura_native_core.plugin_entry_support_eraser_metadata() == {
+            "tool": {
+                "name": "Support Blocker",
+                "description": "Create a volume in which supports are not printed.",
+                "icon": "SupportBlocker",
+                "weight": 4,
+            }
+        }
+        assert _cura_native_core.plugin_entry_register_support_eraser(app) == {"tool": support_eraser_tool}
+
+    assert per_object_translate.call_count == 2
+    register_type.assert_called_once_with(fake_visibility_handler_class, "Cura", 1, 0, "PerObjectSettingVisibilityHandler")
+    fake_per_object_tool_class.assert_called_once_with()
+    assert paint_translate.call_count == 3
+    assert register_uncreatable_type.call_args_list[0].args == (brush_enum, "Cura", 1, 0, "This is an enumeration class", "PaintToolBrush")
+    assert register_uncreatable_type.call_args_list[1].args == (paint_enum, "Cura", 1, 0, "This is an enumeration class", "PaintToolState")
+    fake_paint_view_class.assert_called_once_with()
+    fake_paint_tool_class.assert_called_once_with(paint_view)
+    assert support_translate.call_count == 2
+    fake_support_eraser_class.assert_called_once_with()
+
+
+def test_native_trimesh_gcode_profile_and_3mf_reader_entry_helpers_match_python_contracts():
+    app = MagicMock()
+    trimesh_reader = object()
+    gcode_profile_reader = object()
+    three_mf_reader = object()
+    three_mf_workspace_reader = object()
+    fake_trimesh_reader_class = MagicMock(return_value = trimesh_reader)
+    fake_gcode_profile_reader_class = MagicMock(return_value = gcode_profile_reader)
+    fake_three_mf_reader_class = MagicMock(return_value = three_mf_reader)
+    fake_three_mf_workspace_reader_class = MagicMock(return_value = three_mf_workspace_reader)
+    fake_trimesh_reader_module = type(sys)("plugins.TrimeshReader.TrimeshReader")
+    fake_trimesh_reader_module.TrimeshReader = fake_trimesh_reader_class
+    fake_gcode_profile_reader_module = type(sys)("plugins.GCodeProfileReader.GCodeProfileReader")
+    fake_gcode_profile_reader_module.GCodeProfileReader = fake_gcode_profile_reader_class
+    fake_three_mf_reader_module = type(sys)("plugins.3MFReader.ThreeMFReader")
+    fake_three_mf_reader_module.ThreeMFReader = fake_three_mf_reader_class
+    fake_three_mf_workspace_reader_module = type(sys)("plugins.3MFReader.ThreeMFWorkspaceReader")
+    fake_three_mf_workspace_reader_module.ThreeMFWorkspaceReader = fake_three_mf_workspace_reader_class
+
+    with patch.object(TrimeshReaderPluginModule.i18n_catalog, "i18nc", side_effect = [
+            "Open Compressed Triangle Mesh",
+            "COLLADA Digital Asset Exchange",
+            "glTF Binary",
+            "glTF Embedded JSON",
+            "Stanford Triangle Format",
+            "Compressed COLLADA Digital Asset Exchange",
+        ]) as trimesh_translate, \
+            patch.object(GCodeProfileReaderPluginModule.catalog, "i18nc", return_value = "G-code File") as gcode_profile_translate, \
+            patch.object(ThreeMFReaderPluginModule.catalog, "i18nc", return_value = "3MF File") as three_mf_translate, \
+            patch.dict(sys.modules, {
+                "plugins.TrimeshReader.TrimeshReader": fake_trimesh_reader_module,
+                "plugins.GCodeProfileReader.GCodeProfileReader": fake_gcode_profile_reader_module,
+                "3MFReader.ThreeMFReader": fake_three_mf_reader_module,
+                "plugins.3MFReader.ThreeMFReader": fake_three_mf_reader_module,
+                "plugins.3MFReader.ThreeMFWorkspaceReader": fake_three_mf_workspace_reader_module,
+            }):
+        assert [entry["extension"] for entry in _cura_native_core.plugin_entry_trimesh_reader_metadata()["mesh_reader"]] == ["ctm", "dae", "glb", "gltf", "ply", "zae"]
+        assert _cura_native_core.plugin_entry_register_trimesh_reader(app) == {"mesh_reader": trimesh_reader}
+        assert _cura_native_core.plugin_entry_gcode_profile_reader_metadata() == {"profile_reader": [{"extension": "gcode", "description": "G-code File"}]}
+        assert _cura_native_core.plugin_entry_register_gcode_profile_reader(app) == {"profile_reader": gcode_profile_reader}
+        assert _cura_native_core.plugin_entry_3mf_reader_metadata() == {
+            "mesh_reader": [{"extension": "3mf", "description": "3MF File"}],
+            "workspace_reader": [{"extension": "3mf", "description": "3MF File"}],
+        }
+        assert _cura_native_core.plugin_entry_register_3mf_reader(app) == {
+            "mesh_reader": three_mf_reader,
+            "workspace_reader": three_mf_workspace_reader,
+        }
+
+    assert trimesh_translate.call_count == 6
+    gcode_profile_translate.assert_called_once_with("@item:inlistbox", "G-code File")
+    three_mf_translate.assert_called_once_with("@item:inlistbox", "3MF File")
+    fake_trimesh_reader_class.assert_called_once_with()
+    fake_gcode_profile_reader_class.assert_called_once_with()
+    fake_three_mf_reader_class.assert_called_once_with()
+    fake_three_mf_workspace_reader_class.assert_called_once_with()

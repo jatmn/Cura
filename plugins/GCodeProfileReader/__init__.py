@@ -1,20 +1,15 @@
 # Copyright (c) 2015 Ultimaker B.V.
 # Cura is released under the terms of the LGPLv3 or higher.
 
-from . import GCodeProfileReader
-
 from UM.i18n import i18nCatalog
+from cura.Native import _cura_native_core
+
 catalog = i18nCatalog("cura")
 
+
 def getMetaData():
-    return {
-        "profile_reader": [
-            {
-                "extension": "gcode",
-                "description": catalog.i18nc("@item:inlistbox", "G-code File")
-            }
-        ]
-    }
+    return _cura_native_core.plugin_entry_gcode_profile_reader_metadata()
+
 
 def register(app):
-    return { "profile_reader": GCodeProfileReader.GCodeProfileReader() }
+    return _cura_native_core.plugin_entry_register_gcode_profile_reader(app)

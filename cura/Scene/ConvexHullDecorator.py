@@ -10,7 +10,6 @@ from UM.Settings.ContainerRegistry import ContainerRegistry
 
 from cura.Settings.ExtruderManager import ExtruderManager
 from cura.Scene import ConvexHullNode
-from cura import PerformanceProfiler
 from cura.Native import _convex_hull_core
 from cura.Native import _cura_native_core
 
@@ -78,14 +77,10 @@ class ConvexHullDecorator(SceneNodeDecorator):
         _cura_native_core.convex_hull_decorator_on_setting_value_changed(self, key, property_name)
 
     def _init2DConvexHullCache(self) -> None:
-        PerformanceProfiler.mark("scene.convex_hull.cache_invalidated")
-        self._cached_offset_hull = None  # type: Optional[Polygon]
-        self._cached_boundary_hull = None  # type: Optional[Polygon]
-        self._cached_head_full_hull = None  # type: Optional[Polygon]
+        _cura_native_core.convex_hull_decorator_init_cache(self)
 
     def _compute2DConvexHull(self) -> Optional[Polygon]:
-        with PerformanceProfiler.measure("scene.convex_hull.compute_2d"):
-            return _cura_native_core.convex_hull_decorator_compute_2d(self)
+        return _cura_native_core.convex_hull_decorator_profiled_compute_2d(self)
 
     def _getHeadAndFans(self) -> Polygon:
         return _cura_native_core.convex_hull_decorator_get_head_and_fans(self)

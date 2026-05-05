@@ -1954,6 +1954,69 @@ PyObject* start_backend_slice(PyObject*, PyObject* args)
     Py_RETURN_NONE;
 }
 
+PyObject* backend_reset_slice_time_stats(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_reset_slice_time_stats", &backend))
+    {
+        return nullptr;
+    }
+
+    if (PyObject_SetAttrString(backend, "_time_start_process", Py_None) != 0 ||
+        PyObject_SetAttrString(backend, "_time_send_message", Py_None) != 0 ||
+        PyObject_SetAttrString(backend, "_time_end_slice", Py_None) != 0)
+    {
+        return nullptr;
+    }
+
+    Py_RETURN_NONE;
+}
+
+PyObject* backend_reset_and_return_slice_time_stats(PyObject*, PyObject* args)
+{
+    PyObject* backend = nullptr;
+    if (!PyArg_ParseTuple(args, "O:backend_reset_and_return_slice_time_stats", &backend))
+    {
+        return nullptr;
+    }
+
+    PyObject* start_time = PyObject_GetAttrString(backend, "_time_start_process");
+    PyObject* send_time = PyObject_GetAttrString(backend, "_time_send_message");
+    PyObject* end_time = PyObject_GetAttrString(backend, "_time_end_slice");
+    if (start_time == nullptr || send_time == nullptr || end_time == nullptr)
+    {
+        Py_XDECREF(end_time);
+        Py_XDECREF(send_time);
+        Py_XDECREF(start_time);
+        return nullptr;
+    }
+
+    PyObject* snapshot = Py_BuildValue(
+        "{s:O,s:O,s:O}",
+        "time_start_process", start_time,
+        "time_send_message", send_time,
+        "time_end_slice", end_time
+    );
+    Py_DECREF(end_time);
+    Py_DECREF(send_time);
+    Py_DECREF(start_time);
+    if (snapshot == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* native_core = import_attr("cura.Native", "_cura_native_core");
+    PyObject* reset_result = native_core != nullptr ? PyObject_CallMethod(native_core, "backend_reset_slice_time_stats", "O", backend) : nullptr;
+    Py_XDECREF(native_core);
+    if (reset_result == nullptr)
+    {
+        Py_DECREF(snapshot);
+        return nullptr;
+    }
+    Py_DECREF(reset_result);
+    return snapshot;
+}
+
 PyObject* handle_backend_print_time_material_estimates(PyObject*, PyObject* args)
 {
     PyObject* backend = nullptr;

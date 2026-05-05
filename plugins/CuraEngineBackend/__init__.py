@@ -3,13 +3,11 @@
 
 #Shoopdawoop
 from . import CuraEngineBackend
-
-from UM.i18n import i18nCatalog
-catalog = i18nCatalog("cura")
+from cura.Native import _cura_native_core
 
 def getMetaData():
-    return {}
+    return _cura_native_core.plugin_entry_empty_metadata()
 
 def register(app):
-    return { "backend": CuraEngineBackend.CuraEngineBackend() }
+    return _cura_native_core.plugin_entry_register_cura_engine_backend(app)
 

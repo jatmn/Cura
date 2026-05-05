@@ -2504,6 +2504,18 @@ PyObject* start_slice_job_cancel(PyObject*, PyObject* args)
     {
         return nullptr;
     }
+
+    PyObject* job_module = PyImport_ImportModule("UM.Job");
+    PyObject* job_class = job_module != nullptr ? PyObject_GetAttrString(job_module, "Job") : nullptr;
+    PyObject* cancel_result = job_class != nullptr ? PyObject_CallMethod(job_class, "cancel", "O", job) : nullptr;
+    Py_XDECREF(job_class);
+    Py_XDECREF(job_module);
+    if (cancel_result == nullptr)
+    {
+        return nullptr;
+    }
+    Py_DECREF(cancel_result);
+
     StartSliceJobState* state = get_start_slice_job_state(job);
     if (state == nullptr)
     {
