@@ -16,10 +16,13 @@ from cura.LayerPolygon import LayerPolygon
 import cura.Scene.ConvexHullDecorator as ConvexHullDecoratorModule
 from cura.Settings.SettingVisibilityPreset import SettingVisibilityPreset
 import plugins.AMFReader as AMFReaderPluginModule
+import plugins.CuraDrive as CuraDrivePluginModule
 import plugins.CuraProfileReader as CuraProfileReaderPluginModule
 import plugins.CuraProfileWriter as CuraProfileWriterPluginModule
 import plugins.CuraEngineBackend as CuraEngineBackendPluginModule
+import plugins.DigitalLibrary as DigitalLibraryPluginModule
 import plugins.FirmwareUpdater as FirmwareUpdaterPluginModule
+import plugins.FirmwareUpdateChecker as FirmwareUpdateCheckerPluginModule
 import plugins.GCodeGzReader as GCodeGzReaderPluginModule
 import plugins.GCodeGzWriter as GCodeGzWriterPluginModule
 import plugins.GCodeProfileReader as GCodeProfileReaderPluginModule
@@ -28,6 +31,7 @@ import plugins.GCodeWriter as GCodeWriterPluginModule
 import plugins.ImageReader as ImageReaderPluginModule
 import plugins.LegacyProfileReader as LegacyProfileReaderPluginModule
 import plugins.MakerbotWriter as MakerbotWriterPluginModule
+import plugins.Marketplace as MarketplacePluginModule
 import plugins.MachineSettingsAction as MachineSettingsActionPluginModule
 import plugins.MonitorStage as MonitorStagePluginModule
 import plugins.ModelChecker as ModelCheckerPluginModule
@@ -35,12 +39,15 @@ import plugins.PaintTool as PaintToolPluginModule
 import plugins.PerObjectSettingsTool as PerObjectSettingsToolPluginModule
 import plugins.PrepareStage as PrepareStagePluginModule
 import plugins.PreviewStage as PreviewStagePluginModule
+import plugins.SentryLogger as SentryLoggerPluginModule
 import plugins.SliceInfoPlugin as SliceInfoPluginModule
 from plugins.CuraEngineBackend import CuraEngineBackend as CuraEngineBackendModule
 from plugins.CuraEngineBackend import ProcessSlicedLayersJob as ProcessSlicedLayersJobModule
 from plugins.CuraEngineBackend.StartSliceJob import StartJobResult, StartSliceJob
+import plugins.RemovableDriveOutputDevice as RemovableDriveOutputDevicePluginModule
 import plugins.SolidView as SolidViewPluginModule
 import plugins.SupportEraser as SupportEraserPluginModule
+import plugins.SimulationView as SimulationViewPluginModule
 import plugins.TrimeshReader as TrimeshReaderPluginModule
 import plugins.UM3NetworkPrinting as UM3NetworkPrintingPluginModule
 import plugins.USBPrinting as USBPrintingPluginModule
@@ -55,6 +62,27 @@ from plugins.UM3NetworkPrinting.src.Network import LocalClusterOutputDeviceManag
 from plugins.UM3NetworkPrinting.src.Network import ZeroConfClient as ZeroConfClientModule
 
 ThreeMFReaderPluginModule = importlib.import_module("plugins.3MFReader")
+ThreeMFWriterPluginModule = importlib.import_module("plugins.3MFWriter")
+ThreeDConnexionPluginModule = importlib.import_module("plugins.3DConnexion")
+VersionUpgrade21to22PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade21to22")
+VersionUpgrade22to24PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade22to24")
+VersionUpgrade25to26PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade25to26")
+VersionUpgrade26to27PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade26to27")
+VersionUpgrade27to30PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade27to30")
+VersionUpgrade30to31PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade30to31")
+VersionUpgrade32to33PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade32to33")
+VersionUpgrade33to34PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade33to34")
+VersionUpgrade34to35PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade34to35")
+VersionUpgrade35to40PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade35to40")
+VersionUpgrade40to41PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade40to41")
+VersionUpgrade41to42PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade41to42")
+VersionUpgrade42to43PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade42to43")
+VersionUpgrade43to44PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade43to44")
+VersionUpgrade44to45PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade44to45")
+VersionUpgrade45to46PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade45to46")
+VersionUpgrade460to462PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade460to462")
+VersionUpgrade462to47PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade462to47")
+VersionUpgrade47to48PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade47to48")
 
 
 def test_cura_native_core_module_is_built_and_loaded():
@@ -8651,14 +8679,23 @@ def test_native_network_discovery_state_restarts_and_resets():
 
 def test_native_plugin_api_event_bridge_and_wrapper_handles_are_real_surfaces():
     descriptor = _cura_native_core.plugin_api_descriptor()
-    event = _cura_native_core.bridge_event("third_party.selectionChanged", {"node": 42})
-    wrapper = _cura_native_core.wrap_native_handle("third_party_scene_node", 42)
+    event = _cura_native_core.bridge_event("marketplace.packageChanged", {"node": 42})
+    wrapper = _cura_native_core.wrap_native_handle("marketplace_package", 42)
 
     assert descriptor["abi"] == "cura.native.plugin.v1"
     assert descriptor["legacy_python_plugins_supported"] is True
+    assert descriptor["new_surface_registration"] == "native_only"
+    assert descriptor["new_surface_python_translation"] == "marketplace_translation"
+    assert descriptor["capabilities"] == ("plugin_api_descriptor", "bridge_event", "wrap_native_handle")
     assert event["thread_affinity"] == "python_qt_main_thread"
     assert event["payload"] == {"node": 42}
-    assert wrapper == {"kind": "third_party_scene_node", "id": 42, "owner": "native_core"}
+    assert wrapper == {"kind": "marketplace_package", "id": 42, "owner": "native_core"}
+
+    with pytest.raises(ValueError, match = "Marketplace plugin translation"):
+        _cura_native_core.bridge_event("third_party.selectionChanged", {"node": 7})
+
+    with pytest.raises(ValueError, match = "Marketplace plugin translation"):
+        _cura_native_core.wrap_native_handle("third_party_scene_node", 7)
 
 
 def test_native_plugin_entry_helpers_build_bundled_registration_maps():
@@ -8763,6 +8800,698 @@ def test_native_preview_monitor_and_xray_entry_helpers_match_python_contracts():
     preview_class.assert_called_once_with(app)
     monitor_class.assert_called_once_with()
     xray_class.assert_called_once_with()
+
+
+def test_native_cura_drive_firmware_update_checker_and_sentry_logger_entry_helpers_match_python_contracts():
+    app = object()
+    drive_extension = object()
+    firmware_checker = object()
+    sentry_logger = object()
+    fake_drive_extension_class = MagicMock(return_value = drive_extension)
+    fake_firmware_checker_class = MagicMock(return_value = firmware_checker)
+    fake_sentry_logger_class = MagicMock(return_value = sentry_logger)
+    fake_drive_module = type(sys)("plugins.CuraDrive.src.DrivePluginExtension")
+    fake_drive_module.DrivePluginExtension = fake_drive_extension_class
+    fake_firmware_module = type(sys)("plugins.FirmwareUpdateChecker.FirmwareUpdateChecker")
+    fake_firmware_module.FirmwareUpdateChecker = fake_firmware_checker_class
+    fake_sentry_logger_module = type(sys)("plugins.SentryLogger.SentryLogger")
+    fake_sentry_logger_module.SentryLogger = fake_sentry_logger_class
+
+    with patch.dict(sys.modules, {
+        "plugins.CuraDrive.src.DrivePluginExtension": fake_drive_module,
+        "plugins.FirmwareUpdateChecker.FirmwareUpdateChecker": fake_firmware_module,
+        "plugins.SentryLogger.SentryLogger": fake_sentry_logger_module,
+    }):
+        assert _cura_native_core.plugin_entry_empty_metadata() == {}
+        assert CuraDrivePluginModule.getMetaData() == {}
+        assert FirmwareUpdateCheckerPluginModule.getMetaData() == {}
+        assert SentryLoggerPluginModule.getMetaData() == {}
+        assert _cura_native_core.plugin_entry_register_cura_drive(app) == {"extension": drive_extension}
+        assert _cura_native_core.plugin_entry_register_firmware_update_checker(app) == {"extension": firmware_checker}
+
+        with patch.object(SentryLoggerPluginModule, "has_sentry", False):
+            assert _cura_native_core.plugin_entry_register_sentry_logger(app) == {}
+
+        with patch.object(SentryLoggerPluginModule, "has_sentry", True):
+            assert _cura_native_core.plugin_entry_register_sentry_logger(app) == {"logger": sentry_logger}
+
+    fake_drive_extension_class.assert_called_once_with()
+    fake_firmware_checker_class.assert_called_once_with()
+    fake_sentry_logger_class.assert_called_once_with()
+
+
+def test_native_marketplace_removable_drive_and_3dconnexion_entry_helpers_match_python_contracts():
+    app = MagicMock()
+    sync = object()
+    marketplace = object()
+    windows_plugin = object()
+    osx_plugin = object()
+    linux_plugin = object()
+    navlib_tool = object()
+    fake_sync_class = MagicMock(return_value = sync)
+    fake_marketplace_class = MagicMock(return_value = marketplace)
+    fake_windows_plugin_class = MagicMock(return_value = windows_plugin)
+    fake_osx_plugin_class = MagicMock(return_value = osx_plugin)
+    fake_linux_plugin_class = MagicMock(return_value = linux_plugin)
+    fake_navlib_class = MagicMock(return_value = navlib_tool)
+    fake_sync_module = type(sys)("plugins.Marketplace.CloudSync.SyncOrchestrator")
+    fake_sync_module.SyncOrchestrator = fake_sync_class
+    fake_marketplace_module = type(sys)("plugins.Marketplace.Marketplace")
+    fake_marketplace_module.Marketplace = fake_marketplace_class
+    fake_windows_module = type(sys)("plugins.RemovableDriveOutputDevice.WindowsRemovableDrivePlugin")
+    fake_windows_module.WindowsRemovableDrivePlugin = fake_windows_plugin_class
+    fake_osx_module = type(sys)("plugins.RemovableDriveOutputDevice.OSXRemovableDrivePlugin")
+    fake_osx_module.OSXRemovableDrivePlugin = fake_osx_plugin_class
+    fake_linux_module = type(sys)("plugins.RemovableDriveOutputDevice.LinuxRemovableDrivePlugin")
+    fake_linux_module.LinuxRemovableDrivePlugin = fake_linux_plugin_class
+    fake_navlib_module = type(sys)("plugins.3DConnexion.NavlibClient")
+    fake_navlib_module.NavlibClient = fake_navlib_class
+    scene = object()
+    renderer = object()
+    app.getController.return_value.getScene.return_value = scene
+    app.getRenderer.return_value = renderer
+
+    with patch.dict(sys.modules, {
+        "plugins.Marketplace.CloudSync.SyncOrchestrator": fake_sync_module,
+        "plugins.Marketplace.Marketplace": fake_marketplace_module,
+        "plugins.RemovableDriveOutputDevice.WindowsRemovableDrivePlugin": fake_windows_module,
+        "plugins.RemovableDriveOutputDevice.OSXRemovableDrivePlugin": fake_osx_module,
+        "plugins.RemovableDriveOutputDevice.LinuxRemovableDrivePlugin": fake_linux_module,
+        "plugins.3DConnexion.NavlibClient": fake_navlib_module,
+    }):
+        assert MarketplacePluginModule.getMetaData() == {}
+        assert MarketplacePluginModule.register(app) == {"extension": [sync, marketplace]}
+
+        with patch("UM.Platform.Platform.isWindows", return_value = True), \
+                patch("UM.Platform.Platform.isOSX", return_value = False), \
+                patch("UM.Platform.Platform.isLinux", return_value = False):
+            assert RemovableDriveOutputDevicePluginModule.getMetaData() == {}
+            assert _cura_native_core.plugin_entry_register_removable_drive_output_device(app) == {"output_device": windows_plugin}
+
+        with patch("UM.Platform.Platform.isWindows", return_value = False), \
+                patch("UM.Platform.Platform.isOSX", return_value = True), \
+                patch("UM.Platform.Platform.isLinux", return_value = False):
+            assert _cura_native_core.plugin_entry_register_removable_drive_output_device(app) == {"output_device": osx_plugin}
+
+        with patch("UM.Platform.Platform.isWindows", return_value = False), \
+                patch("UM.Platform.Platform.isOSX", return_value = False), \
+                patch("UM.Platform.Platform.isLinux", return_value = True):
+            assert _cura_native_core.plugin_entry_register_removable_drive_output_device(app) == {"output_device": linux_plugin}
+
+        with patch("UM.Platform.Platform.isWindows", return_value = False), \
+                patch("UM.Platform.Platform.isOSX", return_value = False), \
+                patch("UM.Platform.Platform.isLinux", return_value = False), \
+                patch("UM.Logger.Logger.log") as removable_logger:
+            assert _cura_native_core.plugin_entry_register_removable_drive_output_device(app) == {}
+            removable_logger.assert_called_once_with("e", "Unsupported system, thus no removable device hotplugging support available.")
+
+        assert ThreeDConnexionPluginModule.getMetaData() == {"tool": {"visible": False}}
+        with patch("UM.Logger.Logger.warning") as warning_logger:
+            assert _cura_native_core.plugin_entry_register_3dconnexion(app) == {"tool": navlib_tool}
+            warning_logger.assert_not_called()
+
+        with patch("UM.Logger.Logger.warning") as warning_logger:
+            fake_navlib_class.side_effect = RuntimeError("navlib boom")
+            assert _cura_native_core.plugin_entry_register_3dconnexion(app) == {}
+            warning_logger.assert_called_once_with("Unable to load 3Dconnexion library: navlib boom")
+
+    fake_sync_class.assert_called_once_with(app)
+    fake_marketplace_class.assert_called_once_with()
+    fake_windows_plugin_class.assert_called_once_with()
+    fake_osx_plugin_class.assert_called_once_with()
+    fake_linux_plugin_class.assert_called_once_with()
+    fake_navlib_class.assert_any_call(scene, renderer)
+
+
+def test_native_digital_library_simulation_view_and_3mf_writer_entry_helpers_match_python_contracts():
+    app = object()
+    controller = object()
+    file_provider = object()
+    output_device = object()
+    simulation_view = MagicMock()
+    simulation_view.getProxy = object()
+    mesh_writer = object()
+    workspace_writer = object()
+    writer_binary_mode = object()
+    workspace_binary_mode = object()
+    settings_export_group_class = object()
+    proxy_class = object()
+    fake_controller_class = MagicMock(return_value = controller)
+    fake_file_provider_class = MagicMock(return_value = file_provider)
+    fake_output_device_class = MagicMock(return_value = output_device)
+    fake_simulation_view_class = MagicMock(return_value = simulation_view)
+    fake_mesh_writer_class = MagicMock(return_value = mesh_writer)
+    fake_workspace_writer_class = MagicMock(return_value = workspace_writer)
+    fake_mesh_writer_class.OutputMode = type("OutputMode", (), {"BinaryMode": writer_binary_mode})
+    fake_workspace_writer_class.OutputMode = type("OutputMode", (), {"BinaryMode": workspace_binary_mode})
+    fake_controller_module = type(sys)("plugins.DigitalLibrary.src.DigitalFactoryController")
+    fake_controller_module.DigitalFactoryController = fake_controller_class
+    fake_file_provider_module = type(sys)("plugins.DigitalLibrary.src.DigitalFactoryFileProvider")
+    fake_file_provider_module.DigitalFactoryFileProvider = fake_file_provider_class
+    fake_output_device_module = type(sys)("plugins.DigitalLibrary.src.DigitalFactoryOutputDevicePlugin")
+    fake_output_device_module.DigitalFactoryOutputDevicePlugin = fake_output_device_class
+    fake_simulation_view_module = type(sys)("plugins.SimulationView.SimulationView")
+    fake_simulation_view_module.SimulationView = fake_simulation_view_class
+    fake_simulation_proxy_module = type(sys)("plugins.SimulationView.SimulationViewProxy")
+    fake_simulation_proxy_module.SimulationViewProxy = proxy_class
+    fake_three_mf_writer_module = type(sys)("plugins.3MFWriter.ThreeMFWriter")
+    fake_three_mf_writer_module.ThreeMFWriter = fake_mesh_writer_class
+    fake_three_mf_workspace_writer_module = type(sys)("plugins.3MFWriter.ThreeMFWorkspaceWriter")
+    fake_three_mf_workspace_writer_module.ThreeMFWorkspaceWriter = fake_workspace_writer_class
+    fake_settings_export_group_module = type(sys)("plugins.3MFWriter.SettingsExportGroup")
+    fake_settings_export_group_module.SettingsExportGroup = settings_export_group_class
+
+    with patch.dict(sys.modules, {
+        "plugins.DigitalLibrary.src.DigitalFactoryController": fake_controller_module,
+        "plugins.DigitalLibrary.src.DigitalFactoryFileProvider": fake_file_provider_module,
+        "plugins.DigitalLibrary.src.DigitalFactoryOutputDevicePlugin": fake_output_device_module,
+        "plugins.SimulationView.SimulationView": fake_simulation_view_module,
+        "plugins.SimulationView.SimulationViewProxy": fake_simulation_proxy_module,
+        "plugins.3MFWriter.ThreeMFWriter": fake_three_mf_writer_module,
+        "plugins.3MFWriter.ThreeMFWorkspaceWriter": fake_three_mf_workspace_writer_module,
+        "plugins.3MFWriter.SettingsExportGroup": fake_settings_export_group_module,
+        "3MFWriter.ThreeMFWriter": fake_three_mf_writer_module,
+    }), \
+            patch.object(SimulationViewPluginModule.catalog, "i18nc", return_value = "Layer view") as simulation_translate, \
+            patch.object(ThreeMFWriterPluginModule.i18n_catalog, "i18nc", side_effect = ["3MF file", "Cura Project 3MF file", "Universal Cura Project"]) as three_mf_translate, \
+            patch("PyQt6.QtQml.qmlRegisterSingletonType") as register_singleton_type, \
+            patch("PyQt6.QtQml.qmlRegisterType") as register_type, \
+            patch.object(ThreeMFWriterPluginModule, "threemf_writer_was_imported", True):
+        assert DigitalLibraryPluginModule.getMetaData() == {}
+        assert _cura_native_core.plugin_entry_register_digital_library(app) == {"file_provider": file_provider, "output_device": output_device}
+        assert SimulationViewPluginModule.getMetaData() == {"view": {"name": "Layer view", "weight": 0}}
+        assert _cura_native_core.plugin_entry_register_simulation_view(app) == {"view": simulation_view}
+        metadata = _cura_native_core.plugin_entry_3mf_writer_metadata()
+        assert metadata["mesh_writer"]["output"][0]["extension"] == "3mf"
+        assert metadata["mesh_writer"]["output"][0]["description"] == "3MF file"
+        assert metadata["mesh_writer"]["output"][0]["mode"] is writer_binary_mode
+        assert metadata["workspace_writer"]["output"][0]["description"] == "Cura Project 3MF file"
+        assert metadata["workspace_writer"]["output"][1]["description"] == "Universal Cura Project"
+        assert metadata["workspace_writer"]["output"][0]["mode"] is workspace_binary_mode
+        assert _cura_native_core.plugin_entry_register_3mf_writer(app) == {"mesh_writer": mesh_writer, "workspace_writer": workspace_writer}
+
+    fake_controller_class.assert_called_once_with(app)
+    fake_file_provider_class.assert_called_once_with(controller)
+    fake_output_device_class.assert_called_once_with(controller)
+    simulation_translate.assert_called_once_with("@item:inlistbox", "Layer view")
+    register_singleton_type.assert_called_once_with(proxy_class, "UM", 1, 0, simulation_view.getProxy, "SimulationView")
+    assert three_mf_translate.call_count == 3
+    register_type.assert_called_once_with(settings_export_group_class, "ThreeMFWriter", 1, 0, "SettingsExportGroup")
+    fake_simulation_view_class.assert_called_once_with()
+    fake_mesh_writer_class.assert_called_once_with()
+    fake_workspace_writer_class.assert_called_once_with()
+
+    with patch.object(ThreeMFWriterPluginModule, "threemf_writer_was_imported", False):
+        assert _cura_native_core.plugin_entry_3mf_writer_metadata() == {}
+
+
+def _block_repo_style_plugin_modules(*module_names):
+    return {module_name: None for module_name in module_names}
+
+
+def test_native_entry_helpers_support_plugin_registry_module_names():
+    app = object()
+    drive_extension = object()
+    backend = object()
+    um3_output_device = object()
+    um3_action = object()
+    usb_manager = object()
+    mesh_writer = object()
+    workspace_writer = object()
+    writer_binary_mode = object()
+    workspace_binary_mode = object()
+    settings_export_group_class = object()
+    fake_drive_extension_class = MagicMock(return_value = drive_extension)
+    fake_backend_class = MagicMock(return_value = backend)
+    fake_um3_output_device_class = MagicMock(return_value = um3_output_device)
+    fake_um3_action_class = MagicMock(return_value = um3_action)
+    fake_usb_manager_class = MagicMock(return_value = usb_manager)
+    fake_mesh_writer_class = MagicMock(return_value = mesh_writer)
+    fake_workspace_writer_class = MagicMock(return_value = workspace_writer)
+    fake_mesh_writer_class.OutputMode = type("OutputMode", (), {"BinaryMode": writer_binary_mode})
+    fake_workspace_writer_class.OutputMode = type("OutputMode", (), {"BinaryMode": workspace_binary_mode})
+
+    fake_drive_root_module = type(sys)("CuraDrive")
+    fake_drive_root_module.__path__ = []
+    fake_drive_src_module = type(sys)("CuraDrive.src")
+    fake_drive_src_module.__path__ = []
+    fake_drive_module = type(sys)("CuraDrive.src.DrivePluginExtension")
+    fake_drive_module.DrivePluginExtension = fake_drive_extension_class
+
+    fake_backend_root_module = type(sys)("CuraEngineBackend")
+    fake_backend_root_module.__path__ = []
+    fake_backend_module = type(sys)("CuraEngineBackend.CuraEngineBackend")
+    fake_backend_module.CuraEngineBackend = fake_backend_class
+
+    fake_um3_root_module = type(sys)("UM3NetworkPrinting")
+    fake_um3_root_module.__path__ = []
+    fake_um3_src_module = type(sys)("UM3NetworkPrinting.src")
+    fake_um3_src_module.__path__ = []
+    fake_um3_output_device_module = type(sys)("UM3NetworkPrinting.src.UM3OutputDevicePlugin")
+    fake_um3_output_device_module.UM3OutputDevicePlugin = fake_um3_output_device_class
+    fake_um3_action_module = type(sys)("UM3NetworkPrinting.src.UltimakerNetworkedPrinterAction")
+    fake_um3_action_module.UltimakerNetworkedPrinterAction = fake_um3_action_class
+
+    fake_usb_root_module = type(sys)("USBPrinting")
+    fake_usb_root_module.__path__ = []
+    fake_usb_module = type(sys)("USBPrinting.USBPrinterOutputDeviceManager")
+    fake_usb_module.USBPrinterOutputDeviceManager = fake_usb_manager_class
+
+    fake_three_mf_root_module = type(sys)("3MFWriter")
+    fake_three_mf_root_module.__path__ = []
+    fake_three_mf_root_module.threemf_writer_was_imported = True
+    fake_three_mf_root_module.i18n_catalog = MagicMock()
+    fake_three_mf_root_module.i18n_catalog.i18nc.side_effect = ["3MF file", "Cura Project 3MF file", "Universal Cura Project"]
+    fake_three_mf_writer_module = type(sys)("3MFWriter.ThreeMFWriter")
+    fake_three_mf_writer_module.ThreeMFWriter = fake_mesh_writer_class
+    fake_three_mf_workspace_writer_module = type(sys)("3MFWriter.ThreeMFWorkspaceWriter")
+    fake_three_mf_workspace_writer_module.ThreeMFWorkspaceWriter = fake_workspace_writer_class
+    fake_settings_export_group_module = type(sys)("3MFWriter.SettingsExportGroup")
+    fake_settings_export_group_module.SettingsExportGroup = settings_export_group_class
+
+    with patch.dict(sys.modules, {
+        "CuraDrive": fake_drive_root_module,
+        "CuraDrive.src": fake_drive_src_module,
+        "CuraDrive.src.DrivePluginExtension": fake_drive_module,
+        "CuraEngineBackend": fake_backend_root_module,
+        "CuraEngineBackend.CuraEngineBackend": fake_backend_module,
+        "UM3NetworkPrinting": fake_um3_root_module,
+        "UM3NetworkPrinting.src": fake_um3_src_module,
+        "UM3NetworkPrinting.src.UM3OutputDevicePlugin": fake_um3_output_device_module,
+        "UM3NetworkPrinting.src.UltimakerNetworkedPrinterAction": fake_um3_action_module,
+        "USBPrinting": fake_usb_root_module,
+        "USBPrinting.USBPrinterOutputDeviceManager": fake_usb_module,
+        "3MFWriter": fake_three_mf_root_module,
+        "3MFWriter.ThreeMFWriter": fake_three_mf_writer_module,
+        "3MFWriter.ThreeMFWorkspaceWriter": fake_three_mf_workspace_writer_module,
+        "3MFWriter.SettingsExportGroup": fake_settings_export_group_module,
+        "VersionUpgrade21to22": VersionUpgrade21to22PluginModule,
+        **_block_repo_style_plugin_modules(
+            "plugins.CuraDrive.src.DrivePluginExtension",
+            "plugins.CuraEngineBackend.CuraEngineBackend",
+            "plugins.UM3NetworkPrinting.src.UM3OutputDevicePlugin",
+            "plugins.UM3NetworkPrinting.src.UltimakerNetworkedPrinterAction",
+            "plugins.USBPrinting.USBPrinterOutputDeviceManager",
+            "plugins.3MFWriter",
+            "plugins.3MFWriter.ThreeMFWriter",
+            "plugins.3MFWriter.ThreeMFWorkspaceWriter",
+            "plugins.3MFWriter.SettingsExportGroup",
+            "plugins.VersionUpgrade.VersionUpgrade21to22",
+        ),
+    }), patch("PyQt6.QtQml.qmlRegisterType") as register_type:
+        assert _cura_native_core.plugin_entry_register_cura_drive(app) == {"extension": drive_extension}
+        assert _cura_native_core.plugin_entry_register_cura_engine_backend(app) == {"backend": backend}
+        assert _cura_native_core.plugin_entry_register_um3_network_printing(app) == {"output_device": um3_output_device, "machine_action": um3_action}
+        assert _cura_native_core.plugin_entry_register_usb_printing(app) == {"output_device": usb_manager}
+
+        metadata = _cura_native_core.plugin_entry_3mf_writer_metadata()
+        assert metadata["mesh_writer"]["output"][0]["description"] == "3MF file"
+        assert metadata["mesh_writer"]["output"][0]["mode"] is writer_binary_mode
+        assert metadata["workspace_writer"]["output"][0]["description"] == "Cura Project 3MF file"
+        assert metadata["workspace_writer"]["output"][1]["description"] == "Universal Cura Project"
+        assert metadata["workspace_writer"]["output"][0]["mode"] is workspace_binary_mode
+        assert _cura_native_core.plugin_entry_register_3mf_writer(app) == {"mesh_writer": mesh_writer, "workspace_writer": workspace_writer}
+
+        version_upgrade_metadata = _cura_native_core.plugin_entry_version_upgrade_21_to_22_metadata()
+        assert version_upgrade_metadata["sources"]["user"]["location"] == {"./user"}
+        assert _cura_native_core.plugin_entry_register_version_upgrade_21_to_22(app) == {"version_upgrade": VersionUpgrade21to22PluginModule.upgrade}
+
+    fake_drive_extension_class.assert_called_once_with()
+    fake_backend_class.assert_called_once_with()
+    fake_um3_output_device_class.assert_called_once_with()
+    fake_um3_action_class.assert_called_once_with()
+    fake_usb_manager_class.assert_called_once_with(app)
+    fake_mesh_writer_class.assert_called_once_with()
+    fake_workspace_writer_class.assert_called_once_with()
+    register_type.assert_called_once_with(settings_export_group_class, "ThreeMFWriter", 1, 0, "SettingsExportGroup")
+
+
+def test_native_runtime_helpers_support_plugin_registry_module_names():
+    class FakeProgressMessage:
+        pass
+
+    scene = object()
+    layers = [object()]
+    progress_message = FakeProgressMessage()
+    application = MagicMock()
+    application.getController.return_value.getScene.return_value = scene
+
+    fake_backend_root_module = type(sys)("CuraEngineBackend")
+    fake_backend_root_module.__path__ = []
+    fake_process_layers_module = type(sys)("CuraEngineBackend.ProcessSlicedLayersJob")
+    fake_process_layers_module.Application = type("Application", (), {"getInstance": MagicMock(return_value = application)})
+    fake_process_layers_module.Message = MagicMock(return_value = progress_message)
+    fake_process_layers_module.catalog = MagicMock()
+    fake_process_layers_module.catalog.i18nc.return_value = "Processing Layers"
+
+    with patch.dict(sys.modules, {
+        "CuraEngineBackend": fake_backend_root_module,
+        "CuraEngineBackend.ProcessSlicedLayersJob": fake_process_layers_module,
+        **_block_repo_style_plugin_modules("plugins.CuraEngineBackend.ProcessSlicedLayersJob"),
+    }):
+        job = type("JobShell", (), {})()
+        _cura_native_core.process_sliced_layers_job_initialize(job, layers)
+
+    assert job._layers is layers
+    assert job._scene is scene
+    fake_process_layers_module.Application.getInstance.assert_called_once_with()
+    fake_process_layers_module.Message.assert_called_once()
+    fake_process_layers_module.catalog.i18nc.assert_called_once_with("@info:status", "Processing Layers")
+
+
+def test_native_version_upgrade_21_to_22_entry_helpers_match_python_contracts():
+    app = object()
+    metadata = _cura_native_core.plugin_entry_version_upgrade_21_to_22_metadata()
+
+    assert metadata["version_upgrade"][("profile", 1000000)][0] == "quality"
+    assert metadata["version_upgrade"][("machine_instance", 1000000)][0] == "machine_stack"
+    assert metadata["version_upgrade"][("preferences", 2000000)][0] == "preferences"
+    assert metadata["sources"]["profile"]["location"] == {"./profiles", "./instance_profiles"}
+    assert metadata["sources"]["machine_instance"]["location"] == {"./machine_instances"}
+    assert metadata["sources"]["preferences"]["location"] == {"."}
+    assert metadata["sources"]["user"]["location"] == {"./user"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_21_to_22(app) == {"version_upgrade": VersionUpgrade21to22PluginModule.upgrade}
+
+
+def test_native_version_upgrade_22_to_27_entry_helpers_match_python_contracts():
+    app = object()
+
+    metadata_22_to_24 = _cura_native_core.plugin_entry_version_upgrade_22_to_24_metadata()
+    assert metadata_22_to_24["version_upgrade"][("machine_instance", 2000000)][0] == "machine_stack"
+    assert metadata_22_to_24["version_upgrade"][("extruder_train", 2000000)][0] == "extruder_train"
+    assert metadata_22_to_24["version_upgrade"][("preferences", 3000000)][0] == "preferences"
+    assert metadata_22_to_24["version_upgrade"][("quality", 2000000)][0] == "quality_changes"
+    assert metadata_22_to_24["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_22_to_24["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_22_to_24(app) == {"version_upgrade": VersionUpgrade22to24PluginModule.upgrade}
+
+    metadata_25_to_26 = _cura_native_core.plugin_entry_version_upgrade_25_to_26_metadata()
+    assert metadata_25_to_26["version_upgrade"][("preferences", 4000000)][0] == "preferences"
+    assert metadata_25_to_26["version_upgrade"][("quality_changes", 2000000)][0] == "quality_changes"
+    assert metadata_25_to_26["version_upgrade"][("user", 2000000)][0] == "user"
+    assert metadata_25_to_26["version_upgrade"][("definition_changes", 2000000)][0] == "definition_changes"
+    assert metadata_25_to_26["version_upgrade"][("machine_stack", 3000000)][0] == "machine_stack"
+    assert metadata_25_to_26["sources"]["quality_changes"]["location"] == {"./quality"}
+    assert metadata_25_to_26["sources"]["preferences"]["location"] == {"."}
+    assert metadata_25_to_26["sources"]["user"]["location"] == {"./user"}
+    assert metadata_25_to_26["sources"]["definition_changes"]["location"] == {"./machine_instances"}
+    assert metadata_25_to_26["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_25_to_26(app) == {"version_upgrade": VersionUpgrade25to26PluginModule.upgrade}
+
+    metadata_26_to_27 = _cura_native_core.plugin_entry_version_upgrade_26_to_27_metadata()
+    assert metadata_26_to_27["version_upgrade"][("machine_stack", 3000001)][0] == "machine_stack"
+    assert metadata_26_to_27["version_upgrade"][("extruder_train", 3000000)][0] == "extruder_train"
+    assert metadata_26_to_27["version_upgrade"][("preferences", 4000001)][0] == "preferences"
+    assert metadata_26_to_27["version_upgrade"][("quality_changes", 2000001)][0] == "quality_changes"
+    assert metadata_26_to_27["version_upgrade"][("user", 2000001)][0] == "user"
+    assert metadata_26_to_27["version_upgrade"][("definition_changes", 2000001)][0] == "definition_changes"
+    assert metadata_26_to_27["version_upgrade"][("variant", 2000000)][0] == "variant"
+    assert metadata_26_to_27["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_26_to_27["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_26_to_27["sources"]["preferences"]["location"] == {"."}
+    assert metadata_26_to_27["sources"]["quality_changes"]["location"] == {"./quality"}
+    assert metadata_26_to_27["sources"]["user"]["location"] == {"./user"}
+    assert metadata_26_to_27["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_26_to_27["sources"]["variant"]["location"] == {"./variants"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_26_to_27(app) == {"version_upgrade": VersionUpgrade26to27PluginModule.upgrade}
+
+
+def test_native_version_upgrade_27_to_33_entry_helpers_match_python_contracts():
+    app = object()
+
+    metadata_27_to_30 = _cura_native_core.plugin_entry_version_upgrade_27_to_30_metadata()
+    assert metadata_27_to_30["version_upgrade"][("preferences", 4000002)][0] == "preferences"
+    assert metadata_27_to_30["version_upgrade"][("machine_stack", 3000002)][0] == "machine_stack"
+    assert metadata_27_to_30["version_upgrade"][("extruder_train", 3000002)][0] == "extruder_train"
+    assert metadata_27_to_30["version_upgrade"][("quality_changes", 2000002)][0] == "quality_changes"
+    assert metadata_27_to_30["version_upgrade"][("user", 2000002)][0] == "user"
+    assert metadata_27_to_30["version_upgrade"][("definition_changes", 2000002)][0] == "definition_changes"
+    assert metadata_27_to_30["version_upgrade"][("variant", 2000002)][0] == "variant"
+    assert metadata_27_to_30["sources"]["preferences"]["location"] == {"."}
+    assert metadata_27_to_30["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_27_to_30["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_27_to_30["sources"]["quality_changes"]["location"] == {"./quality"}
+    assert metadata_27_to_30["sources"]["user"]["location"] == {"./user"}
+    assert metadata_27_to_30["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_27_to_30["sources"]["variant"]["location"] == {"./variants"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_27_to_30(app) == {"version_upgrade": VersionUpgrade27to30PluginModule.upgrade}
+
+    metadata_30_to_31 = _cura_native_core.plugin_entry_version_upgrade_30_to_31_metadata()
+    assert metadata_30_to_31["version_upgrade"][("preferences", 5000003)][0] == "preferences"
+    assert metadata_30_to_31["version_upgrade"][("machine_stack", 3000003)][0] == "machine_stack"
+    assert metadata_30_to_31["version_upgrade"][("extruder_train", 3000003)][0] == "extruder_train"
+    assert metadata_30_to_31["version_upgrade"][("quality_changes", 2000003)][0] == "quality_changes"
+    assert metadata_30_to_31["version_upgrade"][("user", 2000003)][0] == "user"
+    assert metadata_30_to_31["version_upgrade"][("definition_changes", 2000003)][0] == "definition_changes"
+    assert metadata_30_to_31["version_upgrade"][("variant", 2000003)][0] == "variant"
+    assert metadata_30_to_31["sources"]["preferences"]["location"] == {"."}
+    assert metadata_30_to_31["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_30_to_31["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_30_to_31["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_30_to_31["sources"]["quality_changes"]["location"] == {"./quality"}
+    assert metadata_30_to_31["sources"]["user"]["location"] == {"./user"}
+    assert metadata_30_to_31["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_30_to_31["sources"]["variant"]["location"] == {"./variants"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_30_to_31(app) == {"version_upgrade": VersionUpgrade30to31PluginModule.upgrade}
+
+    metadata_32_to_33 = _cura_native_core.plugin_entry_version_upgrade_32_to_33_metadata()
+    assert metadata_32_to_33["version_upgrade"][("preferences", 5000004)][0] == "preferences"
+    assert metadata_32_to_33["version_upgrade"][("machine_stack", 3000004)][0] == "machine_stack"
+    assert metadata_32_to_33["version_upgrade"][("extruder_train", 3000004)][0] == "extruder_train"
+    assert metadata_32_to_33["version_upgrade"][("definition_changes", 2000004)][0] == "definition_changes"
+    assert metadata_32_to_33["version_upgrade"][("quality_changes", 2000004)][0] == "quality_changes"
+    assert metadata_32_to_33["version_upgrade"][("user", 2000004)][0] == "user"
+    assert metadata_32_to_33["version_upgrade"][("variant", 2000004)][0] == "variant"
+    assert metadata_32_to_33["sources"]["preferences"]["location"] == {"."}
+    assert metadata_32_to_33["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_32_to_33["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_32_to_33["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_32_to_33["sources"]["quality_changes"]["location"] == {"./quality"}
+    assert metadata_32_to_33["sources"]["user"]["location"] == {"./user", "./materials/*"}
+    assert metadata_32_to_33["sources"]["variant"]["location"] == {"./variants"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_32_to_33(app) == {"version_upgrade": VersionUpgrade32to33PluginModule.upgrade}
+
+
+def test_native_version_upgrade_33_to_40_entry_helpers_match_python_contracts():
+    app = object()
+
+    metadata_33_to_34 = _cura_native_core.plugin_entry_version_upgrade_33_to_34_metadata()
+    assert metadata_33_to_34["version_upgrade"][("definition_changes", 3000004)][0] == "definition_changes"
+    assert metadata_33_to_34["version_upgrade"][("quality_changes", 3000004)][0] == "quality_changes"
+    assert metadata_33_to_34["version_upgrade"][("quality", 3000004)][0] == "quality"
+    assert metadata_33_to_34["version_upgrade"][("user", 3000004)][0] == "user"
+    assert metadata_33_to_34["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_33_to_34["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_33_to_34["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_33_to_34["sources"]["user"]["location"] == {"./user"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_33_to_34(app) == {"version_upgrade": VersionUpgrade33to34PluginModule.upgrade}
+
+    metadata_34_to_35 = _cura_native_core.plugin_entry_version_upgrade_34_to_35_metadata()
+    assert metadata_34_to_35["version_upgrade"][("preferences", 6000000)][0] == "preferences"
+    assert metadata_34_to_35["version_upgrade"][("preferences", 6000004)][0] == "preferences"
+    assert metadata_34_to_35["version_upgrade"][("definition_changes", 4000004)][0] == "definition_changes"
+    assert metadata_34_to_35["version_upgrade"][("quality_changes", 4000004)][0] == "quality_changes"
+    assert metadata_34_to_35["version_upgrade"][("quality", 4000004)][0] == "quality"
+    assert metadata_34_to_35["version_upgrade"][("user", 4000004)][0] == "user"
+    assert metadata_34_to_35["version_upgrade"][("machine_stack", 4000004)][0] == "machine_stack"
+    assert metadata_34_to_35["version_upgrade"][("extruder_train", 4000004)][0] == "extruder_train"
+    assert metadata_34_to_35["sources"]["preferences"]["location"] == {"."}
+    assert metadata_34_to_35["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_34_to_35["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_34_to_35["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_34_to_35["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_34_to_35["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_34_to_35["sources"]["user"]["location"] == {"./user"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_34_to_35(app) == {"version_upgrade": VersionUpgrade34to35PluginModule.upgrade}
+
+    metadata_35_to_40 = _cura_native_core.plugin_entry_version_upgrade_35_to_40_metadata()
+    assert metadata_35_to_40["version_upgrade"][("preferences", 6000005)][0] == "preferences"
+    assert metadata_35_to_40["version_upgrade"][("definition_changes", 4000005)][0] == "definition_changes"
+    assert metadata_35_to_40["version_upgrade"][("quality_changes", 4000005)][0] == "quality_changes"
+    assert metadata_35_to_40["version_upgrade"][("quality", 4000005)][0] == "quality"
+    assert metadata_35_to_40["version_upgrade"][("user", 4000005)][0] == "user"
+    assert metadata_35_to_40["version_upgrade"][("machine_stack", 4000005)][0] == "machine_stack"
+    assert metadata_35_to_40["version_upgrade"][("extruder_train", 4000005)][0] == "extruder_train"
+    assert metadata_35_to_40["sources"]["preferences"]["location"] == {"."}
+    assert metadata_35_to_40["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_35_to_40["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_35_to_40["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_35_to_40["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_35_to_40["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_35_to_40["sources"]["user"]["location"] == {"./user"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_35_to_40(app) == {"version_upgrade": VersionUpgrade35to40PluginModule.upgrade}
+
+
+def test_native_version_upgrade_40_to_43_entry_helpers_match_python_contracts():
+    app = object()
+
+    metadata_40_to_41 = _cura_native_core.plugin_entry_version_upgrade_40_to_41_metadata()
+    assert metadata_40_to_41["version_upgrade"][("preferences", 6000006)][0] == "preferences"
+    assert metadata_40_to_41["version_upgrade"][("machine_stack", 4000006)][0] == "machine_stack"
+    assert metadata_40_to_41["version_upgrade"][("extruder_train", 4000006)][0] == "extruder_train"
+    assert metadata_40_to_41["version_upgrade"][("definition_changes", 4000006)][0] == "definition_changes"
+    assert metadata_40_to_41["version_upgrade"][("quality_changes", 4000006)][0] == "quality_changes"
+    assert metadata_40_to_41["version_upgrade"][("quality", 4000006)][0] == "quality"
+    assert metadata_40_to_41["version_upgrade"][("user", 4000006)][0] == "user"
+    assert metadata_40_to_41["sources"]["preferences"]["location"] == {"."}
+    assert metadata_40_to_41["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_40_to_41["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_40_to_41["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_40_to_41["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_40_to_41["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_40_to_41["sources"]["user"]["location"] == {"./user"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_40_to_41(app) == {"version_upgrade": VersionUpgrade40to41PluginModule.upgrade}
+
+    metadata_41_to_42 = _cura_native_core.plugin_entry_version_upgrade_41_to_42_metadata()
+    assert metadata_41_to_42["version_upgrade"][("preferences", 6000007)][0] == "preferences"
+    assert metadata_41_to_42["version_upgrade"][("machine_stack", 4000007)][0] == "machine_stack"
+    assert metadata_41_to_42["version_upgrade"][("extruder_train", 4000007)][0] == "extruder_train"
+    assert metadata_41_to_42["version_upgrade"][("definition_changes", 4000007)][0] == "definition_changes"
+    assert metadata_41_to_42["version_upgrade"][("quality_changes", 4000007)][0] == "quality_changes"
+    assert metadata_41_to_42["version_upgrade"][("quality", 4000007)][0] == "quality"
+    assert metadata_41_to_42["version_upgrade"][("user", 4000007)][0] == "user"
+    assert metadata_41_to_42["sources"]["preferences"]["location"] == {"."}
+    assert metadata_41_to_42["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_41_to_42["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_41_to_42["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_41_to_42["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_41_to_42["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_41_to_42["sources"]["user"]["location"] == {"./user"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_41_to_42(app) == {"version_upgrade": VersionUpgrade41to42PluginModule.upgrade}
+
+    metadata_42_to_43 = _cura_native_core.plugin_entry_version_upgrade_42_to_43_metadata()
+    assert metadata_42_to_43["version_upgrade"][("preferences", 6000008)][0] == "preferences"
+    assert metadata_42_to_43["version_upgrade"][("machine_stack", 4000008)][0] == "machine_stack"
+    assert metadata_42_to_43["version_upgrade"][("extruder_train", 4000008)][0] == "extruder_train"
+    assert metadata_42_to_43["version_upgrade"][("definition_changes", 4000008)][0] == "definition_changes"
+    assert metadata_42_to_43["version_upgrade"][("quality_changes", 4000008)][0] == "quality_changes"
+    assert metadata_42_to_43["version_upgrade"][("quality", 4000008)][0] == "quality"
+    assert metadata_42_to_43["version_upgrade"][("user", 4000008)][0] == "user"
+    assert metadata_42_to_43["sources"]["preferences"]["location"] == {"."}
+    assert metadata_42_to_43["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_42_to_43["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_42_to_43["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_42_to_43["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_42_to_43["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_42_to_43["sources"]["user"]["location"] == {"./user"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_42_to_43(app) == {"version_upgrade": VersionUpgrade42to43PluginModule.upgrade}
+
+
+def test_native_version_upgrade_43_to_46_entry_helpers_match_python_contracts():
+    app = object()
+
+    metadata_43_to_44 = _cura_native_core.plugin_entry_version_upgrade_43_to_44_metadata()
+    assert metadata_43_to_44["version_upgrade"][("preferences", 6000009)][0] == "preferences"
+    assert metadata_43_to_44["version_upgrade"][("machine_stack", 4000009)][0] == "machine_stack"
+    assert metadata_43_to_44["version_upgrade"][("extruder_train", 4000009)][0] == "extruder_train"
+    assert metadata_43_to_44["version_upgrade"][("definition_changes", 4000009)][0] == "definition_changes"
+    assert metadata_43_to_44["version_upgrade"][("quality_changes", 4000009)][0] == "quality_changes"
+    assert metadata_43_to_44["version_upgrade"][("quality", 4000009)][0] == "quality"
+    assert metadata_43_to_44["version_upgrade"][("user", 4000009)][0] == "user"
+    assert metadata_43_to_44["sources"]["preferences"]["location"] == {"."}
+    assert metadata_43_to_44["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_43_to_44["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_43_to_44["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_43_to_44["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_43_to_44["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_43_to_44["sources"]["user"]["location"] == {"./user"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_43_to_44(app) == {"version_upgrade": VersionUpgrade43to44PluginModule.upgrade}
+
+    metadata_44_to_45 = _cura_native_core.plugin_entry_version_upgrade_44_to_45_metadata()
+    assert metadata_44_to_45["version_upgrade"][("preferences", 6000010)][0] == "preferences"
+    assert metadata_44_to_45["version_upgrade"][("machine_stack", 4000010)][0] == "machine_stack"
+    assert metadata_44_to_45["version_upgrade"][("extruder_train", 4000010)][0] == "extruder_train"
+    assert metadata_44_to_45["version_upgrade"][("definition_changes", 4000010)][0] == "definition_changes"
+    assert metadata_44_to_45["version_upgrade"][("quality_changes", 4000010)][0] == "quality_changes"
+    assert metadata_44_to_45["version_upgrade"][("quality", 4000010)][0] == "quality"
+    assert metadata_44_to_45["version_upgrade"][("user", 4000010)][0] == "user"
+    assert metadata_44_to_45["sources"]["preferences"]["location"] == {"."}
+    assert metadata_44_to_45["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_44_to_45["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_44_to_45["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_44_to_45["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_44_to_45["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_44_to_45["sources"]["user"]["location"] == {"./user"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_44_to_45(app) == {"version_upgrade": VersionUpgrade44to45PluginModule.upgrade}
+
+    metadata_45_to_46 = _cura_native_core.plugin_entry_version_upgrade_45_to_46_metadata()
+    assert metadata_45_to_46["version_upgrade"][("preferences", 6000011)][0] == "preferences"
+    assert metadata_45_to_46["version_upgrade"][("machine_stack", 4000011)][0] == "machine_stack"
+    assert metadata_45_to_46["version_upgrade"][("extruder_train", 4000011)][0] == "extruder_train"
+    assert metadata_45_to_46["version_upgrade"][("definition_changes", 4000011)][0] == "definition_changes"
+    assert metadata_45_to_46["version_upgrade"][("quality_changes", 4000011)][0] == "quality_changes"
+    assert metadata_45_to_46["version_upgrade"][("quality", 4000011)][0] == "quality"
+    assert metadata_45_to_46["version_upgrade"][("user", 4000011)][0] == "user"
+    assert metadata_45_to_46["version_upgrade"][("preferences", 6000012)][0] == "preferences"
+    assert metadata_45_to_46["version_upgrade"][("machine_stack", 4000012)][0] == "machine_stack"
+    assert metadata_45_to_46["version_upgrade"][("extruder_train", 4000012)][0] == "extruder_train"
+    assert metadata_45_to_46["version_upgrade"][("definition_changes", 4000012)][0] == "definition_changes"
+    assert metadata_45_to_46["version_upgrade"][("quality_changes", 4000012)][0] == "quality_changes"
+    assert metadata_45_to_46["version_upgrade"][("quality", 4000012)][0] == "quality"
+    assert metadata_45_to_46["version_upgrade"][("user", 4000012)][0] == "user"
+    assert metadata_45_to_46["sources"]["preferences"]["location"] == {"."}
+    assert metadata_45_to_46["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_45_to_46["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_45_to_46["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_45_to_46["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_45_to_46["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_45_to_46["sources"]["user"]["location"] == {"./user"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_45_to_46(app) == {"version_upgrade": VersionUpgrade45to46PluginModule.upgrade}
+
+
+def test_native_version_upgrade_460_to_48_entry_helpers_match_python_contracts():
+    app = object()
+
+    metadata_460_to_462 = _cura_native_core.plugin_entry_version_upgrade_460_to_462_metadata()
+    assert metadata_460_to_462["version_upgrade"][("preferences", 6000013)][0] == "preferences"
+    assert metadata_460_to_462["version_upgrade"][("machine_stack", 4000013)][0] == "machine_stack"
+    assert metadata_460_to_462["version_upgrade"][("extruder_train", 4000013)][0] == "extruder_train"
+    assert metadata_460_to_462["version_upgrade"][("definition_changes", 4000013)][0] == "definition_changes"
+    assert metadata_460_to_462["version_upgrade"][("quality_changes", 4000013)][0] == "quality_changes"
+    assert metadata_460_to_462["version_upgrade"][("quality", 4000013)][0] == "quality"
+    assert metadata_460_to_462["version_upgrade"][("user", 4000013)][0] == "user"
+    assert metadata_460_to_462["sources"]["preferences"]["location"] == {"."}
+    assert metadata_460_to_462["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_460_to_462["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_460_to_462["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_460_to_462["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_460_to_462["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_460_to_462["sources"]["user"]["location"] == {"./user"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_460_to_462(app) == {"version_upgrade": VersionUpgrade460to462PluginModule.upgrade}
+
+    metadata_462_to_47 = _cura_native_core.plugin_entry_version_upgrade_462_to_47_metadata()
+    assert metadata_462_to_47["version_upgrade"][("preferences", 6000014)][0] == "preferences"
+    assert metadata_462_to_47["version_upgrade"][("machine_stack", 4000014)][0] == "machine_stack"
+    assert metadata_462_to_47["version_upgrade"][("extruder_train", 4000014)][0] == "extruder_train"
+    assert metadata_462_to_47["version_upgrade"][("definition_changes", 4000014)][0] == "definition_changes"
+    assert metadata_462_to_47["version_upgrade"][("quality_changes", 4000014)][0] == "quality_changes"
+    assert metadata_462_to_47["version_upgrade"][("quality", 4000014)][0] == "quality"
+    assert metadata_462_to_47["version_upgrade"][("user", 4000014)][0] == "user"
+    assert metadata_462_to_47["sources"]["preferences"]["location"] == {"."}
+    assert metadata_462_to_47["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_462_to_47["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_462_to_47["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_462_to_47["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_462_to_47["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_462_to_47["sources"]["user"]["location"] == {"./user"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_462_to_47(app) == {"version_upgrade": VersionUpgrade462to47PluginModule.upgrade}
+
+    metadata_47_to_48 = _cura_native_core.plugin_entry_version_upgrade_47_to_48_metadata()
+    assert metadata_47_to_48["version_upgrade"][("preferences", 6000015)][0] == "preferences"
+    assert metadata_47_to_48["version_upgrade"][("machine_stack", 4000015)][0] == "machine_stack"
+    assert metadata_47_to_48["version_upgrade"][("extruder_train", 4000015)][0] == "extruder_train"
+    assert metadata_47_to_48["version_upgrade"][("definition_changes", 4000015)][0] == "definition_changes"
+    assert metadata_47_to_48["version_upgrade"][("quality_changes", 4000015)][0] == "quality_changes"
+    assert metadata_47_to_48["version_upgrade"][("quality", 4000015)][0] == "quality"
+    assert metadata_47_to_48["version_upgrade"][("user", 4000015)][0] == "user"
+    assert metadata_47_to_48["sources"]["preferences"]["location"] == {"."}
+    assert metadata_47_to_48["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_47_to_48["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_47_to_48["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_47_to_48["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_47_to_48["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_47_to_48["sources"]["user"]["location"] == {"./user"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_47_to_48(app) == {"version_upgrade": VersionUpgrade47to48PluginModule.upgrade}
 
 
 def test_native_amf_x3d_and_image_reader_entry_helpers_match_python_contracts():

@@ -7,17 +7,15 @@ try:
 except ImportError:
     has_sentry = False
 
-from . import SentryLogger
+from cura.Native import _cura_native_core
 
 if TYPE_CHECKING:
     from UM.Application import Application
 
 
 def getMetaData() -> Dict[str, Any]:
-    return {}
+    return _cura_native_core.plugin_entry_empty_metadata()
 
 
 def register(app: "Application") -> Dict[str, Any]:
-    if not has_sentry:
-        return {}  # Nothing to do here!
-    return {"logger": SentryLogger.SentryLogger()}
+    return _cura_native_core.plugin_entry_register_sentry_logger(app)

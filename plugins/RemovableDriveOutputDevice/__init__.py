@@ -1,23 +1,12 @@
 # Copyright (c) 2015 Ultimaker B.V.
 # Cura is released under the terms of the LGPLv3 or higher.
 
-from UM.Platform import Platform
-from UM.Logger import Logger
+from cura.Native import _cura_native_core
 
 
 def getMetaData():
-    return {}
+    return _cura_native_core.plugin_entry_empty_metadata()
+
 
 def register(app):
-    if Platform.isWindows():
-        from . import WindowsRemovableDrivePlugin
-        return { "output_device": WindowsRemovableDrivePlugin.WindowsRemovableDrivePlugin() }
-    elif Platform.isOSX():
-        from . import OSXRemovableDrivePlugin
-        return { "output_device": OSXRemovableDrivePlugin.OSXRemovableDrivePlugin() }
-    elif Platform.isLinux():
-        from . import LinuxRemovableDrivePlugin
-        return { "output_device": LinuxRemovableDrivePlugin.LinuxRemovableDrivePlugin() }
-    else:
-        Logger.log("e", "Unsupported system, thus no removable device hotplugging support available.")
-        return { }
+    return _cura_native_core.plugin_entry_register_removable_drive_output_device(app)

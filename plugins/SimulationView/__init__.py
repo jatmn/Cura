@@ -4,18 +4,14 @@
 from PyQt6.QtQml import qmlRegisterSingletonType
 
 from UM.i18n import i18nCatalog
+from cura.Native import _cura_native_core
 from . import SimulationViewProxy, SimulationView
 
 catalog = i18nCatalog("cura")
 
 
 def getMetaData():
-    return {
-        "view": {
-            "name": catalog.i18nc("@item:inlistbox", "Layer view"),
-            "weight": 0
-        }
-    }
+    return _cura_native_core.plugin_entry_simulation_view_metadata()
 
 
 def createSimulationViewProxy(engine, script_engine):
@@ -23,6 +19,4 @@ def createSimulationViewProxy(engine, script_engine):
 
 
 def register(app):
-    simulation_view = SimulationView.SimulationView()
-    qmlRegisterSingletonType(SimulationViewProxy.SimulationViewProxy, "UM", 1, 0, simulation_view.getProxy, "SimulationView")
-    return { "view": simulation_view}
+    return _cura_native_core.plugin_entry_register_simulation_view(app)

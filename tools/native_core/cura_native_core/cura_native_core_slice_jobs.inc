@@ -894,7 +894,7 @@ PyObject* process_sliced_layers_job_initialize(PyObject*, PyObject* args)
         return nullptr;
     }
 
-    PyObject* module = PyImport_ImportModule("plugins.CuraEngineBackend.ProcessSlicedLayersJob");
+    PyObject* module = import_module_with_fallback("plugins.CuraEngineBackend.ProcessSlicedLayersJob");
     PyObject* application_type = module != nullptr ? PyObject_GetAttrString(module, "Application") : nullptr;
     PyObject* message_type = module != nullptr ? PyObject_GetAttrString(module, "Message") : nullptr;
     PyObject* catalog = module != nullptr ? PyObject_GetAttrString(module, "catalog") : nullptr;

@@ -490,14 +490,14 @@ std::string visibility_preset_id_from_path(const std::string& path_text)
     return url_decode_plus(filename);
 }
 
-bool is_plugin_translation_name(const std::string& value)
+bool is_marketplace_translation_name(const std::string& value)
 {
-    return starts_with(value, "marketplace.") || starts_with(value, "third_party.");
+    return starts_with(value, "marketplace.");
 }
 
-bool is_plugin_translation_kind(const std::string& value)
+bool is_marketplace_translation_kind(const std::string& value)
 {
-    return starts_with(value, "marketplace_") || starts_with(value, "third_party_");
+    return starts_with(value, "marketplace_");
 }
 
 std::string object_to_string(PyObject* object)

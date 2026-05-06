@@ -3,6 +3,7 @@
 
 from typing import Any, Dict, TYPE_CHECKING
 
+from cura.Native import _cura_native_core
 from . import VersionUpgrade43to44
 
 
@@ -13,49 +14,8 @@ upgrade = VersionUpgrade43to44.VersionUpgrade43to44()
 
 
 def getMetaData() -> Dict[str, Any]:
-    return {
-        "version_upgrade": {
-            # From                           To                              Upgrade function
-            ("preferences", 6000009): ("preferences", 6000010, upgrade.upgradePreferences),
-            ("machine_stack", 4000009): ("machine_stack", 4000010, upgrade.upgradeStack),
-            ("extruder_train", 4000009): ("extruder_train", 4000010, upgrade.upgradeStack),
-            ("definition_changes", 4000009): ("definition_changes", 4000010, upgrade.upgradeInstanceContainer),
-            ("quality_changes", 4000009): ("quality_changes", 4000010, upgrade.upgradeInstanceContainer),
-            ("quality", 4000009): ("quality", 4000010, upgrade.upgradeInstanceContainer),
-            ("user", 4000009): ("user", 4000010, upgrade.upgradeInstanceContainer),
-        },
-        "sources": {
-            "preferences": {
-                "get_version": upgrade.getCfgVersion,
-                "location": {"."}
-            },
-            "machine_stack": {
-                "get_version": upgrade.getCfgVersion,
-                "location": {"./machine_instances"}
-            },
-            "extruder_train": {
-                "get_version": upgrade.getCfgVersion,
-                "location": {"./extruders"}
-            },
-            "definition_changes": {
-                "get_version": upgrade.getCfgVersion,
-                "location": {"./definition_changes"}
-            },
-            "quality_changes": {
-                "get_version": upgrade.getCfgVersion,
-                "location": {"./quality_changes"}
-            },
-            "quality": {
-                "get_version": upgrade.getCfgVersion,
-                "location": {"./quality"}
-            },
-            "user": {
-                "get_version": upgrade.getCfgVersion,
-                "location": {"./user"}
-            }
-        }
-    }
+    return _cura_native_core.plugin_entry_version_upgrade_43_to_44_metadata()
 
 
 def register(app: "Application") -> Dict[str, Any]:
-    return {"version_upgrade": upgrade}
+    return _cura_native_core.plugin_entry_register_version_upgrade_43_to_44(app)

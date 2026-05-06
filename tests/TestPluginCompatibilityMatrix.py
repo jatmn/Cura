@@ -60,6 +60,12 @@ def test_phase5_classification_distinguishes_legacy_marketplace_and_migration_wo
         assert PLUGIN_COMPATIBILITY_CASES[key].native_replacement_required is False
 
 
+def test_marketplace_is_the_only_new_surface_python_translation_case():
+    translation_cases = [case.plugin_id for case in PLUGIN_COMPATIBILITY_CASES.values() if case.python_surface_scope == "marketplace_translation"]
+
+    assert translation_cases == ["Marketplace"]
+
+
 def test_representative_bundled_plugin_metadata_contracts():
     for module_name, metadata_key in (
         ("plugins.AMFReader", "mesh_reader"),
@@ -213,8 +219,7 @@ def test_marketplace_cloud_registration_keeps_extension_list(monkeypatch):
     module = importlib.import_module("plugins.Marketplace")
     sync = _Sentinel()
     marketplace = _Sentinel()
-    monkeypatch.setattr(module, "SyncOrchestrator", lambda app: sync)
-    monkeypatch.setattr(module, "Marketplace", lambda: marketplace)
+    monkeypatch.setattr(module._cura_native_core, "plugin_entry_register_marketplace", lambda app: {"extension": [sync, marketplace]})
 
     registered = module.register(_Sentinel())
 
@@ -254,5 +259,10 @@ def test_native_plugin_api_is_primary_with_legacy_python_plugin_support():
     assert NATIVE_PLUGIN_API["status"] == "native_primary"
     assert NATIVE_PLUGIN_API["required_for_python_plugins"] is False
     assert NATIVE_PLUGIN_API["legacy_python_plugins_supported"] is True
+    assert NATIVE_PLUGIN_API["new_surface_registration"] == "native_only"
+    assert NATIVE_PLUGIN_API["new_surface_python_translation"] == "marketplace_translation"
+    assert NATIVE_PLUGIN_API["legacy_python_surface_scope"] == ("marketplace_translation", "third_party_plugin_translation")
+    assert NATIVE_PLUGIN_API["descriptor_loader"] == "cura.Native._cura_native_core.plugin_api_descriptor"
     assert "native API is primary" in NATIVE_PLUGIN_API["registration_surface"]
+    assert "Marketplace-only" in NATIVE_PLUGIN_API["registration_surface"]
     assert "Python register(app) remains supported" in NATIVE_PLUGIN_API["registration_surface"]

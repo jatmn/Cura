@@ -3,6 +3,7 @@
 
 from typing import Any, Dict, TYPE_CHECKING
 
+from cura.Native import _cura_native_core
 from . import VersionUpgrade
 
 if TYPE_CHECKING:
@@ -11,25 +12,7 @@ if TYPE_CHECKING:
 upgrade = VersionUpgrade.VersionUpgrade22to24()
 
 def getMetaData() -> Dict[str, Any]:
-    return {
-        "version_upgrade": {
-            # From                         To                 Upgrade function
-            ("machine_instance", 2000000): ("machine_stack",  3000000, upgrade.upgradeMachineInstance),
-            ("extruder_train", 2000000):   ("extruder_train", 3000000, upgrade.upgradeExtruderTrain),
-            ("preferences", 3000000):      ("preferences",    4000000, upgrade.upgradePreferences),
-            ("quality", 2000000):          ("quality_changes", 2000000, upgrade.upgradeQuality),
-        },
-        "sources": {
-            "machine_stack": {
-                "get_version": upgrade.getCfgVersion,
-                "location": {"./machine_instances"}
-            },
-            "extruder_train": {
-                "get_version": upgrade.getCfgVersion,
-                "location": {"./extruders"}
-            },
-        }
-    }
+    return _cura_native_core.plugin_entry_version_upgrade_22_to_24_metadata()
 
 def register(app: "Application"):
-    return { "version_upgrade": upgrade }
+    return _cura_native_core.plugin_entry_register_version_upgrade_22_to_24(app)

@@ -316,9 +316,38 @@ int run_network_discovery_start(NetworkDiscoveryState* state, PyObject* local_st
     return exit_result;
 }
 
+PyObject* import_module_with_fallback(const char* module_name)
+{
+    const char repo_prefix[] = "plugins.";
+    bool is_repo_plugin_module = true;
+    for (int prefix_index = 0; repo_prefix[prefix_index] != '\0'; ++prefix_index)
+    {
+        if (module_name[prefix_index] != repo_prefix[prefix_index])
+        {
+            is_repo_plugin_module = false;
+            break;
+        }
+    }
+    if (is_repo_plugin_module)
+    {
+        PyObject* module = PyImport_ImportModule(module_name + 8);
+        if (module != nullptr)
+        {
+            return module;
+        }
+        if (!PyErr_ExceptionMatches(PyExc_ImportError))
+        {
+            return nullptr;
+        }
+        PyErr_Clear();
+    }
+
+    return PyImport_ImportModule(module_name);
+}
+
 PyObject* import_attr(const char* module_name, const char* attr_name)
 {
-    PyObject* module = PyImport_ImportModule(module_name);
+    PyObject* module = import_module_with_fallback(module_name);
     if (module == nullptr)
     {
         return nullptr;
@@ -326,6 +355,35 @@ PyObject* import_attr(const char* module_name, const char* attr_name)
     PyObject* attribute = PyObject_GetAttrString(module, attr_name);
     Py_DECREF(module);
     return attribute;
+}
+
+PyObject* import_attr_with_fallback(const char* primary_module_name, const char* fallback_module_name, const char* attr_name)
+{
+    PyObject* attribute = import_attr(primary_module_name, attr_name);
+    if (attribute != nullptr)
+    {
+        return attribute;
+    }
+    if (!PyErr_ExceptionMatches(PyExc_ImportError))
+    {
+        return nullptr;
+    }
+    PyErr_Clear();
+
+    return import_attr(fallback_module_name, attr_name);
+}
+
+PyObject* import_bundled_plugin_attr(const char* plugin_id, const char* attr_name)
+{
+    const std::string repo_module_name = std::string("plugins.") + plugin_id;
+    return import_attr_with_fallback(plugin_id, repo_module_name.c_str(), attr_name);
+}
+
+PyObject* import_bundled_plugin_attr(const char* plugin_id, const char* submodule_path, const char* attr_name)
+{
+    const std::string module_name = std::string(plugin_id) + "." + submodule_path;
+    const std::string repo_module_name = std::string("plugins.") + module_name;
+    return import_attr_with_fallback(module_name.c_str(), repo_module_name.c_str(), attr_name);
 }
 
 int call_logger_log(const char* level, const char* message)

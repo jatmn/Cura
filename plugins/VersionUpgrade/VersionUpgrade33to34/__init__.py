@@ -3,6 +3,7 @@
 
 from typing import Any, Dict, TYPE_CHECKING
 
+from cura.Native import _cura_native_core
 from . import VersionUpgrade33to34
 
 if TYPE_CHECKING:
@@ -11,34 +12,8 @@ if TYPE_CHECKING:
 upgrade = VersionUpgrade33to34.VersionUpgrade33to34()
 
 def getMetaData() -> Dict[str, Any]:
-    return {
-        "version_upgrade": {
-            # From                           To                              Upgrade function
-            ("definition_changes", 3000004): ("definition_changes", 4000004, upgrade.upgradeInstanceContainer),
-            ("quality_changes", 3000004):    ("quality_changes", 4000004,    upgrade.upgradeInstanceContainer),
-            ("quality", 3000004):            ("quality", 4000004,            upgrade.upgradeInstanceContainer),
-            ("user", 3000004):               ("user", 4000004,               upgrade.upgradeInstanceContainer),
-        },
-        "sources": {
-            "definition_changes": {
-                "get_version": upgrade.getCfgVersion,
-                "location": {"./definition_changes"}
-            },
-            "quality_changes": {
-                "get_version": upgrade.getCfgVersion,
-                "location": {"./quality_changes"}
-            },
-            "quality": {
-                "get_version": upgrade.getCfgVersion,
-                "location": {"./quality"}
-            },
-            "user": {
-                "get_version": upgrade.getCfgVersion,
-                "location": {"./user"}
-            }
-        }
-    }
+    return _cura_native_core.plugin_entry_version_upgrade_33_to_34_metadata()
 
 
 def register(app: "Application") -> Dict[str, Any]:
-    return { "version_upgrade": upgrade }
+    return _cura_native_core.plugin_entry_register_version_upgrade_33_to_34(app)

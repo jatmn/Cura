@@ -38,7 +38,11 @@ NATIVE_PLUGIN_API = {
     "status": "native_primary",
     "required_for_python_plugins": False,
     "legacy_python_plugins_supported": True,
-    "registration_surface": "native API is primary for new plugin surfaces; existing Python register(app) remains supported for legacy plugins"
+    "new_surface_registration": "native_only",
+    "new_surface_python_translation": "marketplace_translation",
+    "legacy_python_surface_scope": ("marketplace_translation", "third_party_plugin_translation"),
+    "descriptor_loader": "cura.Native._cura_native_core.plugin_api_descriptor",
+    "registration_surface": "native API is primary for new plugin surfaces; Python translation remains Marketplace-only for new surfaces; existing Python register(app) remains supported for legacy plugins"
 }
 
 _deprecated_api_calls: Dict[str, int] = {}

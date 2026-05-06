@@ -15,51 +15,14 @@ except ImportError:
 
 from . import ThreeMFWorkspaceWriter
 from UM.i18n import i18nCatalog
+from cura.Native import _cura_native_core
 
 i18n_catalog = i18nCatalog("cura")
 
 
 def getMetaData():
-    workspace_extension = "3mf"
-
-    metaData = {}
-
-    if threemf_writer_was_imported:
-        metaData["mesh_writer"] = {
-            "output": [
-                {
-                    "extension": workspace_extension,
-                    "description": i18n_catalog.i18nc("@item:inlistbox", "3MF file"),
-                    "mime_type": "application/vnd.ms-package.3dmanufacturing-3dmodel+xml",
-                    "mode": ThreeMFWriter.ThreeMFWriter.OutputMode.BinaryMode
-                }
-            ]
-        }
-        metaData["workspace_writer"] = {
-            "output": [
-                {
-                    "extension": workspace_extension,
-                    "description": i18n_catalog.i18nc("@item:inlistbox", "Cura Project 3MF file"),
-                    "mime_type": "application/vnd.ms-package.3dmanufacturing-3dmodel+xml",
-                    "mode": ThreeMFWorkspaceWriter.ThreeMFWorkspaceWriter.OutputMode.BinaryMode
-                },
-                {
-                    "extension": workspace_extension,
-                    "description": i18n_catalog.i18nc("@item:inlistbox", "Universal Cura Project"),
-                    "mime_type": "application/x-ucp",
-                    "mode": ThreeMFWorkspaceWriter.ThreeMFWorkspaceWriter.OutputMode.BinaryMode
-                }
-            ]
-        }
-
-    return metaData
+    return _cura_native_core.plugin_entry_3mf_writer_metadata()
 
 
 def register(app):
-    if "3MFWriter.ThreeMFWriter" in sys.modules:
-        qmlRegisterType(SettingsExportGroup, "ThreeMFWriter", 1, 0, "SettingsExportGroup")
-
-        return {"mesh_writer": ThreeMFWriter.ThreeMFWriter(), 
-                "workspace_writer": ThreeMFWorkspaceWriter.ThreeMFWorkspaceWriter()}
-    else:
-        return {}
+    return _cura_native_core.plugin_entry_register_3mf_writer(app)

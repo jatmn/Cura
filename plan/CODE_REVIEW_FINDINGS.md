@@ -494,3 +494,187 @@
   - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -q`.
   - Result: `253 passed`.
 - Final review status: no required findings remain for this batch.
+
+## 2026-05-05 Review 39
+
+- Scope reviewed: bundled plugin entry reduction for `plugins/CuraDrive/__init__.py`, `plugins/FirmwareUpdateChecker/__init__.py`, and `plugins/SentryLogger/__init__.py`, plus the new native register-helper coverage.
+- Required finding 1:
+  - File: `tools/native_core/cura_native_core/cura_native_core_methods.inc`
+  - Issue: the first validation pass rebuilt only the `cp314` runtime artifact successfully while the focused Conan test run was still importing `cura/Native/_cura_native_core.cp312-win_amd64.pyd`. That left the new entry helpers unavailable in the actual test runtime, so the first focused review run failed with `AttributeError` on `plugin_entry_register_cura_drive`, `plugin_entry_register_firmware_update_checker`, and `plugin_entry_register_sentry_logger`.
+  - Resolution: retried the matching `build\native-core` build after the transient file lock cleared, which refreshed `cura/Native/_cura_native_core.cp312-win_amd64.pyd` with the new helper exports before rerunning the focused and full plugin-entry regressions.
+- Validation after fix:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -k "cura_drive or firmware_update_checker or sentry_logger or extension_and_logger_entry_modules" -q`.
+  - Result: `3 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -q`.
+  - Result: `271 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-05 Review 40
+
+- Scope reviewed: bundled plugin entry reduction for `plugins/Marketplace/__init__.py`, `plugins/RemovableDriveOutputDevice/__init__.py`, and `plugins/3DConnexion/__init__.py`, plus the new native metadata/register helper coverage.
+- Required finding 1:
+  - File: `tests/TestPluginCompatibilityMatrix.py`
+  - Issue: `test_marketplace_cloud_registration_keeps_extension_list()` still patched `plugins.Marketplace.SyncOrchestrator` and `plugins.Marketplace.Marketplace` directly, but the port removed those eager imports from the Python shim. The review slice therefore failed on the test harness instead of validating the new native entry boundary.
+  - Resolution: rewired the Marketplace compatibility test to patch `_cura_native_core.plugin_entry_register_marketplace`, which matches the new public shim contract.
+- Required finding 2:
+  - File: `plan/CODE_REVIEW_FINDINGS.md`
+  - Issue: the first focused validation command for this batch was launched in parallel with the native rebuilds, so pytest could race against a stale `_cura_native_core` artifact and report missing helper attributes before the build finished.
+  - Resolution: reran the review loop in the correct order: rebuild first, then execute the focused and broad regression commands against the refreshed runtime module.
+- Validation after fix:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -k "marketplace or removable_drive or 3dconnexion or marketplace_removable_drive_and_3dconnexion" -q`.
+  - Result: `5 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -q`.
+  - Result: `274 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-05 Review 41
+
+- Scope reviewed: bundled plugin entry reduction for `plugins/DigitalLibrary/__init__.py`, `plugins/SimulationView/__init__.py`, and `plugins/3MFWriter/__init__.py`, plus the new native metadata/register helper coverage.
+- Required finding 1:
+  - File: `tools/native_core/cura_native_core/cura_native_core_network_devices.inc`
+  - Issue: the first `plugin_entry_register_3mf_writer()` implementation built the `qmlRegisterType(...)` argument tuple with the wrong `Py_BuildValue` format string, so the QML registration call would have received malformed arguments at runtime.
+  - Resolution: corrected the tuple builder to pass the five expected arguments as `(SettingsExportGroup, "ThreeMFWriter", 1, 0, "SettingsExportGroup")`.
+- Required finding 2:
+  - File: `plan/CODE_REVIEW_FINDINGS.md`
+  - Issue: the first focused validation pass for this batch was again launched in parallel with the native rebuild, which allowed pytest to observe a stale `_cura_native_core` artifact and report missing helper attributes before the build finished.
+  - Resolution: verified the rebuilt runtime exports directly from `build\generators\cura_venv\Scripts\python.exe`, then reran the focused and full regressions only after the rebuild completed.
+- Validation after fix:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -k "digital_library or simulation_view or 3mf_writer or digital_library_simulation_view_and_3mf_writer" -q`.
+  - Result: `3 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -q`.
+  - Result: `277 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-05 Review 42
+
+- Scope reviewed: bundled plugin entry reduction for `plugins/VersionUpgrade/VersionUpgrade21to22/__init__.py`, plus the new native metadata/register helper coverage.
+- Required finding 1:
+  - File: `plan/CODE_REVIEW_FINDINGS.md`
+  - Issue: the first focused validation command for this final task was again launched before confirming the refreshed native runtime was the one pytest would import, which let the review slice report missing version-upgrade helpers even though the rebuilt `cp312` module already exported them.
+  - Resolution: verified the helper exports directly from `build\generators\cura_venv\Scripts\python.exe`, then reran the focused and full regressions sequentially against the refreshed module.
+- Validation after fix:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -k "version_upgrade_21_to_22" -q`.
+  - Result: `3 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py tests/TestPluginCompatibilityMatrix.py -q`.
+  - Result: `280 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-05 Review 43
+
+- Scope reviewed: Phase 5 native plugin API contract tightening for `cura/PluginCompatibility.py`, `_cura_native_core.plugin_api_descriptor()`, Marketplace-only bridge/wrapper policy enforcement, and the checklist/test evidence updates for the three newly completed plugin-API tasks.
+- Required finding 1:
+  - File: `tests/TestPluginCompatibilityMatrix.py`
+  - Issue: the first pass over-focused the policy matrix on Marketplace-only translation and deleted the broader bundled-plugin metadata/register coverage that earlier completed checklist rows still cite as evidence. That would have left multiple already-checked plugin-family tasks with stale or missing proof even though their implementation tests still existed elsewhere.
+  - Resolution: restored the broader plugin-family metadata/register compatibility assertions in `tests/TestPluginCompatibilityMatrix.py`, then layered the new Marketplace-only translation policy checks on top so the matrix still proves the historical plugin-family rows while also covering the new de-Python contract.
+- Required finding 2:
+  - File: `plan/checklists.md`
+  - Issue: after tightening `_cura_native_core.bridge_event()` and `_cura_native_core.wrap_native_handle()` to Marketplace-only public translation surfaces, the existing checked checklist evidence still described those APIs as allowing Marketplace-or-third-party translation. That wording no longer matched the shipped contract.
+  - Resolution: updated the checked evidence lines so they describe the Marketplace-only bridge/wrapper contract and the revised Marketplace-only translation proof in `tests/TestPluginCompatibilityMatrix.py`.
+- Validation after fix:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`.
+  - Verified the active Conan test runtime imports `cura/Native/_cura_native_core.cp312-win_amd64.pyd` and that `plugin_api_descriptor()` reports the new Marketplace-only translation policy.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativePluginAPI.py tests/TestPluginCompatibilityMatrix.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -q`.
+  - Result: `280 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-05 Review 44
+
+- Scope reviewed: bundled version-upgrade entry reduction for `plugins/VersionUpgrade/VersionUpgrade22to24/__init__.py`, `plugins/VersionUpgrade/VersionUpgrade25to26/__init__.py`, and `plugins/VersionUpgrade/VersionUpgrade26to27/__init__.py`, plus the new native metadata/register helper coverage.
+- Initial static review findings: none before rebuild/validation.
+- Required findings: none.
+- Validation:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`.
+  - Verified the active Conan test runtime imports `cura/Native/_cura_native_core.cp312-win_amd64.pyd` and exposes the new `22to24`, `25to26`, and `26to27` version-upgrade helper exports.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -k "version_upgrade_21_to_22 or version_upgrade_22_to_27" -q`.
+  - Result: `4 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -q`.
+  - Result: `262 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-05 Review 45
+
+- Scope reviewed: bundled version-upgrade entry reduction for `plugins/VersionUpgrade/VersionUpgrade27to30/__init__.py`, `plugins/VersionUpgrade/VersionUpgrade30to31/__init__.py`, and `plugins/VersionUpgrade/VersionUpgrade32to33/__init__.py`, plus the new native metadata/register helper coverage.
+- Initial static review findings: none before rebuild/validation.
+- Required findings: none.
+- Validation:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`.
+  - Verified the active Conan test runtime imports `cura/Native/_cura_native_core.cp312-win_amd64.pyd` and exposes the new `27to30`, `30to31`, and `32to33` version-upgrade helper exports.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -k "version_upgrade_27_to_33" -q`.
+  - Result: `2 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -q`.
+  - Result: `264 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-05 Review 46
+
+- Scope reviewed: bundled version-upgrade entry reduction for `plugins/VersionUpgrade/VersionUpgrade33to34/__init__.py`, `plugins/VersionUpgrade/VersionUpgrade34to35/__init__.py`, and `plugins/VersionUpgrade/VersionUpgrade35to40/__init__.py`, plus the new native metadata/register helper coverage.
+- Initial static review findings: none before rebuild/validation.
+- Required findings: none.
+- Validation:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`.
+  - Verified the active Conan test runtime imports `cura/Native/_cura_native_core.cp312-win_amd64.pyd` and exposes the new `33to34`, `34to35`, and `35to40` version-upgrade helper exports.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -k "version_upgrade_33_to_40" -q`.
+  - Result: `2 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -q`.
+  - Result: `266 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-05 Review 47
+
+- Scope reviewed: bundled version-upgrade entry reduction for `plugins/VersionUpgrade/VersionUpgrade40to41/__init__.py`, `plugins/VersionUpgrade/VersionUpgrade41to42/__init__.py`, and `plugins/VersionUpgrade/VersionUpgrade42to43/__init__.py`, plus the new native metadata/register helper coverage.
+- Initial static review findings: none before rebuild/validation.
+- Required findings: none.
+- Validation:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`.
+  - Verified the active Conan test runtime imports `cura/Native/_cura_native_core.cp312-win_amd64.pyd` and exposes the new `40to41`, `41to42`, and `42to43` version-upgrade helper exports.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -k "version_upgrade_40_to_43" -q`.
+  - Result: `2 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -q`.
+  - Result: `268 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-05 Review 48
+
+- Scope reviewed: bundled version-upgrade entry reduction for `plugins/VersionUpgrade/VersionUpgrade43to44/__init__.py`, `plugins/VersionUpgrade/VersionUpgrade44to45/__init__.py`, and `plugins/VersionUpgrade/VersionUpgrade45to46/__init__.py`, plus the new native metadata/register helper coverage.
+- Initial static review findings: none before rebuild/validation.
+
+## 2026-05-05 Review 49
+
+- Scope reviewed: bundled version-upgrade entry reduction for `plugins/VersionUpgrade/VersionUpgrade460to462/__init__.py`, `plugins/VersionUpgrade/VersionUpgrade462to47/__init__.py`, and `plugins/VersionUpgrade/VersionUpgrade47to48/__init__.py`, plus the new native metadata/register helper coverage.
+- Initial static review findings: none before rebuild/validation.
+- Required findings: none.
+- Validation:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`.
+  - Verified the active Conan test runtime imports `cura/Native/_cura_native_core.cp312-win_amd64.pyd` and exposes the new `460to462`, `462to47`, and `47to48` version-upgrade helper exports.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -k "version_upgrade_460_to_48" -q`.
+  - Result: `2 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -q`.
+  - Result: `272 passed`.
+- Final review status: no required findings remain for this batch.
+- Required findings: none.
+- Validation:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`.
+  - Verified the active Conan test runtime imports `cura/Native/_cura_native_core.cp312-win_amd64.pyd` and exposes the new `43to44`, `44to45`, and `45to46` version-upgrade helper exports.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -k "version_upgrade_43_to_46" -q`.
+  - Result: `2 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -q`.
+  - Result: `270 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-05 Review 50
+
+- Scope reviewed: Marketplace-only native plugin API helper enforcement for `_cura_native_core.bridge_event()` and `_cura_native_core.wrap_native_handle()`, plus the plugin-API checklist evidence.
+- Required finding 1:
+  - File: `tools/native_core/cura_native_core/cura_native_core_data_utils.inc`
+  - Issue: the renamed Marketplace helper predicates still accepted `third_party.*` event names and `third_party_*` wrapper kinds, so the shipped native helper surface did not actually enforce the Marketplace-only contract recorded in `NATIVE_PLUGIN_API` and `_cura_native_core.plugin_api_descriptor()`.
+  - Resolution: restricted the helper predicates to Marketplace prefixes only, updated the native error text, and rewrote the runtime tests to reject third-party helper calls while preserving the separate legacy-plugin classification metadata.
+- Validation after fix:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`.
+  - Verified the active Conan test runtime imports `cura/Native/_cura_native_core.cp312-win_amd64.pyd`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativePluginAPI.py tests/TestPluginCompatibilityMatrix.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -q`.
+  - Result: `292 passed`.
+- Final review status: no required findings remain for this batch.
