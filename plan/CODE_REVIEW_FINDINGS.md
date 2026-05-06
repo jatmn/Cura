@@ -678,3 +678,56 @@
   - Ran `python scripts/run_pytest_from_conan.py tests/TestNativePluginAPI.py tests/TestPluginCompatibilityMatrix.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -q`.
   - Result: `292 passed`.
 - Final review status: no required findings remain for this batch.
+
+## 2026-05-05 Review 51
+
+- Scope reviewed: bundled version-upgrade entry reduction for `plugins/VersionUpgrade/VersionUpgrade48to49/__init__.py`, `plugins/VersionUpgrade/VersionUpgrade49to410/__init__.py`, and `plugins/VersionUpgrade/VersionUpgrade411to412/__init__.py`, plus the new native metadata/register helper coverage.
+- Initial static review findings: none before rebuild/validation.
+- Required findings: none.
+- Validation:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`.
+  - Verified the active Conan test runtime imports `cura/Native/_cura_native_core.cp312-win_amd64.pyd` and exposes the new `48to49`, `49to410`, and `411to412` version-upgrade helper exports.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -k "version_upgrade_48_to_412" -q`.
+  - Result: `2 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -q`.
+  - Result: `276 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-05 Review 52
+
+- Scope reviewed: bundled version-upgrade entry reduction for `plugins/VersionUpgrade/VersionUpgrade413to50/__init__.py`, `plugins/VersionUpgrade/VersionUpgrade52to53/__init__.py`, and `plugins/VersionUpgrade/VersionUpgrade53to54/__init__.py`, plus the new native metadata/register helper coverage.
+- Initial static review findings: none before rebuild/validation.
+- Required findings: none.
+- Validation:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -k "version_upgrade_413_to_54" -q`.
+  - Result: `2 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -q`.
+  - Result: `278 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-05 Review 53
+
+- Scope reviewed: bundled version-upgrade entry reduction for `plugins/VersionUpgrade/VersionUpgrade54to55/__init__.py`, `plugins/VersionUpgrade/VersionUpgrade56to57/__init__.py`, and `plugins/VersionUpgrade/VersionUpgrade58to59/__init__.py`, plus the new native metadata/register helper coverage.
+- Initial static review findings: none before rebuild/validation.
+- Required findings: none.
+- Validation:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -k "version_upgrade_54_to_59" -q`.
+  - Result: `2 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -q`.
+  - Result: `280 passed`.
+- Final review status: no required findings remain for this batch.
+
+## 2026-05-05 Review 54
+
+- Scope reviewed: bundled version-upgrade entry reduction for `plugins/VersionUpgrade/VersionUpgrade59to510/__init__.py`, `plugins/VersionUpgrade/VersionUpgrade511to512/__init__.py`, and `plugins/VersionUpgrade/VersionUpgrade512to513/__init__.py`, plus the new native metadata/register helper coverage.
+- Initial static review findings: none before rebuild/validation.
+- Required findings: none.
+- Validation:
+  - Rebuilt both native-core targets with `cmake --build build\native-core --config Release` and `cmake --build build\native-core-py314 --config Release`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -k "version_upgrade_59_to_513" -q`.
+  - Result: `2 passed`.
+  - Ran `python scripts/run_pytest_from_conan.py tests/TestNativeBoundaryContracts.py tests/TestCuraNativeCoreImplementation.py -q`.
+  - Result: `282 passed`.
+- Final review status: no required findings remain for this batch.

@@ -92,6 +92,18 @@ VersionUpgrade45to46PluginModule = importlib.import_module("plugins.VersionUpgra
 VersionUpgrade460to462PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade460to462")
 VersionUpgrade462to47PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade462to47")
 VersionUpgrade47to48PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade47to48")
+VersionUpgrade48to49PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade48to49")
+VersionUpgrade49to410PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade49to410")
+VersionUpgrade411to412PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade411to412")
+VersionUpgrade413to50PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade413to50")
+VersionUpgrade52to53PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade52to53")
+VersionUpgrade53to54PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade53to54")
+VersionUpgrade54to55PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade54to55")
+VersionUpgrade56to57PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade56to57")
+VersionUpgrade58to59PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade58to59")
+VersionUpgrade59to510PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade59to510")
+VersionUpgrade511to512PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade511to512")
+VersionUpgrade512to513PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade512to513")
 
 
 class _FakeArcusMessage:
@@ -1482,6 +1494,110 @@ def test_version_upgrade_460_to_48_entry_modules_route_through_native_helpers():
     register_462_to_47.assert_called_once_with(app)
     metadata_47_to_48.assert_called_once_with()
     register_47_to_48.assert_called_once_with(app)
+
+
+def test_version_upgrade_48_to_412_entry_modules_route_through_native_helpers():
+    app = object()
+
+    with ExitStack() as stack:
+        metadata_48_to_49 = stack.enter_context(patch.object(VersionUpgrade48to49PluginModule._cura_native_core, "plugin_entry_version_upgrade_48_to_49_metadata", return_value = {"version_upgrade": {"preferences": "preferences"}, "sources": {"preferences": {"location": {"."}}}}))
+        register_48_to_49 = stack.enter_context(patch.object(VersionUpgrade48to49PluginModule._cura_native_core, "plugin_entry_register_version_upgrade_48_to_49", return_value = {"version_upgrade": object()}))
+        metadata_49_to_410 = stack.enter_context(patch.object(VersionUpgrade49to410PluginModule._cura_native_core, "plugin_entry_version_upgrade_49_to_410_metadata", return_value = {"version_upgrade": {"machine_stack": "machine_stack"}, "sources": {"machine_stack": {"location": {"./machine_instances"}}}}))
+        register_49_to_410 = stack.enter_context(patch.object(VersionUpgrade49to410PluginModule._cura_native_core, "plugin_entry_register_version_upgrade_49_to_410", return_value = {"version_upgrade": object()}))
+        metadata_411_to_412 = stack.enter_context(patch.object(VersionUpgrade411to412PluginModule._cura_native_core, "plugin_entry_version_upgrade_411_to_412_metadata", return_value = {"version_upgrade": {"quality_changes": "quality_changes"}, "sources": {"quality_changes": {"location": {"./quality_changes"}}}}))
+        register_411_to_412 = stack.enter_context(patch.object(VersionUpgrade411to412PluginModule._cura_native_core, "plugin_entry_register_version_upgrade_411_to_412", return_value = {"version_upgrade": object()}))
+
+        assert VersionUpgrade48to49PluginModule.getMetaData() == {"version_upgrade": {"preferences": "preferences"}, "sources": {"preferences": {"location": {"."}}}}
+        assert VersionUpgrade48to49PluginModule.register(app) == {"version_upgrade": ANY}
+        assert VersionUpgrade49to410PluginModule.getMetaData() == {"version_upgrade": {"machine_stack": "machine_stack"}, "sources": {"machine_stack": {"location": {"./machine_instances"}}}}
+        assert VersionUpgrade49to410PluginModule.register(app) == {"version_upgrade": ANY}
+        assert VersionUpgrade411to412PluginModule.getMetaData() == {"version_upgrade": {"quality_changes": "quality_changes"}, "sources": {"quality_changes": {"location": {"./quality_changes"}}}}
+        assert VersionUpgrade411to412PluginModule.register(app) == {"version_upgrade": ANY}
+
+    metadata_48_to_49.assert_called_once_with()
+    register_48_to_49.assert_called_once_with(app)
+    metadata_49_to_410.assert_called_once_with()
+    register_49_to_410.assert_called_once_with(app)
+    metadata_411_to_412.assert_called_once_with()
+    register_411_to_412.assert_called_once_with(app)
+
+
+def test_version_upgrade_413_to_54_entry_modules_route_through_native_helpers():
+    app = object()
+
+    with ExitStack() as stack:
+        metadata_413_to_50 = stack.enter_context(patch.object(VersionUpgrade413to50PluginModule._cura_native_core, "plugin_entry_version_upgrade_413_to_50_metadata", return_value = {"version_upgrade": {"preferences": "preferences"}, "sources": {"preferences": {"location": {"."}}}}))
+        register_413_to_50 = stack.enter_context(patch.object(VersionUpgrade413to50PluginModule._cura_native_core, "plugin_entry_register_version_upgrade_413_to_50", return_value = {"version_upgrade": object()}))
+        metadata_52_to_53 = stack.enter_context(patch.object(VersionUpgrade52to53PluginModule._cura_native_core, "plugin_entry_version_upgrade_52_to_53_metadata", return_value = {"version_upgrade": {"intent": "intent"}, "sources": {"machine_stack": {"location": {"./machine_instances"}}}}))
+        register_52_to_53 = stack.enter_context(patch.object(VersionUpgrade52to53PluginModule._cura_native_core, "plugin_entry_register_version_upgrade_52_to_53", return_value = {"version_upgrade": object()}))
+        metadata_53_to_54 = stack.enter_context(patch.object(VersionUpgrade53to54PluginModule._cura_native_core, "plugin_entry_version_upgrade_53_to_54_metadata", return_value = {"version_upgrade": {"intent": "intent"}, "sources": {"quality": {"location": {"./quality"}}}}))
+        register_53_to_54 = stack.enter_context(patch.object(VersionUpgrade53to54PluginModule._cura_native_core, "plugin_entry_register_version_upgrade_53_to_54", return_value = {"version_upgrade": object()}))
+
+        assert VersionUpgrade413to50PluginModule.getMetaData() == {"version_upgrade": {"preferences": "preferences"}, "sources": {"preferences": {"location": {"."}}}}
+        assert VersionUpgrade413to50PluginModule.register(app) == {"version_upgrade": ANY}
+        assert VersionUpgrade52to53PluginModule.getMetaData() == {"version_upgrade": {"intent": "intent"}, "sources": {"machine_stack": {"location": {"./machine_instances"}}}}
+        assert VersionUpgrade52to53PluginModule.register(app) == {"version_upgrade": ANY}
+        assert VersionUpgrade53to54PluginModule.getMetaData() == {"version_upgrade": {"intent": "intent"}, "sources": {"quality": {"location": {"./quality"}}}}
+        assert VersionUpgrade53to54PluginModule.register(app) == {"version_upgrade": ANY}
+
+    metadata_413_to_50.assert_called_once_with()
+    register_413_to_50.assert_called_once_with(app)
+    metadata_52_to_53.assert_called_once_with()
+    register_52_to_53.assert_called_once_with(app)
+    metadata_53_to_54.assert_called_once_with()
+    register_53_to_54.assert_called_once_with(app)
+
+
+def test_version_upgrade_54_to_59_entry_modules_route_through_native_helpers():
+    app = object()
+
+    with ExitStack() as stack:
+        metadata_54_to_55 = stack.enter_context(patch.object(VersionUpgrade54to55PluginModule._cura_native_core, "plugin_entry_version_upgrade_54_to_55_metadata", return_value = {"version_upgrade": {"machine_stack": "machine_stack"}, "sources": {"machine_stack": {"location": {"./machine_instances"}}}}))
+        register_54_to_55 = stack.enter_context(patch.object(VersionUpgrade54to55PluginModule._cura_native_core, "plugin_entry_register_version_upgrade_54_to_55", return_value = {"version_upgrade": object()}))
+        metadata_56_to_57 = stack.enter_context(patch.object(VersionUpgrade56to57PluginModule._cura_native_core, "plugin_entry_version_upgrade_56_to_57_metadata", return_value = {"version_upgrade": {"intent": "intent"}, "sources": {"preferences": {"location": {"."}}}}))
+        register_56_to_57 = stack.enter_context(patch.object(VersionUpgrade56to57PluginModule._cura_native_core, "plugin_entry_register_version_upgrade_56_to_57", return_value = {"version_upgrade": object()}))
+        metadata_58_to_59 = stack.enter_context(patch.object(VersionUpgrade58to59PluginModule._cura_native_core, "plugin_entry_version_upgrade_58_to_59_metadata", return_value = {"version_upgrade": {"intent": "intent"}, "sources": {"quality": {"location": {"./quality"}}}}))
+        register_58_to_59 = stack.enter_context(patch.object(VersionUpgrade58to59PluginModule._cura_native_core, "plugin_entry_register_version_upgrade_58_to_59", return_value = {"version_upgrade": object()}))
+
+        assert VersionUpgrade54to55PluginModule.getMetaData() == {"version_upgrade": {"machine_stack": "machine_stack"}, "sources": {"machine_stack": {"location": {"./machine_instances"}}}}
+        assert VersionUpgrade54to55PluginModule.register(app) == {"version_upgrade": ANY}
+        assert VersionUpgrade56to57PluginModule.getMetaData() == {"version_upgrade": {"intent": "intent"}, "sources": {"preferences": {"location": {"."}}}}
+        assert VersionUpgrade56to57PluginModule.register(app) == {"version_upgrade": ANY}
+        assert VersionUpgrade58to59PluginModule.getMetaData() == {"version_upgrade": {"intent": "intent"}, "sources": {"quality": {"location": {"./quality"}}}}
+        assert VersionUpgrade58to59PluginModule.register(app) == {"version_upgrade": ANY}
+
+    metadata_54_to_55.assert_called_once_with()
+    register_54_to_55.assert_called_once_with(app)
+    metadata_56_to_57.assert_called_once_with()
+    register_56_to_57.assert_called_once_with(app)
+    metadata_58_to_59.assert_called_once_with()
+    register_58_to_59.assert_called_once_with(app)
+
+
+def test_version_upgrade_59_to_513_entry_modules_route_through_native_helpers():
+    app = object()
+
+    with ExitStack() as stack:
+        metadata_59_to_510 = stack.enter_context(patch.object(VersionUpgrade59to510PluginModule._cura_native_core, "plugin_entry_version_upgrade_59_to_510_metadata", return_value = {"version_upgrade": {"intent": "intent"}, "sources": {"preferences": {"location": {"."}}}}))
+        register_59_to_510 = stack.enter_context(patch.object(VersionUpgrade59to510PluginModule._cura_native_core, "plugin_entry_register_version_upgrade_59_to_510", return_value = {"version_upgrade": object()}))
+        metadata_511_to_512 = stack.enter_context(patch.object(VersionUpgrade511to512PluginModule._cura_native_core, "plugin_entry_version_upgrade_511_to_512_metadata", return_value = {"version_upgrade": {"intent": "intent"}, "sources": {"quality": {"location": {"./quality"}}}}))
+        register_511_to_512 = stack.enter_context(patch.object(VersionUpgrade511to512PluginModule._cura_native_core, "plugin_entry_register_version_upgrade_511_to_512", return_value = {"version_upgrade": object()}))
+        metadata_512_to_513 = stack.enter_context(patch.object(VersionUpgrade512to513PluginModule._cura_native_core, "plugin_entry_version_upgrade_512_to_513_metadata", return_value = {"version_upgrade": {"intent": "intent"}, "sources": {"machine_stack": {"location": {"./machine_instances"}}}}))
+        register_512_to_513 = stack.enter_context(patch.object(VersionUpgrade512to513PluginModule._cura_native_core, "plugin_entry_register_version_upgrade_512_to_513", return_value = {"version_upgrade": object()}))
+
+        assert VersionUpgrade59to510PluginModule.getMetaData() == {"version_upgrade": {"intent": "intent"}, "sources": {"preferences": {"location": {"."}}}}
+        assert VersionUpgrade59to510PluginModule.register(app) == {"version_upgrade": ANY}
+        assert VersionUpgrade511to512PluginModule.getMetaData() == {"version_upgrade": {"intent": "intent"}, "sources": {"quality": {"location": {"./quality"}}}}
+        assert VersionUpgrade511to512PluginModule.register(app) == {"version_upgrade": ANY}
+        assert VersionUpgrade512to513PluginModule.getMetaData() == {"version_upgrade": {"intent": "intent"}, "sources": {"machine_stack": {"location": {"./machine_instances"}}}}
+        assert VersionUpgrade512to513PluginModule.register(app) == {"version_upgrade": ANY}
+
+    metadata_59_to_510.assert_called_once_with()
+    register_59_to_510.assert_called_once_with(app)
+    metadata_511_to_512.assert_called_once_with()
+    register_511_to_512.assert_called_once_with(app)
+    metadata_512_to_513.assert_called_once_with()
+    register_512_to_513.assert_called_once_with(app)
 
 
 def test_stage_view_and_post_processing_entry_modules_route_through_native_helpers():

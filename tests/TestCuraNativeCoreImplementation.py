@@ -83,6 +83,18 @@ VersionUpgrade45to46PluginModule = importlib.import_module("plugins.VersionUpgra
 VersionUpgrade460to462PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade460to462")
 VersionUpgrade462to47PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade462to47")
 VersionUpgrade47to48PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade47to48")
+VersionUpgrade48to49PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade48to49")
+VersionUpgrade49to410PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade49to410")
+VersionUpgrade411to412PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade411to412")
+VersionUpgrade413to50PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade413to50")
+VersionUpgrade52to53PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade52to53")
+VersionUpgrade53to54PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade53to54")
+VersionUpgrade54to55PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade54to55")
+VersionUpgrade56to57PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade56to57")
+VersionUpgrade58to59PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade58to59")
+VersionUpgrade59to510PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade59to510")
+VersionUpgrade511to512PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade511to512")
+VersionUpgrade512to513PluginModule = importlib.import_module("plugins.VersionUpgrade.VersionUpgrade512to513")
 
 
 def test_cura_native_core_module_is_built_and_loaded():
@@ -9492,6 +9504,224 @@ def test_native_version_upgrade_460_to_48_entry_helpers_match_python_contracts()
     assert metadata_47_to_48["sources"]["quality"]["location"] == {"./quality"}
     assert metadata_47_to_48["sources"]["user"]["location"] == {"./user"}
     assert _cura_native_core.plugin_entry_register_version_upgrade_47_to_48(app) == {"version_upgrade": VersionUpgrade47to48PluginModule.upgrade}
+
+
+def test_native_version_upgrade_48_to_412_entry_helpers_match_python_contracts():
+    app = object()
+
+    metadata_48_to_49 = _cura_native_core.plugin_entry_version_upgrade_48_to_49_metadata()
+    assert metadata_48_to_49["version_upgrade"][("preferences", 6000016)][0] == "preferences"
+    assert metadata_48_to_49["version_upgrade"][("machine_stack", 4000016)][0] == "machine_stack"
+    assert metadata_48_to_49["version_upgrade"][("extruder_train", 4000016)][0] == "extruder_train"
+    assert metadata_48_to_49["version_upgrade"][("setting_visibility", 1000000)][0] == "setting_visibility"
+    assert metadata_48_to_49["sources"]["preferences"]["location"] == {"."}
+    assert metadata_48_to_49["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_48_to_49["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_48_to_49["sources"]["setting_visibility"]["location"] == {"./setting_visibility"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_48_to_49(app) == {"version_upgrade": VersionUpgrade48to49PluginModule.upgrade}
+
+    metadata_49_to_410 = _cura_native_core.plugin_entry_version_upgrade_49_to_410_metadata()
+    assert metadata_49_to_410["version_upgrade"][("machine_stack", 5000016)][0] == "machine_stack"
+    assert metadata_49_to_410["version_upgrade"][("extruder_train", 5000016)][0] == "extruder_train"
+    assert metadata_49_to_410["version_upgrade"][("definition_changes", 4000016)][0] == "definition_changes"
+    assert metadata_49_to_410["version_upgrade"][("quality_changes", 4000016)][0] == "quality_changes"
+    assert metadata_49_to_410["version_upgrade"][("quality", 4000016)][0] == "quality"
+    assert metadata_49_to_410["version_upgrade"][("user", 4000016)][0] == "user"
+    assert metadata_49_to_410["version_upgrade"][("preferences", 7000016)][0] == "preferences"
+    assert metadata_49_to_410["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_49_to_410["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_49_to_410["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_49_to_410["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_49_to_410["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_49_to_410["sources"]["user"]["location"] == {"./user"}
+    assert "preferences" not in metadata_49_to_410["sources"]
+    assert _cura_native_core.plugin_entry_register_version_upgrade_49_to_410(app) == {"version_upgrade": VersionUpgrade49to410PluginModule.upgrade}
+
+    metadata_411_to_412 = _cura_native_core.plugin_entry_version_upgrade_411_to_412_metadata()
+    assert metadata_411_to_412["version_upgrade"][("machine_stack", 5000017)][0] == "machine_stack"
+    assert metadata_411_to_412["version_upgrade"][("extruder_train", 5000017)][0] == "extruder_train"
+    assert metadata_411_to_412["version_upgrade"][("definition_changes", 4000017)][0] == "definition_changes"
+    assert metadata_411_to_412["version_upgrade"][("quality_changes", 4000017)][0] == "quality_changes"
+    assert metadata_411_to_412["version_upgrade"][("quality", 4000017)][0] == "quality"
+    assert metadata_411_to_412["version_upgrade"][("user", 4000017)][0] == "user"
+    assert metadata_411_to_412["version_upgrade"][("preferences", 7000017)][0] == "preferences"
+    assert metadata_411_to_412["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_411_to_412["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_411_to_412["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_411_to_412["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_411_to_412["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_411_to_412["sources"]["user"]["location"] == {"./user"}
+    assert "preferences" not in metadata_411_to_412["sources"]
+    assert _cura_native_core.plugin_entry_register_version_upgrade_411_to_412(app) == {"version_upgrade": VersionUpgrade411to412PluginModule.upgrade}
+
+
+def test_native_version_upgrade_413_to_54_entry_helpers_match_python_contracts():
+    app = object()
+
+    metadata_413_to_50 = _cura_native_core.plugin_entry_version_upgrade_413_to_50_metadata()
+    assert metadata_413_to_50["version_upgrade"][("preferences", 7000019)][0] == "preferences"
+    assert metadata_413_to_50["version_upgrade"][("machine_stack", 5000019)][0] == "machine_stack"
+    assert metadata_413_to_50["version_upgrade"][("extruder_train", 5000019)][0] == "extruder_train"
+    assert metadata_413_to_50["version_upgrade"][("definition_changes", 4000019)][0] == "definition_changes"
+    assert metadata_413_to_50["version_upgrade"][("quality_changes", 4000019)][0] == "quality_changes"
+    assert metadata_413_to_50["version_upgrade"][("quality", 4000019)][0] == "quality"
+    assert metadata_413_to_50["version_upgrade"][("user", 4000019)][0] == "user"
+    assert metadata_413_to_50["sources"]["preferences"]["location"] == {"."}
+    assert metadata_413_to_50["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_413_to_50["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_413_to_50["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_413_to_50["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_413_to_50["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_413_to_50["sources"]["user"]["location"] == {"./user"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_413_to_50(app) == {"version_upgrade": VersionUpgrade413to50PluginModule.upgrade}
+
+    metadata_52_to_53 = _cura_native_core.plugin_entry_version_upgrade_52_to_53_metadata()
+    assert metadata_52_to_53["version_upgrade"][("preferences", 7000020)][0] == "preferences"
+    assert metadata_52_to_53["version_upgrade"][("machine_stack", 5000020)][0] == "machine_stack"
+    assert metadata_52_to_53["version_upgrade"][("extruder_train", 5000020)][0] == "extruder_train"
+    assert metadata_52_to_53["version_upgrade"][("definition_changes", 4000020)][0] == "definition_changes"
+    assert metadata_52_to_53["version_upgrade"][("quality_changes", 4000020)][0] == "quality_changes"
+    assert metadata_52_to_53["version_upgrade"][("quality", 4000020)][0] == "quality"
+    assert metadata_52_to_53["version_upgrade"][("user", 4000020)][0] == "user"
+    assert metadata_52_to_53["version_upgrade"][("intent", 4000020)][0] == "intent"
+    assert metadata_52_to_53["sources"]["preferences"]["location"] == {"."}
+    assert metadata_52_to_53["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_52_to_53["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_52_to_53["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_52_to_53["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_52_to_53["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_52_to_53["sources"]["user"]["location"] == {"./user"}
+    assert "intent" not in metadata_52_to_53["sources"]
+    assert _cura_native_core.plugin_entry_register_version_upgrade_52_to_53(app) == {"version_upgrade": VersionUpgrade52to53PluginModule.upgrade}
+
+    metadata_53_to_54 = _cura_native_core.plugin_entry_version_upgrade_53_to_54_metadata()
+    assert metadata_53_to_54["version_upgrade"][("preferences", 7000021)][0] == "preferences"
+    assert metadata_53_to_54["version_upgrade"][("machine_stack", 5000021)][0] == "machine_stack"
+    assert metadata_53_to_54["version_upgrade"][("extruder_train", 5000021)][0] == "extruder_train"
+    assert metadata_53_to_54["version_upgrade"][("definition_changes", 4000021)][0] == "definition_changes"
+    assert metadata_53_to_54["version_upgrade"][("quality_changes", 4000021)][0] == "quality_changes"
+    assert metadata_53_to_54["version_upgrade"][("quality", 4000021)][0] == "quality"
+    assert metadata_53_to_54["version_upgrade"][("user", 4000021)][0] == "user"
+    assert metadata_53_to_54["version_upgrade"][("intent", 4000021)][0] == "intent"
+    assert metadata_53_to_54["sources"]["preferences"]["location"] == {"."}
+    assert metadata_53_to_54["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_53_to_54["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_53_to_54["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_53_to_54["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_53_to_54["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_53_to_54["sources"]["user"]["location"] == {"./user"}
+    assert "intent" not in metadata_53_to_54["sources"]
+    assert _cura_native_core.plugin_entry_register_version_upgrade_53_to_54(app) == {"version_upgrade": VersionUpgrade53to54PluginModule.upgrade}
+
+
+def test_native_version_upgrade_54_to_59_entry_helpers_match_python_contracts():
+    app = object()
+
+    metadata_54_to_55 = _cura_native_core.plugin_entry_version_upgrade_54_to_55_metadata()
+    assert metadata_54_to_55["version_upgrade"][("machine_stack", 5000022)][0] == "machine_stack"
+    assert metadata_54_to_55["version_upgrade"][("extruder_train", 5000022)][0] == "extruder_train"
+    assert metadata_54_to_55["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_54_to_55["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert _cura_native_core.plugin_entry_register_version_upgrade_54_to_55(app) == {"version_upgrade": VersionUpgrade54to55PluginModule.upgrade}
+
+    metadata_56_to_57 = _cura_native_core.plugin_entry_version_upgrade_56_to_57_metadata()
+    assert metadata_56_to_57["version_upgrade"][("preferences", 7000022)][0] == "preferences"
+    assert metadata_56_to_57["version_upgrade"][("machine_stack", 6000022)][0] == "machine_stack"
+    assert metadata_56_to_57["version_upgrade"][("extruder_train", 6000022)][0] == "extruder_train"
+    assert metadata_56_to_57["version_upgrade"][("definition_changes", 4000022)][0] == "definition_changes"
+    assert metadata_56_to_57["version_upgrade"][("quality_changes", 4000022)][0] == "quality_changes"
+    assert metadata_56_to_57["version_upgrade"][("quality", 4000022)][0] == "quality"
+    assert metadata_56_to_57["version_upgrade"][("user", 4000022)][0] == "user"
+    assert metadata_56_to_57["version_upgrade"][("intent", 4000022)][0] == "intent"
+    assert metadata_56_to_57["sources"]["preferences"]["location"] == {"."}
+    assert metadata_56_to_57["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_56_to_57["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_56_to_57["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_56_to_57["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_56_to_57["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_56_to_57["sources"]["user"]["location"] == {"./user"}
+    assert "intent" not in metadata_56_to_57["sources"]
+    assert _cura_native_core.plugin_entry_register_version_upgrade_56_to_57(app) == {"version_upgrade": VersionUpgrade56to57PluginModule.upgrade}
+
+    metadata_58_to_59 = _cura_native_core.plugin_entry_version_upgrade_58_to_59_metadata()
+    assert metadata_58_to_59["version_upgrade"][("preferences", 7000023)][0] == "preferences"
+    assert metadata_58_to_59["version_upgrade"][("machine_stack", 6000023)][0] == "machine_stack"
+    assert metadata_58_to_59["version_upgrade"][("extruder_train", 6000023)][0] == "extruder_train"
+    assert metadata_58_to_59["version_upgrade"][("definition_changes", 4000023)][0] == "definition_changes"
+    assert metadata_58_to_59["version_upgrade"][("quality_changes", 4000023)][0] == "quality_changes"
+    assert metadata_58_to_59["version_upgrade"][("quality", 4000023)][0] == "quality"
+    assert metadata_58_to_59["version_upgrade"][("user", 4000023)][0] == "user"
+    assert metadata_58_to_59["version_upgrade"][("intent", 4000023)][0] == "intent"
+    assert metadata_58_to_59["sources"]["preferences"]["location"] == {"."}
+    assert metadata_58_to_59["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_58_to_59["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_58_to_59["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_58_to_59["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_58_to_59["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_58_to_59["sources"]["user"]["location"] == {"./user"}
+    assert "intent" not in metadata_58_to_59["sources"]
+    assert _cura_native_core.plugin_entry_register_version_upgrade_58_to_59(app) == {"version_upgrade": VersionUpgrade58to59PluginModule.upgrade}
+
+
+def test_native_version_upgrade_59_to_513_entry_helpers_match_python_contracts():
+    app = object()
+
+    metadata_59_to_510 = _cura_native_core.plugin_entry_version_upgrade_59_to_510_metadata()
+    assert metadata_59_to_510["version_upgrade"][("preferences", 7000024)][0] == "preferences"
+    assert metadata_59_to_510["version_upgrade"][("machine_stack", 6000024)][0] == "machine_stack"
+    assert metadata_59_to_510["version_upgrade"][("extruder_train", 6000024)][0] == "extruder_train"
+    assert metadata_59_to_510["version_upgrade"][("definition_changes", 4000024)][0] == "definition_changes"
+    assert metadata_59_to_510["version_upgrade"][("quality_changes", 4000024)][0] == "quality_changes"
+    assert metadata_59_to_510["version_upgrade"][("quality", 4000024)][0] == "quality"
+    assert metadata_59_to_510["version_upgrade"][("user", 4000024)][0] == "user"
+    assert metadata_59_to_510["version_upgrade"][("intent", 4000024)][0] == "intent"
+    assert metadata_59_to_510["sources"]["preferences"]["location"] == {"."}
+    assert metadata_59_to_510["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_59_to_510["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_59_to_510["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_59_to_510["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_59_to_510["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_59_to_510["sources"]["user"]["location"] == {"./user"}
+    assert "intent" not in metadata_59_to_510["sources"]
+    assert _cura_native_core.plugin_entry_register_version_upgrade_59_to_510(app) == {"version_upgrade": VersionUpgrade59to510PluginModule.upgrade}
+
+    metadata_511_to_512 = _cura_native_core.plugin_entry_version_upgrade_511_to_512_metadata()
+    assert metadata_511_to_512["version_upgrade"][("preferences", 7000025)][0] == "preferences"
+    assert metadata_511_to_512["version_upgrade"][("machine_stack", 6000025)][0] == "machine_stack"
+    assert metadata_511_to_512["version_upgrade"][("extruder_train", 6000025)][0] == "extruder_train"
+    assert metadata_511_to_512["version_upgrade"][("definition_changes", 4000025)][0] == "definition_changes"
+    assert metadata_511_to_512["version_upgrade"][("quality_changes", 4000025)][0] == "quality_changes"
+    assert metadata_511_to_512["version_upgrade"][("quality", 4000025)][0] == "quality"
+    assert metadata_511_to_512["version_upgrade"][("user", 4000025)][0] == "user"
+    assert metadata_511_to_512["version_upgrade"][("intent", 4000025)][0] == "intent"
+    assert metadata_511_to_512["sources"]["preferences"]["location"] == {"."}
+    assert metadata_511_to_512["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_511_to_512["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_511_to_512["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_511_to_512["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_511_to_512["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_511_to_512["sources"]["user"]["location"] == {"./user"}
+    assert "intent" not in metadata_511_to_512["sources"]
+    assert _cura_native_core.plugin_entry_register_version_upgrade_511_to_512(app) == {"version_upgrade": VersionUpgrade511to512PluginModule.upgrade}
+
+    metadata_512_to_513 = _cura_native_core.plugin_entry_version_upgrade_512_to_513_metadata()
+    assert metadata_512_to_513["version_upgrade"][("preferences", 7000026)][0] == "preferences"
+    assert metadata_512_to_513["version_upgrade"][("machine_stack", 6000026)][0] == "machine_stack"
+    assert metadata_512_to_513["version_upgrade"][("extruder_train", 6000026)][0] == "extruder_train"
+    assert metadata_512_to_513["version_upgrade"][("definition_changes", 4000026)][0] == "definition_changes"
+    assert metadata_512_to_513["version_upgrade"][("quality_changes", 4000026)][0] == "quality_changes"
+    assert metadata_512_to_513["version_upgrade"][("quality", 4000026)][0] == "quality"
+    assert metadata_512_to_513["version_upgrade"][("user", 4000026)][0] == "user"
+    assert metadata_512_to_513["version_upgrade"][("intent", 4000026)][0] == "intent"
+    assert metadata_512_to_513["sources"]["preferences"]["location"] == {"."}
+    assert metadata_512_to_513["sources"]["machine_stack"]["location"] == {"./machine_instances"}
+    assert metadata_512_to_513["sources"]["extruder_train"]["location"] == {"./extruders"}
+    assert metadata_512_to_513["sources"]["definition_changes"]["location"] == {"./definition_changes"}
+    assert metadata_512_to_513["sources"]["quality_changes"]["location"] == {"./quality_changes"}
+    assert metadata_512_to_513["sources"]["quality"]["location"] == {"./quality"}
+    assert metadata_512_to_513["sources"]["user"]["location"] == {"./user"}
+    assert "intent" not in metadata_512_to_513["sources"]
+    assert _cura_native_core.plugin_entry_register_version_upgrade_512_to_513(app) == {"version_upgrade": VersionUpgrade512to513PluginModule.upgrade}
 
 
 def test_native_amf_x3d_and_image_reader_entry_helpers_match_python_contracts():

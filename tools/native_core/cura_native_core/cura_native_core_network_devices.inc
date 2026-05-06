@@ -9307,6 +9307,1879 @@ PyObject* plugin_entry_register_version_upgrade_47_to_48(PyObject*, PyObject* ar
     return registered;
 }
 
+PyObject* plugin_entry_version_upgrade_48_to_49_metadata(PyObject*, PyObject*)
+{
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade48to49", "plugins.VersionUpgrade.VersionUpgrade48to49", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade_preferences = PyObject_GetAttrString(upgrade, "upgradePreferences");
+    PyObject* upgrade_stack = upgrade_preferences != nullptr ? PyObject_GetAttrString(upgrade, "upgradeStack") : nullptr;
+    PyObject* upgrade_setting_visibility = upgrade_stack != nullptr ? PyObject_GetAttrString(upgrade, "upgradeSettingVisibility") : nullptr;
+    PyObject* get_cfg_version = upgrade_setting_visibility != nullptr ? PyObject_GetAttrString(upgrade, "getCfgVersion") : nullptr;
+    if (upgrade_preferences == nullptr || upgrade_stack == nullptr || upgrade_setting_visibility == nullptr || get_cfg_version == nullptr)
+    {
+        Py_XDECREF(upgrade_preferences);
+        Py_XDECREF(upgrade_stack);
+        Py_XDECREF(upgrade_setting_visibility);
+        Py_XDECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    PyObject* version_upgrade = PyDict_New();
+    PyObject* sources = PyDict_New();
+    PyObject* preferences_key = Py_BuildValue("(si)", "preferences", 6000016);
+    PyObject* preferences_value = Py_BuildValue("(siO)", "preferences", 7000016, upgrade_preferences);
+    PyObject* machine_stack_key = Py_BuildValue("(si)", "machine_stack", 4000016);
+    PyObject* machine_stack_value = Py_BuildValue("(siO)", "machine_stack", 5000016, upgrade_stack);
+    PyObject* extruder_train_key = Py_BuildValue("(si)", "extruder_train", 4000016);
+    PyObject* extruder_train_value = Py_BuildValue("(siO)", "extruder_train", 5000016, upgrade_stack);
+    PyObject* setting_visibility_key = Py_BuildValue("(si)", "setting_visibility", 1000000);
+    PyObject* setting_visibility_value = Py_BuildValue("(siO)", "setting_visibility", 2000016, upgrade_setting_visibility);
+    PyObject* preferences_source = plugin_entry_build_source_metadata(get_cfg_version, {"."});
+    PyObject* machine_stack_source = plugin_entry_build_source_metadata(get_cfg_version, {"./machine_instances"});
+    PyObject* extruder_train_source = plugin_entry_build_source_metadata(get_cfg_version, {"./extruders"});
+    PyObject* setting_visibility_source = plugin_entry_build_source_metadata(get_cfg_version, {"./setting_visibility"});
+    if (version_upgrade == nullptr || sources == nullptr ||
+        preferences_key == nullptr || preferences_value == nullptr ||
+        machine_stack_key == nullptr || machine_stack_value == nullptr ||
+        extruder_train_key == nullptr || extruder_train_value == nullptr ||
+        setting_visibility_key == nullptr || setting_visibility_value == nullptr ||
+        preferences_source == nullptr || machine_stack_source == nullptr ||
+        extruder_train_source == nullptr || setting_visibility_source == nullptr ||
+        PyDict_SetItem(version_upgrade, preferences_key, preferences_value) != 0 ||
+        PyDict_SetItem(version_upgrade, machine_stack_key, machine_stack_value) != 0 ||
+        PyDict_SetItem(version_upgrade, extruder_train_key, extruder_train_value) != 0 ||
+        PyDict_SetItem(version_upgrade, setting_visibility_key, setting_visibility_value) != 0 ||
+        PyDict_SetItemString(sources, "preferences", preferences_source) != 0 ||
+        PyDict_SetItemString(sources, "machine_stack", machine_stack_source) != 0 ||
+        PyDict_SetItemString(sources, "extruder_train", extruder_train_source) != 0 ||
+        PyDict_SetItemString(sources, "setting_visibility", setting_visibility_source) != 0)
+    {
+        Py_XDECREF(version_upgrade);
+        Py_XDECREF(sources);
+        Py_XDECREF(preferences_key);
+        Py_XDECREF(preferences_value);
+        Py_XDECREF(machine_stack_key);
+        Py_XDECREF(machine_stack_value);
+        Py_XDECREF(extruder_train_key);
+        Py_XDECREF(extruder_train_value);
+        Py_XDECREF(setting_visibility_key);
+        Py_XDECREF(setting_visibility_value);
+        Py_XDECREF(preferences_source);
+        Py_XDECREF(machine_stack_source);
+        Py_XDECREF(extruder_train_source);
+        Py_XDECREF(setting_visibility_source);
+        Py_DECREF(upgrade_preferences);
+        Py_DECREF(upgrade_stack);
+        Py_DECREF(upgrade_setting_visibility);
+        Py_DECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    Py_DECREF(preferences_key);
+    Py_DECREF(preferences_value);
+    Py_DECREF(machine_stack_key);
+    Py_DECREF(machine_stack_value);
+    Py_DECREF(extruder_train_key);
+    Py_DECREF(extruder_train_value);
+    Py_DECREF(setting_visibility_key);
+    Py_DECREF(setting_visibility_value);
+    Py_DECREF(preferences_source);
+    Py_DECREF(machine_stack_source);
+    Py_DECREF(extruder_train_source);
+    Py_DECREF(setting_visibility_source);
+    Py_DECREF(upgrade_preferences);
+    Py_DECREF(upgrade_stack);
+    Py_DECREF(upgrade_setting_visibility);
+    Py_DECREF(get_cfg_version);
+    Py_DECREF(upgrade);
+
+    PyObject* metadata = Py_BuildValue("{s:O,s:O}", "version_upgrade", version_upgrade, "sources", sources);
+    Py_DECREF(version_upgrade);
+    Py_DECREF(sources);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_version_upgrade_48_to_49(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_version_upgrade_48_to_49", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade48to49", "plugins.VersionUpgrade.VersionUpgrade48to49", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "version_upgrade", upgrade) != 0)
+    {
+        Py_DECREF(upgrade);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(upgrade);
+    return registered;
+}
+
+PyObject* plugin_entry_version_upgrade_49_to_410_metadata(PyObject*, PyObject*)
+{
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade49to410", "plugins.VersionUpgrade.VersionUpgrade49to410", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade_stack = PyObject_GetAttrString(upgrade, "upgradeStack");
+    PyObject* upgrade_instance_container = upgrade_stack != nullptr ? PyObject_GetAttrString(upgrade, "upgradeInstanceContainer") : nullptr;
+    PyObject* upgrade_preferences = upgrade_instance_container != nullptr ? PyObject_GetAttrString(upgrade, "upgradePreferences") : nullptr;
+    PyObject* get_cfg_version = upgrade_preferences != nullptr ? PyObject_GetAttrString(upgrade, "getCfgVersion") : nullptr;
+    if (upgrade_stack == nullptr || upgrade_instance_container == nullptr || upgrade_preferences == nullptr || get_cfg_version == nullptr)
+    {
+        Py_XDECREF(upgrade_stack);
+        Py_XDECREF(upgrade_instance_container);
+        Py_XDECREF(upgrade_preferences);
+        Py_XDECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    PyObject* version_upgrade = PyDict_New();
+    PyObject* sources = PyDict_New();
+    PyObject* machine_stack_key = Py_BuildValue("(si)", "machine_stack", 5000016);
+    PyObject* machine_stack_value = Py_BuildValue("(siO)", "machine_stack", 5000017, upgrade_stack);
+    PyObject* extruder_train_key = Py_BuildValue("(si)", "extruder_train", 5000016);
+    PyObject* extruder_train_value = Py_BuildValue("(siO)", "extruder_train", 5000017, upgrade_stack);
+    PyObject* definition_changes_key = Py_BuildValue("(si)", "definition_changes", 4000016);
+    PyObject* definition_changes_value = Py_BuildValue("(siO)", "definition_changes", 4000017, upgrade_instance_container);
+    PyObject* quality_changes_key = Py_BuildValue("(si)", "quality_changes", 4000016);
+    PyObject* quality_changes_value = Py_BuildValue("(siO)", "quality_changes", 4000017, upgrade_instance_container);
+    PyObject* quality_key = Py_BuildValue("(si)", "quality", 4000016);
+    PyObject* quality_value = Py_BuildValue("(siO)", "quality", 4000017, upgrade_instance_container);
+    PyObject* user_key = Py_BuildValue("(si)", "user", 4000016);
+    PyObject* user_value = Py_BuildValue("(siO)", "user", 4000017, upgrade_instance_container);
+    PyObject* preferences_key = Py_BuildValue("(si)", "preferences", 7000016);
+    PyObject* preferences_value = Py_BuildValue("(siO)", "preferences", 7000017, upgrade_preferences);
+    PyObject* machine_stack_source = plugin_entry_build_source_metadata(get_cfg_version, {"./machine_instances"});
+    PyObject* extruder_train_source = plugin_entry_build_source_metadata(get_cfg_version, {"./extruders"});
+    PyObject* definition_changes_source = plugin_entry_build_source_metadata(get_cfg_version, {"./definition_changes"});
+    PyObject* quality_changes_source = plugin_entry_build_source_metadata(get_cfg_version, {"./quality_changes"});
+    PyObject* quality_source = plugin_entry_build_source_metadata(get_cfg_version, {"./quality"});
+    PyObject* user_source = plugin_entry_build_source_metadata(get_cfg_version, {"./user"});
+    if (version_upgrade == nullptr || sources == nullptr ||
+        machine_stack_key == nullptr || machine_stack_value == nullptr ||
+        extruder_train_key == nullptr || extruder_train_value == nullptr ||
+        definition_changes_key == nullptr || definition_changes_value == nullptr ||
+        quality_changes_key == nullptr || quality_changes_value == nullptr ||
+        quality_key == nullptr || quality_value == nullptr ||
+        user_key == nullptr || user_value == nullptr ||
+        preferences_key == nullptr || preferences_value == nullptr ||
+        machine_stack_source == nullptr || extruder_train_source == nullptr ||
+        definition_changes_source == nullptr || quality_changes_source == nullptr ||
+        quality_source == nullptr || user_source == nullptr ||
+        PyDict_SetItem(version_upgrade, machine_stack_key, machine_stack_value) != 0 ||
+        PyDict_SetItem(version_upgrade, extruder_train_key, extruder_train_value) != 0 ||
+        PyDict_SetItem(version_upgrade, definition_changes_key, definition_changes_value) != 0 ||
+        PyDict_SetItem(version_upgrade, quality_changes_key, quality_changes_value) != 0 ||
+        PyDict_SetItem(version_upgrade, quality_key, quality_value) != 0 ||
+        PyDict_SetItem(version_upgrade, user_key, user_value) != 0 ||
+        PyDict_SetItem(version_upgrade, preferences_key, preferences_value) != 0 ||
+        PyDict_SetItemString(sources, "machine_stack", machine_stack_source) != 0 ||
+        PyDict_SetItemString(sources, "extruder_train", extruder_train_source) != 0 ||
+        PyDict_SetItemString(sources, "definition_changes", definition_changes_source) != 0 ||
+        PyDict_SetItemString(sources, "quality_changes", quality_changes_source) != 0 ||
+        PyDict_SetItemString(sources, "quality", quality_source) != 0 ||
+        PyDict_SetItemString(sources, "user", user_source) != 0)
+    {
+        Py_XDECREF(version_upgrade);
+        Py_XDECREF(sources);
+        Py_XDECREF(machine_stack_key);
+        Py_XDECREF(machine_stack_value);
+        Py_XDECREF(extruder_train_key);
+        Py_XDECREF(extruder_train_value);
+        Py_XDECREF(definition_changes_key);
+        Py_XDECREF(definition_changes_value);
+        Py_XDECREF(quality_changes_key);
+        Py_XDECREF(quality_changes_value);
+        Py_XDECREF(quality_key);
+        Py_XDECREF(quality_value);
+        Py_XDECREF(user_key);
+        Py_XDECREF(user_value);
+        Py_XDECREF(preferences_key);
+        Py_XDECREF(preferences_value);
+        Py_XDECREF(machine_stack_source);
+        Py_XDECREF(extruder_train_source);
+        Py_XDECREF(definition_changes_source);
+        Py_XDECREF(quality_changes_source);
+        Py_XDECREF(quality_source);
+        Py_XDECREF(user_source);
+        Py_DECREF(upgrade_stack);
+        Py_DECREF(upgrade_instance_container);
+        Py_DECREF(upgrade_preferences);
+        Py_DECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    Py_DECREF(machine_stack_key);
+    Py_DECREF(machine_stack_value);
+    Py_DECREF(extruder_train_key);
+    Py_DECREF(extruder_train_value);
+    Py_DECREF(definition_changes_key);
+    Py_DECREF(definition_changes_value);
+    Py_DECREF(quality_changes_key);
+    Py_DECREF(quality_changes_value);
+    Py_DECREF(quality_key);
+    Py_DECREF(quality_value);
+    Py_DECREF(user_key);
+    Py_DECREF(user_value);
+    Py_DECREF(preferences_key);
+    Py_DECREF(preferences_value);
+    Py_DECREF(machine_stack_source);
+    Py_DECREF(extruder_train_source);
+    Py_DECREF(definition_changes_source);
+    Py_DECREF(quality_changes_source);
+    Py_DECREF(quality_source);
+    Py_DECREF(user_source);
+    Py_DECREF(upgrade_stack);
+    Py_DECREF(upgrade_instance_container);
+    Py_DECREF(upgrade_preferences);
+    Py_DECREF(get_cfg_version);
+    Py_DECREF(upgrade);
+
+    PyObject* metadata = Py_BuildValue("{s:O,s:O}", "version_upgrade", version_upgrade, "sources", sources);
+    Py_DECREF(version_upgrade);
+    Py_DECREF(sources);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_version_upgrade_49_to_410(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_version_upgrade_49_to_410", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade49to410", "plugins.VersionUpgrade.VersionUpgrade49to410", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "version_upgrade", upgrade) != 0)
+    {
+        Py_DECREF(upgrade);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(upgrade);
+    return registered;
+}
+
+PyObject* plugin_entry_version_upgrade_411_to_412_metadata(PyObject*, PyObject*)
+{
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade411to412", "plugins.VersionUpgrade.VersionUpgrade411to412", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade_stack = PyObject_GetAttrString(upgrade, "upgradeStack");
+    PyObject* upgrade_instance_container = upgrade_stack != nullptr ? PyObject_GetAttrString(upgrade, "upgradeInstanceContainer") : nullptr;
+    PyObject* upgrade_preferences = upgrade_instance_container != nullptr ? PyObject_GetAttrString(upgrade, "upgradePreferences") : nullptr;
+    PyObject* get_cfg_version = upgrade_preferences != nullptr ? PyObject_GetAttrString(upgrade, "getCfgVersion") : nullptr;
+    if (upgrade_stack == nullptr || upgrade_instance_container == nullptr || upgrade_preferences == nullptr || get_cfg_version == nullptr)
+    {
+        Py_XDECREF(upgrade_stack);
+        Py_XDECREF(upgrade_instance_container);
+        Py_XDECREF(upgrade_preferences);
+        Py_XDECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    PyObject* version_upgrade = PyDict_New();
+    PyObject* sources = PyDict_New();
+    PyObject* machine_stack_key = Py_BuildValue("(si)", "machine_stack", 5000017);
+    PyObject* machine_stack_value = Py_BuildValue("(siO)", "machine_stack", 5000019, upgrade_stack);
+    PyObject* extruder_train_key = Py_BuildValue("(si)", "extruder_train", 5000017);
+    PyObject* extruder_train_value = Py_BuildValue("(siO)", "extruder_train", 5000019, upgrade_stack);
+    PyObject* definition_changes_key = Py_BuildValue("(si)", "definition_changes", 4000017);
+    PyObject* definition_changes_value = Py_BuildValue("(siO)", "definition_changes", 4000019, upgrade_instance_container);
+    PyObject* quality_changes_key = Py_BuildValue("(si)", "quality_changes", 4000017);
+    PyObject* quality_changes_value = Py_BuildValue("(siO)", "quality_changes", 4000019, upgrade_instance_container);
+    PyObject* quality_key = Py_BuildValue("(si)", "quality", 4000017);
+    PyObject* quality_value = Py_BuildValue("(siO)", "quality", 4000019, upgrade_instance_container);
+    PyObject* user_key = Py_BuildValue("(si)", "user", 4000017);
+    PyObject* user_value = Py_BuildValue("(siO)", "user", 4000019, upgrade_instance_container);
+    PyObject* preferences_key = Py_BuildValue("(si)", "preferences", 7000017);
+    PyObject* preferences_value = Py_BuildValue("(siO)", "preferences", 7000019, upgrade_preferences);
+    PyObject* machine_stack_source = plugin_entry_build_source_metadata(get_cfg_version, {"./machine_instances"});
+    PyObject* extruder_train_source = plugin_entry_build_source_metadata(get_cfg_version, {"./extruders"});
+    PyObject* definition_changes_source = plugin_entry_build_source_metadata(get_cfg_version, {"./definition_changes"});
+    PyObject* quality_changes_source = plugin_entry_build_source_metadata(get_cfg_version, {"./quality_changes"});
+    PyObject* quality_source = plugin_entry_build_source_metadata(get_cfg_version, {"./quality"});
+    PyObject* user_source = plugin_entry_build_source_metadata(get_cfg_version, {"./user"});
+    if (version_upgrade == nullptr || sources == nullptr ||
+        machine_stack_key == nullptr || machine_stack_value == nullptr ||
+        extruder_train_key == nullptr || extruder_train_value == nullptr ||
+        definition_changes_key == nullptr || definition_changes_value == nullptr ||
+        quality_changes_key == nullptr || quality_changes_value == nullptr ||
+        quality_key == nullptr || quality_value == nullptr ||
+        user_key == nullptr || user_value == nullptr ||
+        preferences_key == nullptr || preferences_value == nullptr ||
+        machine_stack_source == nullptr || extruder_train_source == nullptr ||
+        definition_changes_source == nullptr || quality_changes_source == nullptr ||
+        quality_source == nullptr || user_source == nullptr ||
+        PyDict_SetItem(version_upgrade, machine_stack_key, machine_stack_value) != 0 ||
+        PyDict_SetItem(version_upgrade, extruder_train_key, extruder_train_value) != 0 ||
+        PyDict_SetItem(version_upgrade, definition_changes_key, definition_changes_value) != 0 ||
+        PyDict_SetItem(version_upgrade, quality_changes_key, quality_changes_value) != 0 ||
+        PyDict_SetItem(version_upgrade, quality_key, quality_value) != 0 ||
+        PyDict_SetItem(version_upgrade, user_key, user_value) != 0 ||
+        PyDict_SetItem(version_upgrade, preferences_key, preferences_value) != 0 ||
+        PyDict_SetItemString(sources, "machine_stack", machine_stack_source) != 0 ||
+        PyDict_SetItemString(sources, "extruder_train", extruder_train_source) != 0 ||
+        PyDict_SetItemString(sources, "definition_changes", definition_changes_source) != 0 ||
+        PyDict_SetItemString(sources, "quality_changes", quality_changes_source) != 0 ||
+        PyDict_SetItemString(sources, "quality", quality_source) != 0 ||
+        PyDict_SetItemString(sources, "user", user_source) != 0)
+    {
+        Py_XDECREF(version_upgrade);
+        Py_XDECREF(sources);
+        Py_XDECREF(machine_stack_key);
+        Py_XDECREF(machine_stack_value);
+        Py_XDECREF(extruder_train_key);
+        Py_XDECREF(extruder_train_value);
+        Py_XDECREF(definition_changes_key);
+        Py_XDECREF(definition_changes_value);
+        Py_XDECREF(quality_changes_key);
+        Py_XDECREF(quality_changes_value);
+        Py_XDECREF(quality_key);
+        Py_XDECREF(quality_value);
+        Py_XDECREF(user_key);
+        Py_XDECREF(user_value);
+        Py_XDECREF(preferences_key);
+        Py_XDECREF(preferences_value);
+        Py_XDECREF(machine_stack_source);
+        Py_XDECREF(extruder_train_source);
+        Py_XDECREF(definition_changes_source);
+        Py_XDECREF(quality_changes_source);
+        Py_XDECREF(quality_source);
+        Py_XDECREF(user_source);
+        Py_DECREF(upgrade_stack);
+        Py_DECREF(upgrade_instance_container);
+        Py_DECREF(upgrade_preferences);
+        Py_DECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    Py_DECREF(machine_stack_key);
+    Py_DECREF(machine_stack_value);
+    Py_DECREF(extruder_train_key);
+    Py_DECREF(extruder_train_value);
+    Py_DECREF(definition_changes_key);
+    Py_DECREF(definition_changes_value);
+    Py_DECREF(quality_changes_key);
+    Py_DECREF(quality_changes_value);
+    Py_DECREF(quality_key);
+    Py_DECREF(quality_value);
+    Py_DECREF(user_key);
+    Py_DECREF(user_value);
+    Py_DECREF(preferences_key);
+    Py_DECREF(preferences_value);
+    Py_DECREF(machine_stack_source);
+    Py_DECREF(extruder_train_source);
+    Py_DECREF(definition_changes_source);
+    Py_DECREF(quality_changes_source);
+    Py_DECREF(quality_source);
+    Py_DECREF(user_source);
+    Py_DECREF(upgrade_stack);
+    Py_DECREF(upgrade_instance_container);
+    Py_DECREF(upgrade_preferences);
+    Py_DECREF(get_cfg_version);
+    Py_DECREF(upgrade);
+
+    PyObject* metadata = Py_BuildValue("{s:O,s:O}", "version_upgrade", version_upgrade, "sources", sources);
+    Py_DECREF(version_upgrade);
+    Py_DECREF(sources);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_version_upgrade_411_to_412(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_version_upgrade_411_to_412", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade411to412", "plugins.VersionUpgrade.VersionUpgrade411to412", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "version_upgrade", upgrade) != 0)
+    {
+        Py_DECREF(upgrade);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(upgrade);
+    return registered;
+}
+
+PyObject* plugin_entry_version_upgrade_413_to_50_metadata(PyObject*, PyObject*)
+{
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade413to50", "plugins.VersionUpgrade.VersionUpgrade413to50", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade_preferences = PyObject_GetAttrString(upgrade, "upgradePreferences");
+    PyObject* upgrade_stack = upgrade_preferences != nullptr ? PyObject_GetAttrString(upgrade, "upgradeStack") : nullptr;
+    PyObject* upgrade_instance_container = upgrade_stack != nullptr ? PyObject_GetAttrString(upgrade, "upgradeInstanceContainer") : nullptr;
+    PyObject* get_cfg_version = upgrade_instance_container != nullptr ? PyObject_GetAttrString(upgrade, "getCfgVersion") : nullptr;
+    if (upgrade_preferences == nullptr || upgrade_stack == nullptr || upgrade_instance_container == nullptr || get_cfg_version == nullptr)
+    {
+        Py_XDECREF(upgrade_preferences);
+        Py_XDECREF(upgrade_stack);
+        Py_XDECREF(upgrade_instance_container);
+        Py_XDECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    PyObject* version_upgrade = PyDict_New();
+    PyObject* sources = PyDict_New();
+    PyObject* preferences_key = Py_BuildValue("(si)", "preferences", 7000019);
+    PyObject* preferences_value = Py_BuildValue("(siO)", "preferences", 7000020, upgrade_preferences);
+    PyObject* machine_stack_key = Py_BuildValue("(si)", "machine_stack", 5000019);
+    PyObject* machine_stack_value = Py_BuildValue("(siO)", "machine_stack", 5000020, upgrade_stack);
+    PyObject* extruder_train_key = Py_BuildValue("(si)", "extruder_train", 5000019);
+    PyObject* extruder_train_value = Py_BuildValue("(siO)", "extruder_train", 5000020, upgrade_stack);
+    PyObject* definition_changes_key = Py_BuildValue("(si)", "definition_changes", 4000019);
+    PyObject* definition_changes_value = Py_BuildValue("(siO)", "definition_changes", 4000020, upgrade_instance_container);
+    PyObject* quality_changes_key = Py_BuildValue("(si)", "quality_changes", 4000019);
+    PyObject* quality_changes_value = Py_BuildValue("(siO)", "quality_changes", 4000020, upgrade_instance_container);
+    PyObject* quality_key = Py_BuildValue("(si)", "quality", 4000019);
+    PyObject* quality_value = Py_BuildValue("(siO)", "quality", 4000020, upgrade_instance_container);
+    PyObject* user_key = Py_BuildValue("(si)", "user", 4000019);
+    PyObject* user_value = Py_BuildValue("(siO)", "user", 4000020, upgrade_instance_container);
+    PyObject* preferences_source = plugin_entry_build_source_metadata(get_cfg_version, {"."});
+    PyObject* machine_stack_source = plugin_entry_build_source_metadata(get_cfg_version, {"./machine_instances"});
+    PyObject* extruder_train_source = plugin_entry_build_source_metadata(get_cfg_version, {"./extruders"});
+    PyObject* definition_changes_source = plugin_entry_build_source_metadata(get_cfg_version, {"./definition_changes"});
+    PyObject* quality_changes_source = plugin_entry_build_source_metadata(get_cfg_version, {"./quality_changes"});
+    PyObject* quality_source = plugin_entry_build_source_metadata(get_cfg_version, {"./quality"});
+    PyObject* user_source = plugin_entry_build_source_metadata(get_cfg_version, {"./user"});
+    if (version_upgrade == nullptr || sources == nullptr ||
+        preferences_key == nullptr || preferences_value == nullptr ||
+        machine_stack_key == nullptr || machine_stack_value == nullptr ||
+        extruder_train_key == nullptr || extruder_train_value == nullptr ||
+        definition_changes_key == nullptr || definition_changes_value == nullptr ||
+        quality_changes_key == nullptr || quality_changes_value == nullptr ||
+        quality_key == nullptr || quality_value == nullptr ||
+        user_key == nullptr || user_value == nullptr ||
+        preferences_source == nullptr || machine_stack_source == nullptr || extruder_train_source == nullptr ||
+        definition_changes_source == nullptr || quality_changes_source == nullptr || quality_source == nullptr ||
+        user_source == nullptr ||
+        PyDict_SetItem(version_upgrade, preferences_key, preferences_value) != 0 ||
+        PyDict_SetItem(version_upgrade, machine_stack_key, machine_stack_value) != 0 ||
+        PyDict_SetItem(version_upgrade, extruder_train_key, extruder_train_value) != 0 ||
+        PyDict_SetItem(version_upgrade, definition_changes_key, definition_changes_value) != 0 ||
+        PyDict_SetItem(version_upgrade, quality_changes_key, quality_changes_value) != 0 ||
+        PyDict_SetItem(version_upgrade, quality_key, quality_value) != 0 ||
+        PyDict_SetItem(version_upgrade, user_key, user_value) != 0 ||
+        PyDict_SetItemString(sources, "preferences", preferences_source) != 0 ||
+        PyDict_SetItemString(sources, "machine_stack", machine_stack_source) != 0 ||
+        PyDict_SetItemString(sources, "extruder_train", extruder_train_source) != 0 ||
+        PyDict_SetItemString(sources, "definition_changes", definition_changes_source) != 0 ||
+        PyDict_SetItemString(sources, "quality_changes", quality_changes_source) != 0 ||
+        PyDict_SetItemString(sources, "quality", quality_source) != 0 ||
+        PyDict_SetItemString(sources, "user", user_source) != 0)
+    {
+        Py_XDECREF(version_upgrade);
+        Py_XDECREF(sources);
+        Py_XDECREF(preferences_key);
+        Py_XDECREF(preferences_value);
+        Py_XDECREF(machine_stack_key);
+        Py_XDECREF(machine_stack_value);
+        Py_XDECREF(extruder_train_key);
+        Py_XDECREF(extruder_train_value);
+        Py_XDECREF(definition_changes_key);
+        Py_XDECREF(definition_changes_value);
+        Py_XDECREF(quality_changes_key);
+        Py_XDECREF(quality_changes_value);
+        Py_XDECREF(quality_key);
+        Py_XDECREF(quality_value);
+        Py_XDECREF(user_key);
+        Py_XDECREF(user_value);
+        Py_XDECREF(preferences_source);
+        Py_XDECREF(machine_stack_source);
+        Py_XDECREF(extruder_train_source);
+        Py_XDECREF(definition_changes_source);
+        Py_XDECREF(quality_changes_source);
+        Py_XDECREF(quality_source);
+        Py_XDECREF(user_source);
+        Py_DECREF(upgrade_preferences);
+        Py_DECREF(upgrade_stack);
+        Py_DECREF(upgrade_instance_container);
+        Py_DECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    Py_DECREF(preferences_key);
+    Py_DECREF(preferences_value);
+    Py_DECREF(machine_stack_key);
+    Py_DECREF(machine_stack_value);
+    Py_DECREF(extruder_train_key);
+    Py_DECREF(extruder_train_value);
+    Py_DECREF(definition_changes_key);
+    Py_DECREF(definition_changes_value);
+    Py_DECREF(quality_changes_key);
+    Py_DECREF(quality_changes_value);
+    Py_DECREF(quality_key);
+    Py_DECREF(quality_value);
+    Py_DECREF(user_key);
+    Py_DECREF(user_value);
+    Py_DECREF(preferences_source);
+    Py_DECREF(machine_stack_source);
+    Py_DECREF(extruder_train_source);
+    Py_DECREF(definition_changes_source);
+    Py_DECREF(quality_changes_source);
+    Py_DECREF(quality_source);
+    Py_DECREF(user_source);
+    Py_DECREF(upgrade_preferences);
+    Py_DECREF(upgrade_stack);
+    Py_DECREF(upgrade_instance_container);
+    Py_DECREF(get_cfg_version);
+    Py_DECREF(upgrade);
+
+    PyObject* metadata = Py_BuildValue("{s:O,s:O}", "version_upgrade", version_upgrade, "sources", sources);
+    Py_DECREF(version_upgrade);
+    Py_DECREF(sources);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_version_upgrade_413_to_50(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_version_upgrade_413_to_50", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade413to50", "plugins.VersionUpgrade.VersionUpgrade413to50", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "version_upgrade", upgrade) != 0)
+    {
+        Py_DECREF(upgrade);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(upgrade);
+    return registered;
+}
+
+PyObject* plugin_entry_version_upgrade_52_to_53_metadata(PyObject*, PyObject*)
+{
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade52to53", "plugins.VersionUpgrade.VersionUpgrade52to53", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade_preferences = PyObject_GetAttrString(upgrade, "upgradePreferences");
+    PyObject* upgrade_stack = upgrade_preferences != nullptr ? PyObject_GetAttrString(upgrade, "upgradeStack") : nullptr;
+    PyObject* upgrade_instance_container = upgrade_stack != nullptr ? PyObject_GetAttrString(upgrade, "upgradeInstanceContainer") : nullptr;
+    PyObject* get_cfg_version = upgrade_instance_container != nullptr ? PyObject_GetAttrString(upgrade, "getCfgVersion") : nullptr;
+    if (upgrade_preferences == nullptr || upgrade_stack == nullptr || upgrade_instance_container == nullptr || get_cfg_version == nullptr)
+    {
+        Py_XDECREF(upgrade_preferences);
+        Py_XDECREF(upgrade_stack);
+        Py_XDECREF(upgrade_instance_container);
+        Py_XDECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    PyObject* version_upgrade = PyDict_New();
+    PyObject* sources = PyDict_New();
+    PyObject* preferences_key = Py_BuildValue("(si)", "preferences", 7000020);
+    PyObject* preferences_value = Py_BuildValue("(siO)", "preferences", 7000021, upgrade_preferences);
+    PyObject* machine_stack_key = Py_BuildValue("(si)", "machine_stack", 5000020);
+    PyObject* machine_stack_value = Py_BuildValue("(siO)", "machine_stack", 5000021, upgrade_stack);
+    PyObject* extruder_train_key = Py_BuildValue("(si)", "extruder_train", 5000020);
+    PyObject* extruder_train_value = Py_BuildValue("(siO)", "extruder_train", 5000021, upgrade_stack);
+    PyObject* definition_changes_key = Py_BuildValue("(si)", "definition_changes", 4000020);
+    PyObject* definition_changes_value = Py_BuildValue("(siO)", "definition_changes", 4000021, upgrade_instance_container);
+    PyObject* quality_changes_key = Py_BuildValue("(si)", "quality_changes", 4000020);
+    PyObject* quality_changes_value = Py_BuildValue("(siO)", "quality_changes", 4000021, upgrade_instance_container);
+    PyObject* quality_key = Py_BuildValue("(si)", "quality", 4000020);
+    PyObject* quality_value = Py_BuildValue("(siO)", "quality", 4000021, upgrade_instance_container);
+    PyObject* user_key = Py_BuildValue("(si)", "user", 4000020);
+    PyObject* user_value = Py_BuildValue("(siO)", "user", 4000021, upgrade_instance_container);
+    PyObject* intent_key = Py_BuildValue("(si)", "intent", 4000020);
+    PyObject* intent_value = Py_BuildValue("(siO)", "intent", 4000021, upgrade_instance_container);
+    PyObject* preferences_source = plugin_entry_build_source_metadata(get_cfg_version, {"."});
+    PyObject* machine_stack_source = plugin_entry_build_source_metadata(get_cfg_version, {"./machine_instances"});
+    PyObject* extruder_train_source = plugin_entry_build_source_metadata(get_cfg_version, {"./extruders"});
+    PyObject* definition_changes_source = plugin_entry_build_source_metadata(get_cfg_version, {"./definition_changes"});
+    PyObject* quality_changes_source = plugin_entry_build_source_metadata(get_cfg_version, {"./quality_changes"});
+    PyObject* quality_source = plugin_entry_build_source_metadata(get_cfg_version, {"./quality"});
+    PyObject* user_source = plugin_entry_build_source_metadata(get_cfg_version, {"./user"});
+    if (version_upgrade == nullptr || sources == nullptr ||
+        preferences_key == nullptr || preferences_value == nullptr ||
+        machine_stack_key == nullptr || machine_stack_value == nullptr ||
+        extruder_train_key == nullptr || extruder_train_value == nullptr ||
+        definition_changes_key == nullptr || definition_changes_value == nullptr ||
+        quality_changes_key == nullptr || quality_changes_value == nullptr ||
+        quality_key == nullptr || quality_value == nullptr ||
+        user_key == nullptr || user_value == nullptr ||
+        intent_key == nullptr || intent_value == nullptr ||
+        preferences_source == nullptr || machine_stack_source == nullptr || extruder_train_source == nullptr ||
+        definition_changes_source == nullptr || quality_changes_source == nullptr || quality_source == nullptr ||
+        user_source == nullptr ||
+        PyDict_SetItem(version_upgrade, preferences_key, preferences_value) != 0 ||
+        PyDict_SetItem(version_upgrade, machine_stack_key, machine_stack_value) != 0 ||
+        PyDict_SetItem(version_upgrade, extruder_train_key, extruder_train_value) != 0 ||
+        PyDict_SetItem(version_upgrade, definition_changes_key, definition_changes_value) != 0 ||
+        PyDict_SetItem(version_upgrade, quality_changes_key, quality_changes_value) != 0 ||
+        PyDict_SetItem(version_upgrade, quality_key, quality_value) != 0 ||
+        PyDict_SetItem(version_upgrade, user_key, user_value) != 0 ||
+        PyDict_SetItem(version_upgrade, intent_key, intent_value) != 0 ||
+        PyDict_SetItemString(sources, "preferences", preferences_source) != 0 ||
+        PyDict_SetItemString(sources, "machine_stack", machine_stack_source) != 0 ||
+        PyDict_SetItemString(sources, "extruder_train", extruder_train_source) != 0 ||
+        PyDict_SetItemString(sources, "definition_changes", definition_changes_source) != 0 ||
+        PyDict_SetItemString(sources, "quality_changes", quality_changes_source) != 0 ||
+        PyDict_SetItemString(sources, "quality", quality_source) != 0 ||
+        PyDict_SetItemString(sources, "user", user_source) != 0)
+    {
+        Py_XDECREF(version_upgrade);
+        Py_XDECREF(sources);
+        Py_XDECREF(preferences_key);
+        Py_XDECREF(preferences_value);
+        Py_XDECREF(machine_stack_key);
+        Py_XDECREF(machine_stack_value);
+        Py_XDECREF(extruder_train_key);
+        Py_XDECREF(extruder_train_value);
+        Py_XDECREF(definition_changes_key);
+        Py_XDECREF(definition_changes_value);
+        Py_XDECREF(quality_changes_key);
+        Py_XDECREF(quality_changes_value);
+        Py_XDECREF(quality_key);
+        Py_XDECREF(quality_value);
+        Py_XDECREF(user_key);
+        Py_XDECREF(user_value);
+        Py_XDECREF(intent_key);
+        Py_XDECREF(intent_value);
+        Py_XDECREF(preferences_source);
+        Py_XDECREF(machine_stack_source);
+        Py_XDECREF(extruder_train_source);
+        Py_XDECREF(definition_changes_source);
+        Py_XDECREF(quality_changes_source);
+        Py_XDECREF(quality_source);
+        Py_XDECREF(user_source);
+        Py_DECREF(upgrade_preferences);
+        Py_DECREF(upgrade_stack);
+        Py_DECREF(upgrade_instance_container);
+        Py_DECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    Py_DECREF(preferences_key);
+    Py_DECREF(preferences_value);
+    Py_DECREF(machine_stack_key);
+    Py_DECREF(machine_stack_value);
+    Py_DECREF(extruder_train_key);
+    Py_DECREF(extruder_train_value);
+    Py_DECREF(definition_changes_key);
+    Py_DECREF(definition_changes_value);
+    Py_DECREF(quality_changes_key);
+    Py_DECREF(quality_changes_value);
+    Py_DECREF(quality_key);
+    Py_DECREF(quality_value);
+    Py_DECREF(user_key);
+    Py_DECREF(user_value);
+    Py_DECREF(intent_key);
+    Py_DECREF(intent_value);
+    Py_DECREF(preferences_source);
+    Py_DECREF(machine_stack_source);
+    Py_DECREF(extruder_train_source);
+    Py_DECREF(definition_changes_source);
+    Py_DECREF(quality_changes_source);
+    Py_DECREF(quality_source);
+    Py_DECREF(user_source);
+    Py_DECREF(upgrade_preferences);
+    Py_DECREF(upgrade_stack);
+    Py_DECREF(upgrade_instance_container);
+    Py_DECREF(get_cfg_version);
+    Py_DECREF(upgrade);
+
+    PyObject* metadata = Py_BuildValue("{s:O,s:O}", "version_upgrade", version_upgrade, "sources", sources);
+    Py_DECREF(version_upgrade);
+    Py_DECREF(sources);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_version_upgrade_52_to_53(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_version_upgrade_52_to_53", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade52to53", "plugins.VersionUpgrade.VersionUpgrade52to53", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "version_upgrade", upgrade) != 0)
+    {
+        Py_DECREF(upgrade);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(upgrade);
+    return registered;
+}
+
+PyObject* plugin_entry_version_upgrade_53_to_54_metadata(PyObject*, PyObject*)
+{
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade53to54", "plugins.VersionUpgrade.VersionUpgrade53to54", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade_preferences = PyObject_GetAttrString(upgrade, "upgradePreferences");
+    PyObject* upgrade_stack = upgrade_preferences != nullptr ? PyObject_GetAttrString(upgrade, "upgradeStack") : nullptr;
+    PyObject* upgrade_instance_container = upgrade_stack != nullptr ? PyObject_GetAttrString(upgrade, "upgradeInstanceContainer") : nullptr;
+    PyObject* get_cfg_version = upgrade_instance_container != nullptr ? PyObject_GetAttrString(upgrade, "getCfgVersion") : nullptr;
+    if (upgrade_preferences == nullptr || upgrade_stack == nullptr || upgrade_instance_container == nullptr || get_cfg_version == nullptr)
+    {
+        Py_XDECREF(upgrade_preferences);
+        Py_XDECREF(upgrade_stack);
+        Py_XDECREF(upgrade_instance_container);
+        Py_XDECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    PyObject* version_upgrade = PyDict_New();
+    PyObject* sources = PyDict_New();
+    PyObject* preferences_key = Py_BuildValue("(si)", "preferences", 7000021);
+    PyObject* preferences_value = Py_BuildValue("(siO)", "preferences", 7000022, upgrade_preferences);
+    PyObject* machine_stack_key = Py_BuildValue("(si)", "machine_stack", 5000021);
+    PyObject* machine_stack_value = Py_BuildValue("(siO)", "machine_stack", 5000022, upgrade_stack);
+    PyObject* extruder_train_key = Py_BuildValue("(si)", "extruder_train", 5000021);
+    PyObject* extruder_train_value = Py_BuildValue("(siO)", "extruder_train", 5000022, upgrade_stack);
+    PyObject* definition_changes_key = Py_BuildValue("(si)", "definition_changes", 4000021);
+    PyObject* definition_changes_value = Py_BuildValue("(siO)", "definition_changes", 4000022, upgrade_instance_container);
+    PyObject* quality_changes_key = Py_BuildValue("(si)", "quality_changes", 4000021);
+    PyObject* quality_changes_value = Py_BuildValue("(siO)", "quality_changes", 4000022, upgrade_instance_container);
+    PyObject* quality_key = Py_BuildValue("(si)", "quality", 4000021);
+    PyObject* quality_value = Py_BuildValue("(siO)", "quality", 4000022, upgrade_instance_container);
+    PyObject* user_key = Py_BuildValue("(si)", "user", 4000021);
+    PyObject* user_value = Py_BuildValue("(siO)", "user", 4000022, upgrade_instance_container);
+    PyObject* intent_key = Py_BuildValue("(si)", "intent", 4000021);
+    PyObject* intent_value = Py_BuildValue("(siO)", "intent", 4000022, upgrade_instance_container);
+    PyObject* preferences_source = plugin_entry_build_source_metadata(get_cfg_version, {"."});
+    PyObject* machine_stack_source = plugin_entry_build_source_metadata(get_cfg_version, {"./machine_instances"});
+    PyObject* extruder_train_source = plugin_entry_build_source_metadata(get_cfg_version, {"./extruders"});
+    PyObject* definition_changes_source = plugin_entry_build_source_metadata(get_cfg_version, {"./definition_changes"});
+    PyObject* quality_changes_source = plugin_entry_build_source_metadata(get_cfg_version, {"./quality_changes"});
+    PyObject* quality_source = plugin_entry_build_source_metadata(get_cfg_version, {"./quality"});
+    PyObject* user_source = plugin_entry_build_source_metadata(get_cfg_version, {"./user"});
+    if (version_upgrade == nullptr || sources == nullptr ||
+        preferences_key == nullptr || preferences_value == nullptr ||
+        machine_stack_key == nullptr || machine_stack_value == nullptr ||
+        extruder_train_key == nullptr || extruder_train_value == nullptr ||
+        definition_changes_key == nullptr || definition_changes_value == nullptr ||
+        quality_changes_key == nullptr || quality_changes_value == nullptr ||
+        quality_key == nullptr || quality_value == nullptr ||
+        user_key == nullptr || user_value == nullptr ||
+        intent_key == nullptr || intent_value == nullptr ||
+        preferences_source == nullptr || machine_stack_source == nullptr || extruder_train_source == nullptr ||
+        definition_changes_source == nullptr || quality_changes_source == nullptr || quality_source == nullptr ||
+        user_source == nullptr ||
+        PyDict_SetItem(version_upgrade, preferences_key, preferences_value) != 0 ||
+        PyDict_SetItem(version_upgrade, machine_stack_key, machine_stack_value) != 0 ||
+        PyDict_SetItem(version_upgrade, extruder_train_key, extruder_train_value) != 0 ||
+        PyDict_SetItem(version_upgrade, definition_changes_key, definition_changes_value) != 0 ||
+        PyDict_SetItem(version_upgrade, quality_changes_key, quality_changes_value) != 0 ||
+        PyDict_SetItem(version_upgrade, quality_key, quality_value) != 0 ||
+        PyDict_SetItem(version_upgrade, user_key, user_value) != 0 ||
+        PyDict_SetItem(version_upgrade, intent_key, intent_value) != 0 ||
+        PyDict_SetItemString(sources, "preferences", preferences_source) != 0 ||
+        PyDict_SetItemString(sources, "machine_stack", machine_stack_source) != 0 ||
+        PyDict_SetItemString(sources, "extruder_train", extruder_train_source) != 0 ||
+        PyDict_SetItemString(sources, "definition_changes", definition_changes_source) != 0 ||
+        PyDict_SetItemString(sources, "quality_changes", quality_changes_source) != 0 ||
+        PyDict_SetItemString(sources, "quality", quality_source) != 0 ||
+        PyDict_SetItemString(sources, "user", user_source) != 0)
+    {
+        Py_XDECREF(version_upgrade);
+        Py_XDECREF(sources);
+        Py_XDECREF(preferences_key);
+        Py_XDECREF(preferences_value);
+        Py_XDECREF(machine_stack_key);
+        Py_XDECREF(machine_stack_value);
+        Py_XDECREF(extruder_train_key);
+        Py_XDECREF(extruder_train_value);
+        Py_XDECREF(definition_changes_key);
+        Py_XDECREF(definition_changes_value);
+        Py_XDECREF(quality_changes_key);
+        Py_XDECREF(quality_changes_value);
+        Py_XDECREF(quality_key);
+        Py_XDECREF(quality_value);
+        Py_XDECREF(user_key);
+        Py_XDECREF(user_value);
+        Py_XDECREF(intent_key);
+        Py_XDECREF(intent_value);
+        Py_XDECREF(preferences_source);
+        Py_XDECREF(machine_stack_source);
+        Py_XDECREF(extruder_train_source);
+        Py_XDECREF(definition_changes_source);
+        Py_XDECREF(quality_changes_source);
+        Py_XDECREF(quality_source);
+        Py_XDECREF(user_source);
+        Py_DECREF(upgrade_preferences);
+        Py_DECREF(upgrade_stack);
+        Py_DECREF(upgrade_instance_container);
+        Py_DECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    Py_DECREF(preferences_key);
+    Py_DECREF(preferences_value);
+    Py_DECREF(machine_stack_key);
+    Py_DECREF(machine_stack_value);
+    Py_DECREF(extruder_train_key);
+    Py_DECREF(extruder_train_value);
+    Py_DECREF(definition_changes_key);
+    Py_DECREF(definition_changes_value);
+    Py_DECREF(quality_changes_key);
+    Py_DECREF(quality_changes_value);
+    Py_DECREF(quality_key);
+    Py_DECREF(quality_value);
+    Py_DECREF(user_key);
+    Py_DECREF(user_value);
+    Py_DECREF(intent_key);
+    Py_DECREF(intent_value);
+    Py_DECREF(preferences_source);
+    Py_DECREF(machine_stack_source);
+    Py_DECREF(extruder_train_source);
+    Py_DECREF(definition_changes_source);
+    Py_DECREF(quality_changes_source);
+    Py_DECREF(quality_source);
+    Py_DECREF(user_source);
+    Py_DECREF(upgrade_preferences);
+    Py_DECREF(upgrade_stack);
+    Py_DECREF(upgrade_instance_container);
+    Py_DECREF(get_cfg_version);
+    Py_DECREF(upgrade);
+
+    PyObject* metadata = Py_BuildValue("{s:O,s:O}", "version_upgrade", version_upgrade, "sources", sources);
+    Py_DECREF(version_upgrade);
+    Py_DECREF(sources);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_version_upgrade_53_to_54(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_version_upgrade_53_to_54", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade53to54", "plugins.VersionUpgrade.VersionUpgrade53to54", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "version_upgrade", upgrade) != 0)
+    {
+        Py_DECREF(upgrade);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(upgrade);
+    return registered;
+}
+
+PyObject* plugin_entry_version_upgrade_54_to_55_metadata(PyObject*, PyObject*)
+{
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade54to55", "plugins.VersionUpgrade.VersionUpgrade54to55", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade_stack = PyObject_GetAttrString(upgrade, "upgradeStack");
+    PyObject* get_cfg_version = upgrade_stack != nullptr ? PyObject_GetAttrString(upgrade, "getCfgVersion") : nullptr;
+    if (upgrade_stack == nullptr || get_cfg_version == nullptr)
+    {
+        Py_XDECREF(upgrade_stack);
+        Py_XDECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    PyObject* version_upgrade = PyDict_New();
+    PyObject* sources = PyDict_New();
+    PyObject* machine_stack_key = Py_BuildValue("(si)", "machine_stack", 5000022);
+    PyObject* machine_stack_value = Py_BuildValue("(siO)", "machine_stack", 6000022, upgrade_stack);
+    PyObject* extruder_train_key = Py_BuildValue("(si)", "extruder_train", 5000022);
+    PyObject* extruder_train_value = Py_BuildValue("(siO)", "extruder_train", 6000022, upgrade_stack);
+    PyObject* machine_stack_source = plugin_entry_build_source_metadata(get_cfg_version, {"./machine_instances"});
+    PyObject* extruder_train_source = plugin_entry_build_source_metadata(get_cfg_version, {"./extruders"});
+    if (version_upgrade == nullptr || sources == nullptr ||
+        machine_stack_key == nullptr || machine_stack_value == nullptr ||
+        extruder_train_key == nullptr || extruder_train_value == nullptr ||
+        machine_stack_source == nullptr || extruder_train_source == nullptr ||
+        PyDict_SetItem(version_upgrade, machine_stack_key, machine_stack_value) != 0 ||
+        PyDict_SetItem(version_upgrade, extruder_train_key, extruder_train_value) != 0 ||
+        PyDict_SetItemString(sources, "machine_stack", machine_stack_source) != 0 ||
+        PyDict_SetItemString(sources, "extruder_train", extruder_train_source) != 0)
+    {
+        Py_XDECREF(version_upgrade);
+        Py_XDECREF(sources);
+        Py_XDECREF(machine_stack_key);
+        Py_XDECREF(machine_stack_value);
+        Py_XDECREF(extruder_train_key);
+        Py_XDECREF(extruder_train_value);
+        Py_XDECREF(machine_stack_source);
+        Py_XDECREF(extruder_train_source);
+        Py_DECREF(upgrade_stack);
+        Py_DECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    Py_DECREF(machine_stack_key);
+    Py_DECREF(machine_stack_value);
+    Py_DECREF(extruder_train_key);
+    Py_DECREF(extruder_train_value);
+    Py_DECREF(machine_stack_source);
+    Py_DECREF(extruder_train_source);
+    Py_DECREF(upgrade_stack);
+    Py_DECREF(get_cfg_version);
+    Py_DECREF(upgrade);
+
+    PyObject* metadata = Py_BuildValue("{s:O,s:O}", "version_upgrade", version_upgrade, "sources", sources);
+    Py_DECREF(version_upgrade);
+    Py_DECREF(sources);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_version_upgrade_54_to_55(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_version_upgrade_54_to_55", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade54to55", "plugins.VersionUpgrade.VersionUpgrade54to55", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "version_upgrade", upgrade) != 0)
+    {
+        Py_DECREF(upgrade);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(upgrade);
+    return registered;
+}
+
+PyObject* plugin_entry_version_upgrade_56_to_57_metadata(PyObject*, PyObject*)
+{
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade56to57", "plugins.VersionUpgrade.VersionUpgrade56to57", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade_preferences = PyObject_GetAttrString(upgrade, "upgradePreferences");
+    PyObject* upgrade_stack = upgrade_preferences != nullptr ? PyObject_GetAttrString(upgrade, "upgradeStack") : nullptr;
+    PyObject* upgrade_instance_container = upgrade_stack != nullptr ? PyObject_GetAttrString(upgrade, "upgradeInstanceContainer") : nullptr;
+    PyObject* get_cfg_version = upgrade_instance_container != nullptr ? PyObject_GetAttrString(upgrade, "getCfgVersion") : nullptr;
+    if (upgrade_preferences == nullptr || upgrade_stack == nullptr || upgrade_instance_container == nullptr || get_cfg_version == nullptr)
+    {
+        Py_XDECREF(upgrade_preferences);
+        Py_XDECREF(upgrade_stack);
+        Py_XDECREF(upgrade_instance_container);
+        Py_XDECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    PyObject* version_upgrade = PyDict_New();
+    PyObject* sources = PyDict_New();
+    PyObject* preferences_key = Py_BuildValue("(si)", "preferences", 7000022);
+    PyObject* preferences_value = Py_BuildValue("(siO)", "preferences", 7000023, upgrade_preferences);
+    PyObject* machine_stack_key = Py_BuildValue("(si)", "machine_stack", 6000022);
+    PyObject* machine_stack_value = Py_BuildValue("(siO)", "machine_stack", 6000023, upgrade_stack);
+    PyObject* extruder_train_key = Py_BuildValue("(si)", "extruder_train", 6000022);
+    PyObject* extruder_train_value = Py_BuildValue("(siO)", "extruder_train", 6000023, upgrade_stack);
+    PyObject* definition_changes_key = Py_BuildValue("(si)", "definition_changes", 4000022);
+    PyObject* definition_changes_value = Py_BuildValue("(siO)", "definition_changes", 4000023, upgrade_instance_container);
+    PyObject* quality_changes_key = Py_BuildValue("(si)", "quality_changes", 4000022);
+    PyObject* quality_changes_value = Py_BuildValue("(siO)", "quality_changes", 4000023, upgrade_instance_container);
+    PyObject* quality_key = Py_BuildValue("(si)", "quality", 4000022);
+    PyObject* quality_value = Py_BuildValue("(siO)", "quality", 4000023, upgrade_instance_container);
+    PyObject* user_key = Py_BuildValue("(si)", "user", 4000022);
+    PyObject* user_value = Py_BuildValue("(siO)", "user", 4000023, upgrade_instance_container);
+    PyObject* intent_key = Py_BuildValue("(si)", "intent", 4000022);
+    PyObject* intent_value = Py_BuildValue("(siO)", "intent", 4000023, upgrade_instance_container);
+    PyObject* preferences_source = plugin_entry_build_source_metadata(get_cfg_version, {"."});
+    PyObject* machine_stack_source = plugin_entry_build_source_metadata(get_cfg_version, {"./machine_instances"});
+    PyObject* extruder_train_source = plugin_entry_build_source_metadata(get_cfg_version, {"./extruders"});
+    PyObject* definition_changes_source = plugin_entry_build_source_metadata(get_cfg_version, {"./definition_changes"});
+    PyObject* quality_changes_source = plugin_entry_build_source_metadata(get_cfg_version, {"./quality_changes"});
+    PyObject* quality_source = plugin_entry_build_source_metadata(get_cfg_version, {"./quality"});
+    PyObject* user_source = plugin_entry_build_source_metadata(get_cfg_version, {"./user"});
+    if (version_upgrade == nullptr || sources == nullptr ||
+        preferences_key == nullptr || preferences_value == nullptr ||
+        machine_stack_key == nullptr || machine_stack_value == nullptr ||
+        extruder_train_key == nullptr || extruder_train_value == nullptr ||
+        definition_changes_key == nullptr || definition_changes_value == nullptr ||
+        quality_changes_key == nullptr || quality_changes_value == nullptr ||
+        quality_key == nullptr || quality_value == nullptr ||
+        user_key == nullptr || user_value == nullptr ||
+        intent_key == nullptr || intent_value == nullptr ||
+        preferences_source == nullptr || machine_stack_source == nullptr || extruder_train_source == nullptr ||
+        definition_changes_source == nullptr || quality_changes_source == nullptr || quality_source == nullptr ||
+        user_source == nullptr ||
+        PyDict_SetItem(version_upgrade, preferences_key, preferences_value) != 0 ||
+        PyDict_SetItem(version_upgrade, machine_stack_key, machine_stack_value) != 0 ||
+        PyDict_SetItem(version_upgrade, extruder_train_key, extruder_train_value) != 0 ||
+        PyDict_SetItem(version_upgrade, definition_changes_key, definition_changes_value) != 0 ||
+        PyDict_SetItem(version_upgrade, quality_changes_key, quality_changes_value) != 0 ||
+        PyDict_SetItem(version_upgrade, quality_key, quality_value) != 0 ||
+        PyDict_SetItem(version_upgrade, user_key, user_value) != 0 ||
+        PyDict_SetItem(version_upgrade, intent_key, intent_value) != 0 ||
+        PyDict_SetItemString(sources, "preferences", preferences_source) != 0 ||
+        PyDict_SetItemString(sources, "machine_stack", machine_stack_source) != 0 ||
+        PyDict_SetItemString(sources, "extruder_train", extruder_train_source) != 0 ||
+        PyDict_SetItemString(sources, "definition_changes", definition_changes_source) != 0 ||
+        PyDict_SetItemString(sources, "quality_changes", quality_changes_source) != 0 ||
+        PyDict_SetItemString(sources, "quality", quality_source) != 0 ||
+        PyDict_SetItemString(sources, "user", user_source) != 0)
+    {
+        Py_XDECREF(version_upgrade);
+        Py_XDECREF(sources);
+        Py_XDECREF(preferences_key);
+        Py_XDECREF(preferences_value);
+        Py_XDECREF(machine_stack_key);
+        Py_XDECREF(machine_stack_value);
+        Py_XDECREF(extruder_train_key);
+        Py_XDECREF(extruder_train_value);
+        Py_XDECREF(definition_changes_key);
+        Py_XDECREF(definition_changes_value);
+        Py_XDECREF(quality_changes_key);
+        Py_XDECREF(quality_changes_value);
+        Py_XDECREF(quality_key);
+        Py_XDECREF(quality_value);
+        Py_XDECREF(user_key);
+        Py_XDECREF(user_value);
+        Py_XDECREF(intent_key);
+        Py_XDECREF(intent_value);
+        Py_XDECREF(preferences_source);
+        Py_XDECREF(machine_stack_source);
+        Py_XDECREF(extruder_train_source);
+        Py_XDECREF(definition_changes_source);
+        Py_XDECREF(quality_changes_source);
+        Py_XDECREF(quality_source);
+        Py_XDECREF(user_source);
+        Py_DECREF(upgrade_preferences);
+        Py_DECREF(upgrade_stack);
+        Py_DECREF(upgrade_instance_container);
+        Py_DECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    Py_DECREF(preferences_key);
+    Py_DECREF(preferences_value);
+    Py_DECREF(machine_stack_key);
+    Py_DECREF(machine_stack_value);
+    Py_DECREF(extruder_train_key);
+    Py_DECREF(extruder_train_value);
+    Py_DECREF(definition_changes_key);
+    Py_DECREF(definition_changes_value);
+    Py_DECREF(quality_changes_key);
+    Py_DECREF(quality_changes_value);
+    Py_DECREF(quality_key);
+    Py_DECREF(quality_value);
+    Py_DECREF(user_key);
+    Py_DECREF(user_value);
+    Py_DECREF(intent_key);
+    Py_DECREF(intent_value);
+    Py_DECREF(preferences_source);
+    Py_DECREF(machine_stack_source);
+    Py_DECREF(extruder_train_source);
+    Py_DECREF(definition_changes_source);
+    Py_DECREF(quality_changes_source);
+    Py_DECREF(quality_source);
+    Py_DECREF(user_source);
+    Py_DECREF(upgrade_preferences);
+    Py_DECREF(upgrade_stack);
+    Py_DECREF(upgrade_instance_container);
+    Py_DECREF(get_cfg_version);
+    Py_DECREF(upgrade);
+
+    PyObject* metadata = Py_BuildValue("{s:O,s:O}", "version_upgrade", version_upgrade, "sources", sources);
+    Py_DECREF(version_upgrade);
+    Py_DECREF(sources);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_version_upgrade_56_to_57(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_version_upgrade_56_to_57", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade56to57", "plugins.VersionUpgrade.VersionUpgrade56to57", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "version_upgrade", upgrade) != 0)
+    {
+        Py_DECREF(upgrade);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(upgrade);
+    return registered;
+}
+
+PyObject* plugin_entry_version_upgrade_58_to_59_metadata(PyObject*, PyObject*)
+{
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade58to59", "plugins.VersionUpgrade.VersionUpgrade58to59", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade_preferences = PyObject_GetAttrString(upgrade, "upgradePreferences");
+    PyObject* upgrade_stack = upgrade_preferences != nullptr ? PyObject_GetAttrString(upgrade, "upgradeStack") : nullptr;
+    PyObject* upgrade_instance_container = upgrade_stack != nullptr ? PyObject_GetAttrString(upgrade, "upgradeInstanceContainer") : nullptr;
+    PyObject* get_cfg_version = upgrade_instance_container != nullptr ? PyObject_GetAttrString(upgrade, "getCfgVersion") : nullptr;
+    if (upgrade_preferences == nullptr || upgrade_stack == nullptr || upgrade_instance_container == nullptr || get_cfg_version == nullptr)
+    {
+        Py_XDECREF(upgrade_preferences);
+        Py_XDECREF(upgrade_stack);
+        Py_XDECREF(upgrade_instance_container);
+        Py_XDECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    PyObject* version_upgrade = PyDict_New();
+    PyObject* sources = PyDict_New();
+    PyObject* preferences_key = Py_BuildValue("(si)", "preferences", 7000023);
+    PyObject* preferences_value = Py_BuildValue("(siO)", "preferences", 7000024, upgrade_preferences);
+    PyObject* machine_stack_key = Py_BuildValue("(si)", "machine_stack", 6000023);
+    PyObject* machine_stack_value = Py_BuildValue("(siO)", "machine_stack", 6000024, upgrade_stack);
+    PyObject* extruder_train_key = Py_BuildValue("(si)", "extruder_train", 6000023);
+    PyObject* extruder_train_value = Py_BuildValue("(siO)", "extruder_train", 6000024, upgrade_stack);
+    PyObject* definition_changes_key = Py_BuildValue("(si)", "definition_changes", 4000023);
+    PyObject* definition_changes_value = Py_BuildValue("(siO)", "definition_changes", 4000024, upgrade_instance_container);
+    PyObject* quality_changes_key = Py_BuildValue("(si)", "quality_changes", 4000023);
+    PyObject* quality_changes_value = Py_BuildValue("(siO)", "quality_changes", 4000024, upgrade_instance_container);
+    PyObject* quality_key = Py_BuildValue("(si)", "quality", 4000023);
+    PyObject* quality_value = Py_BuildValue("(siO)", "quality", 4000024, upgrade_instance_container);
+    PyObject* user_key = Py_BuildValue("(si)", "user", 4000023);
+    PyObject* user_value = Py_BuildValue("(siO)", "user", 4000024, upgrade_instance_container);
+    PyObject* intent_key = Py_BuildValue("(si)", "intent", 4000023);
+    PyObject* intent_value = Py_BuildValue("(siO)", "intent", 4000024, upgrade_instance_container);
+    PyObject* preferences_source = plugin_entry_build_source_metadata(get_cfg_version, {"."});
+    PyObject* machine_stack_source = plugin_entry_build_source_metadata(get_cfg_version, {"./machine_instances"});
+    PyObject* extruder_train_source = plugin_entry_build_source_metadata(get_cfg_version, {"./extruders"});
+    PyObject* definition_changes_source = plugin_entry_build_source_metadata(get_cfg_version, {"./definition_changes"});
+    PyObject* quality_changes_source = plugin_entry_build_source_metadata(get_cfg_version, {"./quality_changes"});
+    PyObject* quality_source = plugin_entry_build_source_metadata(get_cfg_version, {"./quality"});
+    PyObject* user_source = plugin_entry_build_source_metadata(get_cfg_version, {"./user"});
+    if (version_upgrade == nullptr || sources == nullptr ||
+        preferences_key == nullptr || preferences_value == nullptr ||
+        machine_stack_key == nullptr || machine_stack_value == nullptr ||
+        extruder_train_key == nullptr || extruder_train_value == nullptr ||
+        definition_changes_key == nullptr || definition_changes_value == nullptr ||
+        quality_changes_key == nullptr || quality_changes_value == nullptr ||
+        quality_key == nullptr || quality_value == nullptr ||
+        user_key == nullptr || user_value == nullptr ||
+        intent_key == nullptr || intent_value == nullptr ||
+        preferences_source == nullptr || machine_stack_source == nullptr || extruder_train_source == nullptr ||
+        definition_changes_source == nullptr || quality_changes_source == nullptr || quality_source == nullptr ||
+        user_source == nullptr ||
+        PyDict_SetItem(version_upgrade, preferences_key, preferences_value) != 0 ||
+        PyDict_SetItem(version_upgrade, machine_stack_key, machine_stack_value) != 0 ||
+        PyDict_SetItem(version_upgrade, extruder_train_key, extruder_train_value) != 0 ||
+        PyDict_SetItem(version_upgrade, definition_changes_key, definition_changes_value) != 0 ||
+        PyDict_SetItem(version_upgrade, quality_changes_key, quality_changes_value) != 0 ||
+        PyDict_SetItem(version_upgrade, quality_key, quality_value) != 0 ||
+        PyDict_SetItem(version_upgrade, user_key, user_value) != 0 ||
+        PyDict_SetItem(version_upgrade, intent_key, intent_value) != 0 ||
+        PyDict_SetItemString(sources, "preferences", preferences_source) != 0 ||
+        PyDict_SetItemString(sources, "machine_stack", machine_stack_source) != 0 ||
+        PyDict_SetItemString(sources, "extruder_train", extruder_train_source) != 0 ||
+        PyDict_SetItemString(sources, "definition_changes", definition_changes_source) != 0 ||
+        PyDict_SetItemString(sources, "quality_changes", quality_changes_source) != 0 ||
+        PyDict_SetItemString(sources, "quality", quality_source) != 0 ||
+        PyDict_SetItemString(sources, "user", user_source) != 0)
+    {
+        Py_XDECREF(version_upgrade);
+        Py_XDECREF(sources);
+        Py_XDECREF(preferences_key);
+        Py_XDECREF(preferences_value);
+        Py_XDECREF(machine_stack_key);
+        Py_XDECREF(machine_stack_value);
+        Py_XDECREF(extruder_train_key);
+        Py_XDECREF(extruder_train_value);
+        Py_XDECREF(definition_changes_key);
+        Py_XDECREF(definition_changes_value);
+        Py_XDECREF(quality_changes_key);
+        Py_XDECREF(quality_changes_value);
+        Py_XDECREF(quality_key);
+        Py_XDECREF(quality_value);
+        Py_XDECREF(user_key);
+        Py_XDECREF(user_value);
+        Py_XDECREF(intent_key);
+        Py_XDECREF(intent_value);
+        Py_XDECREF(preferences_source);
+        Py_XDECREF(machine_stack_source);
+        Py_XDECREF(extruder_train_source);
+        Py_XDECREF(definition_changes_source);
+        Py_XDECREF(quality_changes_source);
+        Py_XDECREF(quality_source);
+        Py_XDECREF(user_source);
+        Py_DECREF(upgrade_preferences);
+        Py_DECREF(upgrade_stack);
+        Py_DECREF(upgrade_instance_container);
+        Py_DECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    Py_DECREF(preferences_key);
+    Py_DECREF(preferences_value);
+    Py_DECREF(machine_stack_key);
+    Py_DECREF(machine_stack_value);
+    Py_DECREF(extruder_train_key);
+    Py_DECREF(extruder_train_value);
+    Py_DECREF(definition_changes_key);
+    Py_DECREF(definition_changes_value);
+    Py_DECREF(quality_changes_key);
+    Py_DECREF(quality_changes_value);
+    Py_DECREF(quality_key);
+    Py_DECREF(quality_value);
+    Py_DECREF(user_key);
+    Py_DECREF(user_value);
+    Py_DECREF(intent_key);
+    Py_DECREF(intent_value);
+    Py_DECREF(preferences_source);
+    Py_DECREF(machine_stack_source);
+    Py_DECREF(extruder_train_source);
+    Py_DECREF(definition_changes_source);
+    Py_DECREF(quality_changes_source);
+    Py_DECREF(quality_source);
+    Py_DECREF(user_source);
+    Py_DECREF(upgrade_preferences);
+    Py_DECREF(upgrade_stack);
+    Py_DECREF(upgrade_instance_container);
+    Py_DECREF(get_cfg_version);
+    Py_DECREF(upgrade);
+
+    PyObject* metadata = Py_BuildValue("{s:O,s:O}", "version_upgrade", version_upgrade, "sources", sources);
+    Py_DECREF(version_upgrade);
+    Py_DECREF(sources);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_version_upgrade_58_to_59(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_version_upgrade_58_to_59", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade58to59", "plugins.VersionUpgrade.VersionUpgrade58to59", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "version_upgrade", upgrade) != 0)
+    {
+        Py_DECREF(upgrade);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(upgrade);
+    return registered;
+}
+
+PyObject* plugin_entry_version_upgrade_59_to_510_metadata(PyObject*, PyObject*)
+{
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade59to510", "plugins.VersionUpgrade.VersionUpgrade59to510", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade_preferences = PyObject_GetAttrString(upgrade, "upgradePreferences");
+    PyObject* upgrade_stack = upgrade_preferences != nullptr ? PyObject_GetAttrString(upgrade, "upgradeStack") : nullptr;
+    PyObject* upgrade_instance_container = upgrade_stack != nullptr ? PyObject_GetAttrString(upgrade, "upgradeInstanceContainer") : nullptr;
+    PyObject* get_cfg_version = upgrade_instance_container != nullptr ? PyObject_GetAttrString(upgrade, "getCfgVersion") : nullptr;
+    if (upgrade_preferences == nullptr || upgrade_stack == nullptr || upgrade_instance_container == nullptr || get_cfg_version == nullptr)
+    {
+        Py_XDECREF(upgrade_preferences);
+        Py_XDECREF(upgrade_stack);
+        Py_XDECREF(upgrade_instance_container);
+        Py_XDECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    PyObject* version_upgrade = PyDict_New();
+    PyObject* sources = PyDict_New();
+    PyObject* preferences_key = Py_BuildValue("(si)", "preferences", 7000024);
+    PyObject* preferences_value = Py_BuildValue("(siO)", "preferences", 7000025, upgrade_preferences);
+    PyObject* machine_stack_key = Py_BuildValue("(si)", "machine_stack", 6000024);
+    PyObject* machine_stack_value = Py_BuildValue("(siO)", "machine_stack", 6000025, upgrade_stack);
+    PyObject* extruder_train_key = Py_BuildValue("(si)", "extruder_train", 6000024);
+    PyObject* extruder_train_value = Py_BuildValue("(siO)", "extruder_train", 6000025, upgrade_stack);
+    PyObject* definition_changes_key = Py_BuildValue("(si)", "definition_changes", 4000024);
+    PyObject* definition_changes_value = Py_BuildValue("(siO)", "definition_changes", 4000025, upgrade_instance_container);
+    PyObject* quality_changes_key = Py_BuildValue("(si)", "quality_changes", 4000024);
+    PyObject* quality_changes_value = Py_BuildValue("(siO)", "quality_changes", 4000025, upgrade_instance_container);
+    PyObject* quality_key = Py_BuildValue("(si)", "quality", 4000024);
+    PyObject* quality_value = Py_BuildValue("(siO)", "quality", 4000025, upgrade_instance_container);
+    PyObject* user_key = Py_BuildValue("(si)", "user", 4000024);
+    PyObject* user_value = Py_BuildValue("(siO)", "user", 4000025, upgrade_instance_container);
+    PyObject* intent_key = Py_BuildValue("(si)", "intent", 4000024);
+    PyObject* intent_value = Py_BuildValue("(siO)", "intent", 4000025, upgrade_instance_container);
+    PyObject* preferences_source = plugin_entry_build_source_metadata(get_cfg_version, {"."});
+    PyObject* machine_stack_source = plugin_entry_build_source_metadata(get_cfg_version, {"./machine_instances"});
+    PyObject* extruder_train_source = plugin_entry_build_source_metadata(get_cfg_version, {"./extruders"});
+    PyObject* definition_changes_source = plugin_entry_build_source_metadata(get_cfg_version, {"./definition_changes"});
+    PyObject* quality_changes_source = plugin_entry_build_source_metadata(get_cfg_version, {"./quality_changes"});
+    PyObject* quality_source = plugin_entry_build_source_metadata(get_cfg_version, {"./quality"});
+    PyObject* user_source = plugin_entry_build_source_metadata(get_cfg_version, {"./user"});
+    if (version_upgrade == nullptr || sources == nullptr ||
+        preferences_key == nullptr || preferences_value == nullptr ||
+        machine_stack_key == nullptr || machine_stack_value == nullptr ||
+        extruder_train_key == nullptr || extruder_train_value == nullptr ||
+        definition_changes_key == nullptr || definition_changes_value == nullptr ||
+        quality_changes_key == nullptr || quality_changes_value == nullptr ||
+        quality_key == nullptr || quality_value == nullptr ||
+        user_key == nullptr || user_value == nullptr ||
+        intent_key == nullptr || intent_value == nullptr ||
+        preferences_source == nullptr || machine_stack_source == nullptr || extruder_train_source == nullptr ||
+        definition_changes_source == nullptr || quality_changes_source == nullptr || quality_source == nullptr ||
+        user_source == nullptr ||
+        PyDict_SetItem(version_upgrade, preferences_key, preferences_value) != 0 ||
+        PyDict_SetItem(version_upgrade, machine_stack_key, machine_stack_value) != 0 ||
+        PyDict_SetItem(version_upgrade, extruder_train_key, extruder_train_value) != 0 ||
+        PyDict_SetItem(version_upgrade, definition_changes_key, definition_changes_value) != 0 ||
+        PyDict_SetItem(version_upgrade, quality_changes_key, quality_changes_value) != 0 ||
+        PyDict_SetItem(version_upgrade, quality_key, quality_value) != 0 ||
+        PyDict_SetItem(version_upgrade, user_key, user_value) != 0 ||
+        PyDict_SetItem(version_upgrade, intent_key, intent_value) != 0 ||
+        PyDict_SetItemString(sources, "preferences", preferences_source) != 0 ||
+        PyDict_SetItemString(sources, "machine_stack", machine_stack_source) != 0 ||
+        PyDict_SetItemString(sources, "extruder_train", extruder_train_source) != 0 ||
+        PyDict_SetItemString(sources, "definition_changes", definition_changes_source) != 0 ||
+        PyDict_SetItemString(sources, "quality_changes", quality_changes_source) != 0 ||
+        PyDict_SetItemString(sources, "quality", quality_source) != 0 ||
+        PyDict_SetItemString(sources, "user", user_source) != 0)
+    {
+        Py_XDECREF(version_upgrade);
+        Py_XDECREF(sources);
+        Py_XDECREF(preferences_key);
+        Py_XDECREF(preferences_value);
+        Py_XDECREF(machine_stack_key);
+        Py_XDECREF(machine_stack_value);
+        Py_XDECREF(extruder_train_key);
+        Py_XDECREF(extruder_train_value);
+        Py_XDECREF(definition_changes_key);
+        Py_XDECREF(definition_changes_value);
+        Py_XDECREF(quality_changes_key);
+        Py_XDECREF(quality_changes_value);
+        Py_XDECREF(quality_key);
+        Py_XDECREF(quality_value);
+        Py_XDECREF(user_key);
+        Py_XDECREF(user_value);
+        Py_XDECREF(intent_key);
+        Py_XDECREF(intent_value);
+        Py_XDECREF(preferences_source);
+        Py_XDECREF(machine_stack_source);
+        Py_XDECREF(extruder_train_source);
+        Py_XDECREF(definition_changes_source);
+        Py_XDECREF(quality_changes_source);
+        Py_XDECREF(quality_source);
+        Py_XDECREF(user_source);
+        Py_DECREF(upgrade_preferences);
+        Py_DECREF(upgrade_stack);
+        Py_DECREF(upgrade_instance_container);
+        Py_DECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    Py_DECREF(preferences_key);
+    Py_DECREF(preferences_value);
+    Py_DECREF(machine_stack_key);
+    Py_DECREF(machine_stack_value);
+    Py_DECREF(extruder_train_key);
+    Py_DECREF(extruder_train_value);
+    Py_DECREF(definition_changes_key);
+    Py_DECREF(definition_changes_value);
+    Py_DECREF(quality_changes_key);
+    Py_DECREF(quality_changes_value);
+    Py_DECREF(quality_key);
+    Py_DECREF(quality_value);
+    Py_DECREF(user_key);
+    Py_DECREF(user_value);
+    Py_DECREF(intent_key);
+    Py_DECREF(intent_value);
+    Py_DECREF(preferences_source);
+    Py_DECREF(machine_stack_source);
+    Py_DECREF(extruder_train_source);
+    Py_DECREF(definition_changes_source);
+    Py_DECREF(quality_changes_source);
+    Py_DECREF(quality_source);
+    Py_DECREF(user_source);
+    Py_DECREF(upgrade_preferences);
+    Py_DECREF(upgrade_stack);
+    Py_DECREF(upgrade_instance_container);
+    Py_DECREF(get_cfg_version);
+    Py_DECREF(upgrade);
+
+    PyObject* metadata = Py_BuildValue("{s:O,s:O}", "version_upgrade", version_upgrade, "sources", sources);
+    Py_DECREF(version_upgrade);
+    Py_DECREF(sources);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_version_upgrade_59_to_510(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_version_upgrade_59_to_510", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade59to510", "plugins.VersionUpgrade.VersionUpgrade59to510", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "version_upgrade", upgrade) != 0)
+    {
+        Py_DECREF(upgrade);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(upgrade);
+    return registered;
+}
+
+PyObject* plugin_entry_version_upgrade_511_to_512_metadata(PyObject*, PyObject*)
+{
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade511to512", "plugins.VersionUpgrade.VersionUpgrade511to512", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade_preferences = PyObject_GetAttrString(upgrade, "upgradePreferences");
+    PyObject* upgrade_stack = upgrade_preferences != nullptr ? PyObject_GetAttrString(upgrade, "upgradeStack") : nullptr;
+    PyObject* upgrade_instance_container = upgrade_stack != nullptr ? PyObject_GetAttrString(upgrade, "upgradeInstanceContainer") : nullptr;
+    PyObject* get_cfg_version = upgrade_instance_container != nullptr ? PyObject_GetAttrString(upgrade, "getCfgVersion") : nullptr;
+    if (upgrade_preferences == nullptr || upgrade_stack == nullptr || upgrade_instance_container == nullptr || get_cfg_version == nullptr)
+    {
+        Py_XDECREF(upgrade_preferences);
+        Py_XDECREF(upgrade_stack);
+        Py_XDECREF(upgrade_instance_container);
+        Py_XDECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    PyObject* version_upgrade = PyDict_New();
+    PyObject* sources = PyDict_New();
+    PyObject* preferences_key = Py_BuildValue("(si)", "preferences", 7000025);
+    PyObject* preferences_value = Py_BuildValue("(siO)", "preferences", 7000026, upgrade_preferences);
+    PyObject* machine_stack_key = Py_BuildValue("(si)", "machine_stack", 6000025);
+    PyObject* machine_stack_value = Py_BuildValue("(siO)", "machine_stack", 6000026, upgrade_stack);
+    PyObject* extruder_train_key = Py_BuildValue("(si)", "extruder_train", 6000025);
+    PyObject* extruder_train_value = Py_BuildValue("(siO)", "extruder_train", 6000026, upgrade_stack);
+    PyObject* definition_changes_key = Py_BuildValue("(si)", "definition_changes", 4000025);
+    PyObject* definition_changes_value = Py_BuildValue("(siO)", "definition_changes", 4000026, upgrade_instance_container);
+    PyObject* quality_changes_key = Py_BuildValue("(si)", "quality_changes", 4000025);
+    PyObject* quality_changes_value = Py_BuildValue("(siO)", "quality_changes", 4000026, upgrade_instance_container);
+    PyObject* quality_key = Py_BuildValue("(si)", "quality", 4000025);
+    PyObject* quality_value = Py_BuildValue("(siO)", "quality", 4000026, upgrade_instance_container);
+    PyObject* user_key = Py_BuildValue("(si)", "user", 4000025);
+    PyObject* user_value = Py_BuildValue("(siO)", "user", 4000026, upgrade_instance_container);
+    PyObject* intent_key = Py_BuildValue("(si)", "intent", 4000025);
+    PyObject* intent_value = Py_BuildValue("(siO)", "intent", 4000026, upgrade_instance_container);
+    PyObject* preferences_source = plugin_entry_build_source_metadata(get_cfg_version, {"."});
+    PyObject* machine_stack_source = plugin_entry_build_source_metadata(get_cfg_version, {"./machine_instances"});
+    PyObject* extruder_train_source = plugin_entry_build_source_metadata(get_cfg_version, {"./extruders"});
+    PyObject* definition_changes_source = plugin_entry_build_source_metadata(get_cfg_version, {"./definition_changes"});
+    PyObject* quality_changes_source = plugin_entry_build_source_metadata(get_cfg_version, {"./quality_changes"});
+    PyObject* quality_source = plugin_entry_build_source_metadata(get_cfg_version, {"./quality"});
+    PyObject* user_source = plugin_entry_build_source_metadata(get_cfg_version, {"./user"});
+    if (version_upgrade == nullptr || sources == nullptr ||
+        preferences_key == nullptr || preferences_value == nullptr ||
+        machine_stack_key == nullptr || machine_stack_value == nullptr ||
+        extruder_train_key == nullptr || extruder_train_value == nullptr ||
+        definition_changes_key == nullptr || definition_changes_value == nullptr ||
+        quality_changes_key == nullptr || quality_changes_value == nullptr ||
+        quality_key == nullptr || quality_value == nullptr ||
+        user_key == nullptr || user_value == nullptr ||
+        intent_key == nullptr || intent_value == nullptr ||
+        preferences_source == nullptr || machine_stack_source == nullptr || extruder_train_source == nullptr ||
+        definition_changes_source == nullptr || quality_changes_source == nullptr || quality_source == nullptr ||
+        user_source == nullptr ||
+        PyDict_SetItem(version_upgrade, preferences_key, preferences_value) != 0 ||
+        PyDict_SetItem(version_upgrade, machine_stack_key, machine_stack_value) != 0 ||
+        PyDict_SetItem(version_upgrade, extruder_train_key, extruder_train_value) != 0 ||
+        PyDict_SetItem(version_upgrade, definition_changes_key, definition_changes_value) != 0 ||
+        PyDict_SetItem(version_upgrade, quality_changes_key, quality_changes_value) != 0 ||
+        PyDict_SetItem(version_upgrade, quality_key, quality_value) != 0 ||
+        PyDict_SetItem(version_upgrade, user_key, user_value) != 0 ||
+        PyDict_SetItem(version_upgrade, intent_key, intent_value) != 0 ||
+        PyDict_SetItemString(sources, "preferences", preferences_source) != 0 ||
+        PyDict_SetItemString(sources, "machine_stack", machine_stack_source) != 0 ||
+        PyDict_SetItemString(sources, "extruder_train", extruder_train_source) != 0 ||
+        PyDict_SetItemString(sources, "definition_changes", definition_changes_source) != 0 ||
+        PyDict_SetItemString(sources, "quality_changes", quality_changes_source) != 0 ||
+        PyDict_SetItemString(sources, "quality", quality_source) != 0 ||
+        PyDict_SetItemString(sources, "user", user_source) != 0)
+    {
+        Py_XDECREF(version_upgrade);
+        Py_XDECREF(sources);
+        Py_XDECREF(preferences_key);
+        Py_XDECREF(preferences_value);
+        Py_XDECREF(machine_stack_key);
+        Py_XDECREF(machine_stack_value);
+        Py_XDECREF(extruder_train_key);
+        Py_XDECREF(extruder_train_value);
+        Py_XDECREF(definition_changes_key);
+        Py_XDECREF(definition_changes_value);
+        Py_XDECREF(quality_changes_key);
+        Py_XDECREF(quality_changes_value);
+        Py_XDECREF(quality_key);
+        Py_XDECREF(quality_value);
+        Py_XDECREF(user_key);
+        Py_XDECREF(user_value);
+        Py_XDECREF(intent_key);
+        Py_XDECREF(intent_value);
+        Py_XDECREF(preferences_source);
+        Py_XDECREF(machine_stack_source);
+        Py_XDECREF(extruder_train_source);
+        Py_XDECREF(definition_changes_source);
+        Py_XDECREF(quality_changes_source);
+        Py_XDECREF(quality_source);
+        Py_XDECREF(user_source);
+        Py_DECREF(upgrade_preferences);
+        Py_DECREF(upgrade_stack);
+        Py_DECREF(upgrade_instance_container);
+        Py_DECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    Py_DECREF(preferences_key);
+    Py_DECREF(preferences_value);
+    Py_DECREF(machine_stack_key);
+    Py_DECREF(machine_stack_value);
+    Py_DECREF(extruder_train_key);
+    Py_DECREF(extruder_train_value);
+    Py_DECREF(definition_changes_key);
+    Py_DECREF(definition_changes_value);
+    Py_DECREF(quality_changes_key);
+    Py_DECREF(quality_changes_value);
+    Py_DECREF(quality_key);
+    Py_DECREF(quality_value);
+    Py_DECREF(user_key);
+    Py_DECREF(user_value);
+    Py_DECREF(intent_key);
+    Py_DECREF(intent_value);
+    Py_DECREF(preferences_source);
+    Py_DECREF(machine_stack_source);
+    Py_DECREF(extruder_train_source);
+    Py_DECREF(definition_changes_source);
+    Py_DECREF(quality_changes_source);
+    Py_DECREF(quality_source);
+    Py_DECREF(user_source);
+    Py_DECREF(upgrade_preferences);
+    Py_DECREF(upgrade_stack);
+    Py_DECREF(upgrade_instance_container);
+    Py_DECREF(get_cfg_version);
+    Py_DECREF(upgrade);
+
+    PyObject* metadata = Py_BuildValue("{s:O,s:O}", "version_upgrade", version_upgrade, "sources", sources);
+    Py_DECREF(version_upgrade);
+    Py_DECREF(sources);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_version_upgrade_511_to_512(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_version_upgrade_511_to_512", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade511to512", "plugins.VersionUpgrade.VersionUpgrade511to512", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "version_upgrade", upgrade) != 0)
+    {
+        Py_DECREF(upgrade);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(upgrade);
+    return registered;
+}
+
+PyObject* plugin_entry_version_upgrade_512_to_513_metadata(PyObject*, PyObject*)
+{
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade512to513", "plugins.VersionUpgrade.VersionUpgrade512to513", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade_preferences = PyObject_GetAttrString(upgrade, "upgradePreferences");
+    PyObject* upgrade_stack = upgrade_preferences != nullptr ? PyObject_GetAttrString(upgrade, "upgradeStack") : nullptr;
+    PyObject* upgrade_instance_container = upgrade_stack != nullptr ? PyObject_GetAttrString(upgrade, "upgradeInstanceContainer") : nullptr;
+    PyObject* get_cfg_version = upgrade_instance_container != nullptr ? PyObject_GetAttrString(upgrade, "getCfgVersion") : nullptr;
+    if (upgrade_preferences == nullptr || upgrade_stack == nullptr || upgrade_instance_container == nullptr || get_cfg_version == nullptr)
+    {
+        Py_XDECREF(upgrade_preferences);
+        Py_XDECREF(upgrade_stack);
+        Py_XDECREF(upgrade_instance_container);
+        Py_XDECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    PyObject* version_upgrade = PyDict_New();
+    PyObject* sources = PyDict_New();
+    PyObject* preferences_key = Py_BuildValue("(si)", "preferences", 7000026);
+    PyObject* preferences_value = Py_BuildValue("(siO)", "preferences", 7000027, upgrade_preferences);
+    PyObject* machine_stack_key = Py_BuildValue("(si)", "machine_stack", 6000026);
+    PyObject* machine_stack_value = Py_BuildValue("(siO)", "machine_stack", 6000027, upgrade_stack);
+    PyObject* extruder_train_key = Py_BuildValue("(si)", "extruder_train", 6000026);
+    PyObject* extruder_train_value = Py_BuildValue("(siO)", "extruder_train", 6000027, upgrade_stack);
+    PyObject* definition_changes_key = Py_BuildValue("(si)", "definition_changes", 4000026);
+    PyObject* definition_changes_value = Py_BuildValue("(siO)", "definition_changes", 4000027, upgrade_instance_container);
+    PyObject* quality_changes_key = Py_BuildValue("(si)", "quality_changes", 4000026);
+    PyObject* quality_changes_value = Py_BuildValue("(siO)", "quality_changes", 4000027, upgrade_instance_container);
+    PyObject* quality_key = Py_BuildValue("(si)", "quality", 4000026);
+    PyObject* quality_value = Py_BuildValue("(siO)", "quality", 4000027, upgrade_instance_container);
+    PyObject* user_key = Py_BuildValue("(si)", "user", 4000026);
+    PyObject* user_value = Py_BuildValue("(siO)", "user", 4000027, upgrade_instance_container);
+    PyObject* intent_key = Py_BuildValue("(si)", "intent", 4000026);
+    PyObject* intent_value = Py_BuildValue("(siO)", "intent", 4000027, upgrade_instance_container);
+    PyObject* preferences_source = plugin_entry_build_source_metadata(get_cfg_version, {"."});
+    PyObject* machine_stack_source = plugin_entry_build_source_metadata(get_cfg_version, {"./machine_instances"});
+    PyObject* extruder_train_source = plugin_entry_build_source_metadata(get_cfg_version, {"./extruders"});
+    PyObject* definition_changes_source = plugin_entry_build_source_metadata(get_cfg_version, {"./definition_changes"});
+    PyObject* quality_changes_source = plugin_entry_build_source_metadata(get_cfg_version, {"./quality_changes"});
+    PyObject* quality_source = plugin_entry_build_source_metadata(get_cfg_version, {"./quality"});
+    PyObject* user_source = plugin_entry_build_source_metadata(get_cfg_version, {"./user"});
+    if (version_upgrade == nullptr || sources == nullptr ||
+        preferences_key == nullptr || preferences_value == nullptr ||
+        machine_stack_key == nullptr || machine_stack_value == nullptr ||
+        extruder_train_key == nullptr || extruder_train_value == nullptr ||
+        definition_changes_key == nullptr || definition_changes_value == nullptr ||
+        quality_changes_key == nullptr || quality_changes_value == nullptr ||
+        quality_key == nullptr || quality_value == nullptr ||
+        user_key == nullptr || user_value == nullptr ||
+        intent_key == nullptr || intent_value == nullptr ||
+        preferences_source == nullptr || machine_stack_source == nullptr || extruder_train_source == nullptr ||
+        definition_changes_source == nullptr || quality_changes_source == nullptr || quality_source == nullptr ||
+        user_source == nullptr ||
+        PyDict_SetItem(version_upgrade, preferences_key, preferences_value) != 0 ||
+        PyDict_SetItem(version_upgrade, machine_stack_key, machine_stack_value) != 0 ||
+        PyDict_SetItem(version_upgrade, extruder_train_key, extruder_train_value) != 0 ||
+        PyDict_SetItem(version_upgrade, definition_changes_key, definition_changes_value) != 0 ||
+        PyDict_SetItem(version_upgrade, quality_changes_key, quality_changes_value) != 0 ||
+        PyDict_SetItem(version_upgrade, quality_key, quality_value) != 0 ||
+        PyDict_SetItem(version_upgrade, user_key, user_value) != 0 ||
+        PyDict_SetItem(version_upgrade, intent_key, intent_value) != 0 ||
+        PyDict_SetItemString(sources, "preferences", preferences_source) != 0 ||
+        PyDict_SetItemString(sources, "machine_stack", machine_stack_source) != 0 ||
+        PyDict_SetItemString(sources, "extruder_train", extruder_train_source) != 0 ||
+        PyDict_SetItemString(sources, "definition_changes", definition_changes_source) != 0 ||
+        PyDict_SetItemString(sources, "quality_changes", quality_changes_source) != 0 ||
+        PyDict_SetItemString(sources, "quality", quality_source) != 0 ||
+        PyDict_SetItemString(sources, "user", user_source) != 0)
+    {
+        Py_XDECREF(version_upgrade);
+        Py_XDECREF(sources);
+        Py_XDECREF(preferences_key);
+        Py_XDECREF(preferences_value);
+        Py_XDECREF(machine_stack_key);
+        Py_XDECREF(machine_stack_value);
+        Py_XDECREF(extruder_train_key);
+        Py_XDECREF(extruder_train_value);
+        Py_XDECREF(definition_changes_key);
+        Py_XDECREF(definition_changes_value);
+        Py_XDECREF(quality_changes_key);
+        Py_XDECREF(quality_changes_value);
+        Py_XDECREF(quality_key);
+        Py_XDECREF(quality_value);
+        Py_XDECREF(user_key);
+        Py_XDECREF(user_value);
+        Py_XDECREF(intent_key);
+        Py_XDECREF(intent_value);
+        Py_XDECREF(preferences_source);
+        Py_XDECREF(machine_stack_source);
+        Py_XDECREF(extruder_train_source);
+        Py_XDECREF(definition_changes_source);
+        Py_XDECREF(quality_changes_source);
+        Py_XDECREF(quality_source);
+        Py_XDECREF(user_source);
+        Py_DECREF(upgrade_preferences);
+        Py_DECREF(upgrade_stack);
+        Py_DECREF(upgrade_instance_container);
+        Py_DECREF(get_cfg_version);
+        Py_DECREF(upgrade);
+        return nullptr;
+    }
+
+    Py_DECREF(preferences_key);
+    Py_DECREF(preferences_value);
+    Py_DECREF(machine_stack_key);
+    Py_DECREF(machine_stack_value);
+    Py_DECREF(extruder_train_key);
+    Py_DECREF(extruder_train_value);
+    Py_DECREF(definition_changes_key);
+    Py_DECREF(definition_changes_value);
+    Py_DECREF(quality_changes_key);
+    Py_DECREF(quality_changes_value);
+    Py_DECREF(quality_key);
+    Py_DECREF(quality_value);
+    Py_DECREF(user_key);
+    Py_DECREF(user_value);
+    Py_DECREF(intent_key);
+    Py_DECREF(intent_value);
+    Py_DECREF(preferences_source);
+    Py_DECREF(machine_stack_source);
+    Py_DECREF(extruder_train_source);
+    Py_DECREF(definition_changes_source);
+    Py_DECREF(quality_changes_source);
+    Py_DECREF(quality_source);
+    Py_DECREF(user_source);
+    Py_DECREF(upgrade_preferences);
+    Py_DECREF(upgrade_stack);
+    Py_DECREF(upgrade_instance_container);
+    Py_DECREF(get_cfg_version);
+    Py_DECREF(upgrade);
+
+    PyObject* metadata = Py_BuildValue("{s:O,s:O}", "version_upgrade", version_upgrade, "sources", sources);
+    Py_DECREF(version_upgrade);
+    Py_DECREF(sources);
+    return metadata;
+}
+
+PyObject* plugin_entry_register_version_upgrade_512_to_513(PyObject*, PyObject* args)
+{
+    PyObject* app = nullptr;
+    if (!PyArg_ParseTuple(args, "O:plugin_entry_register_version_upgrade_512_to_513", &app))
+    {
+        return nullptr;
+    }
+
+    PyObject* upgrade = import_attr_with_fallback("VersionUpgrade512to513", "plugins.VersionUpgrade.VersionUpgrade512to513", "upgrade");
+    if (upgrade == nullptr)
+    {
+        return nullptr;
+    }
+
+    PyObject* registered = PyDict_New();
+    if (registered == nullptr || PyDict_SetItemString(registered, "version_upgrade", upgrade) != 0)
+    {
+        Py_DECREF(upgrade);
+        Py_XDECREF(registered);
+        return nullptr;
+    }
+
+    Py_DECREF(upgrade);
+    return registered;
+}
+
 PyObject* plugin_entry_register_sentry_logger(PyObject*, PyObject* args)
 {
     PyObject* app = nullptr;
